@@ -8,6 +8,7 @@ import { AssignmentStatus } from '@/components/Shared/InvestigationNavigation'
 import { FilterChip } from '@/components/Shared/FilterChip'
 import { Button, IconButton } from '@/components/Shared/Button'
 import { SAPUserSelector } from '@/components/Shared/SAPUserSelector'
+import { FIELD } from '@/lib/fieldLabels'
 import {OrganizationFilter} from '@/components/Shared/OrganizationFilter'
 import { RoleIdentifier } from '@/components/Shared/RoleIdentifier'
 import { RoleModuleBadge } from '@/components/Shared/RoleModuleBadge'
@@ -61,15 +62,21 @@ interface Result extends Page<Row> {
 function UserSelector({
   label,
   value,
+  selectedUser,
   other,
   onChange,
+  sapUserGroups,
   functionalGroups,
+  managers,
 }: {
   label: string
   value: string
+  selectedUser?: UserRow
   other: string
-  onChange: (s: string) => void
-  functionalGroups:string[]
+  onChange: (s: string, row?: UserRow) => void
+  sapUserGroups: string[]
+  functionalGroups: string[]
+  managers: string[]
 }) {
   const [search, setSearch] = useState(''),
     [term, setTerm] = useState('')
@@ -78,9 +85,15 @@ function UserSelector({
     return () => clearTimeout(timer)
   }, [search])
   const result = useQuery({
-    queryKey: ['compare-users', term, functionalGroups],
+    queryKey: ['compare-users', term, sapUserGroups, functionalGroups, managers],
     queryFn: () =>
-      accessQuery<Page<UserRow>>('users', { search: term, functional_groups:functionalGroups, limit: 25 }),
+      accessQuery<Page<UserRow>>('users', {
+        search: term,
+        groups: sapUserGroups,
+        functional_groups: functionalGroups,
+        managers,
+        limit: 25,
+      }),
   })
   const rows =
     search === term
@@ -93,9 +106,10 @@ function UserSelector({
       <SAPUserSelector
         label={label}
         value={value}
+        selectedUser={selectedUser}
         options={rows}
         onSearch={setSearch}
-        onChange={onChange}
+        onChange={(username) => onChange(username, rows.find((u) => u.username === username))}
         loading={result.isFetching || search !== term}
         hasMore={(result.data?.total || 0) > 25}
       />
@@ -227,7 +241,33 @@ export function UserComparison({
   onRole: (s: string) => void
   onTransaction: (s: string) => void
 }) {
-  const [functionalGroups,setFunctionalGroups]=useState<string[]>([])
+  const [sapUserGroups, setSapUserGroups] = useState<string[]>([])
+  const [functionalGroups, setFunctionalGroups] = useState<string[]>([])
+  const [managers, setManagers] = useState<string[]>([])
+  const [rememberedUsers, setRememberedUsers] = useState<Record<string, UserRow>>({})
+  const selectionPool = useQuery({
+    queryKey: ['compare-users', '', sapUserGroups, functionalGroups, managers],
+    queryFn: () =>
+      accessQuery<Page<UserRow>>('users', {
+        search: '',
+        groups: sapUserGroups,
+        functional_groups: functionalGroups,
+        managers,
+        limit: 25,
+      }),
+    staleTime: 15_000,
+  })
+  const sapUserGroupOptions = selectionPool.data?.groups ?? []
+  const hasSelectionFilters = sapUserGroups.length > 0 || functionalGroups.length > 0 || managers.length > 0
+  const clearSelectionFilters = () => {
+    setSapUserGroups([])
+    setFunctionalGroups([])
+    setManagers([])
+  }
+  const selectSide = (setter: (value: string) => void) => (username: string, row?: UserRow) => {
+    if (row) setRememberedUsers((previous) => ({ ...previous, [row.username]: row }))
+    setter(username)
+  }
   const [a, setA] = useState(initialUser || context?.a || ''),
     [b, setB] = useState(context?.b || ''),
     [validity, setValidity] = useState(context?.validity || 'active'),
@@ -377,10 +417,45 @@ export function UserComparison({
         access; account status and lock state are separate.
       </EvidenceDisclosure>
       <div className="comparison-user-panels">
-        <div className="col-span-full"><FormField label="Functional Group"><OrganizationFilter kind="functional_group" values={functionalGroups} onChange={setFunctionalGroups}/></FormField><p className="ui-description">Narrows user-selection choices only. The two explicitly selected accounts and their complete comparison and exports remain unchanged.</p></div>
+        <div className="col-span-full grid min-w-0 gap-2" role="group" aria-label="User selection filters">
+          <div className="grid min-w-0 grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <FormField label={FIELD.sapUserGroup}>
+              <MultiSelectFilter
+                label={FIELD.sapUserGroup}
+                values={sapUserGroups}
+                options={sapUserGroupOptions}
+                onChange={setSapUserGroups}
+                maxSelected={50}
+                loading={selectionPool.isFetching && !selectionPool.data}
+                placeholder={sapUserGroupOptions.length ? 'All groups · type to search' : 'No SAP user groups available'}
+              />
+            </FormField>
+            <FormField label={FIELD.functionalGroup}>
+              <OrganizationFilter kind="functional_group" values={functionalGroups} onChange={setFunctionalGroups} hideEmptyNote />
+            </FormField>
+            <FormField label={FIELD.manager}>
+              <OrganizationFilter kind="manager" values={managers} onChange={setManagers} hideEmptyNote />
+            </FormField>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="ui-description">
+              Narrows user-selection choices only (filters combine with AND). The two explicitly selected accounts and their complete comparison and exports remain unchanged.
+            </p>
+            {hasSelectionFilters && (
+              <Button size="compact" variant="ghost" onClick={clearSelectionFilters}>
+                Clear selection filters
+              </Button>
+            )}
+          </div>
+          {hasSelectionFilters && selectionPool.data && !selectionPool.isFetching && selectionPool.data.total === 0 && (
+            <p className="ui-description" role="status">
+              No SAP users match the active selection filters. Selected accounts remain unchanged.
+            </p>
+          )}
+        </div>
         {[
-          { label: 'User A', value: a, other: b, change: setA },
-          { label: 'User B', value: b, other: a, change: setB },
+          { label: 'User A', value: a, other: b, change: selectSide(setA) },
+          { label: 'User B', value: b, other: a, change: selectSide(setB) },
         ].map((side, index) => {
           const user = data?.users[index]
           return (
@@ -390,9 +465,12 @@ export function UserComparison({
                   <UserSelector
                     label={side.label}
                     value={side.value}
+                    selectedUser={user ?? (side.value ? rememberedUsers[side.value] : undefined)}
                     other={side.other}
                     onChange={side.change}
+                    sapUserGroups={sapUserGroups}
                     functionalGroups={functionalGroups}
+                    managers={managers}
                   />
                 </div>
                 {user && (

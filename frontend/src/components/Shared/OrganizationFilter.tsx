@@ -22,7 +22,7 @@ export function subjectFilterParams(value:SubjectFiltersValue){
 
 /** Functional Group and Manager filters for user-level views. Selection is sent to the server (OR within a filter, AND with every other filter)
  *  so paginated results and totals stay correct. Options show the number of SAP users. */
-export function OrganizationFilter({ kind, values, onChange }: { kind: 'functional_group' | 'manager'; values: string[]; onChange: (values: string[]) => void }) {
+export function OrganizationFilter({ kind, values, onChange, hideEmptyNote = false }: { kind: 'functional_group' | 'manager'; values: string[]; onChange: (values: string[]) => void; /** Suppresses the inline empty-directory note when a parent filter row renders one consolidated note. */ hideEmptyNote?: boolean }) {
   const options = useQuery({ queryKey: organizationKey, queryFn: fetchOrganizationOptions, staleTime: 15_000 })
   const items = (kind === 'manager' ? options.data?.managers : options.data?.functional_groups) ?? []
   const label = kind === 'manager' ? 'Manager' : 'Functional Group'
@@ -30,7 +30,7 @@ export function OrganizationFilter({ kind, values, onChange }: { kind: 'function
     <MultiSelectFilter label={label} values={values} options={items.map(item => item.value)} onChange={onChange} maxSelected={50} loading={options.isFetching&&!options.data}
       optionLabel={value => { const item = items.find(entry => entry.value === value); return item ? `${item.label} (${item.count})` : value }}
       placeholder={kind === 'manager' ? items.length?'All managers':'No manager mappings available' : 'All Functional Groups'} />
-      {kind==='manager'&&options.isSuccess&&!items.length&&<p className="ui-description" role="status">Manager choices require enabled Employee Directory and loaded SAP user data. Direct relationships are used; no hierarchy expansion is applied.</p>}
+      {!hideEmptyNote&&kind==='manager'&&options.isSuccess&&!items.length&&<p className="ui-description" role="status">Manager choices require enabled Employee Directory and loaded SAP user data. Direct relationships are used; no hierarchy expansion is applied.</p>}
   </>)
 }
 

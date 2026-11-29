@@ -386,6 +386,8 @@ and a read-only expansion dialog; a group without an id stays a non-interactive 
 Mobile Filters and Settings navigation reuse the shared Dialog drawer. Desktop/tab navigation and per-page filter/permission state remain owned
 by their existing callers. Do not implement another focus trap or reorder the DOM using CSS.
 
+`Shared/OrganizationFilter` accepts an optional `hideEmptyNote` prop for multi-control rows that render one consolidated explanatory line, and `Shared/SAPUserSelector` accepts `selectedUser` so an explicitly selected account remains identifiable even when excluded from the currently filtered selection population. Compare Users places three equally sized searchable selection filters (**SAP user group**, **Functional Group**, **Manager**, combining with AND via `/api/access/users`) on one responsive row above User A and User B, separate from the comparison-result filter sidebar; changing or clearing selection filters never clears the selected accounts or alters comparison results and exports (CMP-01).
+
 ## Tables and filter panels (TBL and FLT)
 
 Shared standards from the RC7 manual acceptance (2026-11-27); behaviour and validation are recorded in the

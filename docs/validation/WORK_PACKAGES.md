@@ -175,6 +175,14 @@ never deleted; every certificate change is a recorded transaction with rollback 
 
 Native acceptance for the next candidate: runbook scenarios C11 to C13, B11 and B12 ([runbook](WINDOWS_VM_ACCEPTANCE.md#c-security-and-administration-from-s1-snapshot-s2-admin-after-c4)).
 
+## Sixteenth round: Compare Users selection filters (CMP-01, 2026-11-29)
+
+Status: implemented in source on `experiment/dotnet-backend`; Level 1–2 validation passed; FULL regression, release build and Windows acceptance not run (not authorized). Version 2.0.0 unchanged; existing `C:\AuthLens` release artifacts untouched. Details: [acceptance tracker](ACCEPTANCE_TRACKER.md#cmp-01-compare-users-selection-filters-2026-11-29).
+
+| Package | Status | Implemented | Tests |
+| --- | --- | --- | --- |
+| CMP-01 | Implemented and verified | Three equally sized searchable selection filters (**SAP user group**, **Functional Group**, **Manager**) on one responsive row above User A / User B (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`) with one consolidated explanatory line and `Clear selection filters`; AND-combined via `/api/access/users` (`limit=25`, shared cache); preserves explicitly selected accounts (`SAPUserSelector.selectedUser`) and leaves comparison results, sidebar filters and CSV exports untouched | `compare-users-selection-filters.spec.ts` (13/13, 375–1600 px, light/dark), `filter-consistency.spec.ts` (2/2), `consolidated-refinement.spec.ts` (12/12), `refinement-completion.spec.ts` (15/15), `role-codeblocks.spec.ts` (13/13) |
+
 ## Fifteenth round: RC8 manual acceptance corrections (TBL-06, FLT-04, 2026-11-28)
 
 Status: implemented in source on `experiment/dotnet-backend`; Level 1–2 validation passed (150/150 across 14 affected browser specs); FULL regression, release build and Windows acceptance not run (not authorized). Version 2.0.0 unchanged; existing `C:\AuthLens` release artifacts and evidence untouched. Details and Phase 1 build/asset verification: [acceptance tracker](ACCEPTANCE_TRACKER.md#rc8-manual-acceptance-corrections-2026-11-28).
