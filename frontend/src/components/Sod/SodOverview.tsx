@@ -1,15 +1,21 @@
-import type { ReactNode } from 'react'
-import {Permission} from '@/components/Auth/Authentication'
+import { useState, type ReactNode } from 'react'
+import { Permission, useAuthentication } from '@/components/Auth/Authentication'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, CircleDashed, ClipboardCheck, Grid3x3, ListChecks, ShieldAlert, ShieldCheck, ShieldX, UserMinus, UsersRound, Wrench } from 'lucide-react'
-import { sod, scopeParams, type Filters } from '@/api/sod'
+import { AlertTriangle, BarChart3, CheckCircle2, CircleDashed, ClipboardCheck, Grid3x3, ListChecks, ShieldAlert, ShieldCheck, ShieldX, UserMinus, UsersRound, Wrench } from 'lucide-react'
+import { sod, scopeParams, type Filters, type GroupCell, type MatrixResult, type RiskColumn } from '@/api/sod'
 import { useHistoryValue, useViewHistory, type SodView } from '@/hooks/useViewHistory'
-import { Card, ErrorState, LoadingState, SectionHeader, StatusBadge, Toolbar } from '@/components/Shared/Presentation'
+import { Card, ErrorState, LoadingState, StatusBadge, Toolbar } from '@/components/Shared/Presentation'
+import { BarChart, SegmentedProgress } from '@/components/Shared/Charts'
+import { DashboardGrid, DashboardKpiRow, DashboardSection, ScopeBadge } from '@/components/Shared/DashboardPrimitives'
+import { Dialog } from '@/components/Shared/Dialog'
 import { InfoList, InfoRow } from '@/components/Shared/InfoList'
+import { Kpi } from '@/components/Shared/Kpi'
 import { Button } from '@/components/Shared/Button'
 import { formatDate, formatTimestamp } from '@/lib/dateFormat'
 import { kpiTone } from '@/lib/kpiTone'
-import { AlertNote, PAGE_FIELDS, pageOnlyFilters, readFilters, writeFilters, SodFilters, useSodFilters } from './SodShared'
+import { SodPill } from '@/lib/sodAppearance'
+import { AlertNote, PAGE_FIELDS, pageOnlyFilters, readFilters, writeFilters, SodFilters, useSodContext, useSodFilters } from './SodShared'
+import { SodGroupHeatmap } from './SodGroupHeatmap'
 import { OpenInReviewsButton } from '@/components/Reviews/OpenInReviewsButton'
 
 interface Governance {
@@ -32,91 +38,198 @@ interface Overview {
   governance: Governance
 }
 
+const OVERVIEW_KEYS = ['search', 'functional_groups', 'managers', 'usernames', 'username'] as const
+const hasOverviewFilters = (filters: Filters) => OVERVIEW_KEYS.some((key) => {
+  const value = filters[key]
+  return Array.isArray(value) ? value.length > 0 : typeof value === 'string' && value !== ''
+})
+
 export function SodOverview() {
-  const [filters,setFilters]=useSodFilters('overview',['functional_group','manager','username'])
-  const parameters=scopeParams('current',filters)
-  const result = useQuery({ queryKey: ['sod-overview',parameters.toString()], queryFn: () => sod<Overview>('/api/sod/overview',parameters) }),
+  const [filters, setFilters] = useSodFilters('overview', ['functional_group', 'manager', 'username'])
+  const [context] = useSodContext()
+  const { canAdmin } = useAuthentication()
+  const [showAllRisks, setShowAllRisks] = useState(false)
+  const parameters = scopeParams('current', filters)
+  const result = useQuery({ queryKey: ['sod-overview', parameters.toString()], queryFn: () => sod<Overview>('/api/sod/overview', parameters) }),
     { change } = useViewHistory(),
     [stored] = useHistoryValue('sodFilters')
+  const filtered = hasOverviewFilters(filters)
+  // Authoritative risk-level distinct-user counts: shares the exact query key with SodGroupHeatmap so no duplicate fetch runs when expanded.
+  const riskMatrixParams = scopeParams(context, filters, { group_by: 'group', limit: 200, summary: 'true', ...(filtered ? { population: 'overview' } : {}) })
+  const riskExposure = useQuery({
+    queryKey: ['sod-matrix', 'heatmap', 'risk', riskMatrixParams.toString()],
+    queryFn: () => sod<MatrixResult<RiskColumn, GroupCell>>('/api/sod/matrix/risk', riskMatrixParams),
+    enabled: result.data?.governance.available === true,
+  })
+
   if (result.isError) return <ErrorState error={result.error} onRetry={() => void result.refetch()} title="The SoD overview could not be loaded" />
   if (!result.data) return <LoadingState />
   const { counts, source, coverage, governance: g } = result.data
   const go = (view: SodView, name?: string, patch: Filters = {}, extra: Record<string, unknown> = {}) =>
     change({ sodView: view, ...(name ? { sodFilters: writeFilters(stored, name, PAGE_FIELDS[name], { ...readFilters(stored, name), ...patch }) } : {}), ...extra })  // an investigation link adds its own selections to the existing filters instead of replacing them
+  const openReviews = (reviewsView: 'overview' | 'remediation' | 'periods') => change({ page: 'reviews', reviewsView, settings: false, detailRole: null })
   const Tile = ({ icon, label, value, onOpen, metric, note, title }: { icon: ReactNode; label: string; value: number | string | undefined; onOpen?: () => void; metric: string; note?: ReactNode; title?: string }) => (
     <InfoRow icon={icon} label={label} note={note} title={title} value={value === undefined ? '—' : typeof value === 'number' ? value.toLocaleString() : value} onClick={onOpen} navigates tone={kpiTone(metric, value)} />
   )
   const concentration = g.concentration
   const activities = g.activities || {}, acceptance = g.acceptance || {}
   const pageOnly = pageOnlyFilters(filters, ['functional_group', 'manager', 'username']) // overview-only filters the Work Queue does not apply
+  const scopeKind = filtered ? 'filtered' : 'current'
+  const riskColumns = (riskExposure.data?.columns ?? []).slice().sort((a, b) => b.users - a.users || a.risk_id.localeCompare(b.risk_id))
+  const riskScale = Math.max(1, ...riskColumns.map(column => column.users))
+  const conflictedUsers = g.users_with_conflicts ?? 0
+  const riskDatum = (column: RiskColumn) => {
+    const labelText = column.display_name || column.source_text
+    const share = conflictedUsers > 0 ? `${Math.round((column.users / conflictedUsers) * 100)}%` : undefined
+    return {
+      key: column.risk_id,
+      label: <span className="inline-flex min-w-0 items-center gap-2"><SodPill kind="risk" value={column.risk_id} details={false} />{labelText && <span className="truncate">{labelText}</span>}</span>,
+      value: column.users,
+      note: share,
+      title: `${column.risk_id}${labelText ? ` — ${labelText}` : ''}: ${column.users.toLocaleString()} distinct users${share ? ` (${share} of conflicted users)` : ''}`,
+      ariaLabel: `Investigate risk ${column.risk_id}: ${column.users.toLocaleString()} distinct users`,
+      onOpen: () => { setShowAllRisks(false); go('risk-matrix', 'riskMatrix', { risk: '', risks: [column.risk_id] }) },
+    }
+  }
+  const reviewedTotal = g.review_coverage ? Object.values(g.review_coverage).reduce((sum, item) => sum + item.reviewed, 0) : 0
+  const coverageTotal = g.review_coverage ? Object.values(g.review_coverage).reduce((sum, item) => sum + item.total, 0) : 0
+  const eligible = coverage.eligible_assignment_records ?? 0
+  const mapped = coverage.mapped_assignment_records ?? 0
+  const unmapped = coverage.unmapped_assignment_records ?? 0
+
   return (
-    <section className="grid min-w-0 gap-4" aria-label="SoD overview">
-      <SodFilters view="sod_overview" filters={filters} setFilters={setFilters} fields={['functional_group','manager','username']} searchLabel="Search SAP users" actions={<><OpenInReviewsButton label="Open Work Queue" />{pageOnly.length > 0 && <span className="ui-description" data-testid="work-queue-scope-note">Not applied in the Work Queue: {pageOnly.join(', ')}</span>}</>}>
-      <p className="ui-description">User findings and review metrics follow the selected current population. Risk definitions, source quality, change detection and period history describe the complete evidence and remain global.</p>
-      {!g.available && <Card><AlertNote>Conflict analysis is unavailable ({g.reason === 'sod_disabled' ? 'SoD is turned off in Features' : g.reason === 'mapping_disabled' ? 'User–Role Mapping is disabled' : 'a supported SoD matrix, validated role catalogue and User–Role Mapping data are required'}). Missing evidence is not proof that no conflict exists.</AlertNote>
-        <Permission permission="admin"><Toolbar><Button onClick={() => change({ settings: true, settingsTarget: g.reason === 'mapping_disabled' || g.reason === 'sod_disabled' ? 'features' : 'sod' })}>Review configuration</Button></Toolbar></Permission></Card>}
-      {g.available&&g.review_coverage&&<Card aria-label="Access review completion"><p>{Object.values(g.review_coverage).reduce((sum,item)=>sum+item.reviewed,0)} / {Object.values(g.review_coverage).reduce((sum,item)=>sum+item.total,0)} access-review items covered across the current context</p><p className="ui-description">Manual and derived coverage count once. Formal risk acceptance and evidence-verified remediation remain separate.</p></Card>}
-      {g.available && <section className="dashboard-workspace sod-overview-cards" aria-label="SoD key figures">
-          <section className="dashboard-section min-w-0 rounded-card bg-surface p-4" aria-label="Conflicts">
-            <SectionHeader title="Conflicts" icon={<ShieldAlert size={18} aria-hidden="true" />} />
-            <InfoList>
-              <Tile icon={<UsersRound size={18} aria-hidden="true" />} label="Users with potential conflicts" metric="users_with_conflicts" value={g.users_with_conflicts} onOpen={() => go('risk-matrix', 'riskMatrix')} />
-              <Tile icon={<ShieldAlert size={18} aria-hidden="true" />} label="Users with more than one risk" metric="multi_risk_users" value={concentration?.multi_risk_users} title="SAP users with at least two different risk IDs. Several activities or roles for the same risk count once."
-                onOpen={() => go('explorer', 'explorer', { multiple_risks: 'true' }, { sodExplorer: 'user_risk' })} />
-              <Tile icon={<Grid3x3 size={18} aria-hidden="true" />} label="Detected user-risk findings" metric="user_risk_findings" value={g.user_risk_findings} onOpen={() => go('explorer', 'explorer', {}, { sodExplorer: 'user_risk' })} />
-              <Tile icon={<ListChecks size={18} aria-hidden="true" />} label="Enabled risk definitions" metric="enabled_risks" value={counts.enabled ?? undefined} onOpen={() => change({ settings: true, settingsTarget: 'sod' })} />
-            </InfoList>
-          </section>
-          <section className="dashboard-section min-w-0 rounded-card bg-surface p-4" aria-label="Reviews">
-            <SectionHeader title="Reviews" icon={<ClipboardCheck size={18} aria-hidden="true" />} />
-            <InfoList>
-              <Tile icon={<CircleDashed size={18} aria-hidden="true" />} label="Activities pending or outdated" metric="activities_pending" value={(activities.Pending || 0) + (activities.Outdated || 0)} onOpen={() => go('activity-matrix', 'activityMatrix', { activity_decision: 'Pending' })} />
-              <Tile icon={<CheckCircle2 size={18} aria-hidden="true" />} label="Activities approved or conditional" metric="activities_approved" value={(activities.Approved || 0) + (activities.Conditional || 0)} onOpen={() => go('activity-matrix', 'activityMatrix', { activity_decision: 'Approved' })} />
-              <Tile icon={<UserMinus size={18} aria-hidden="true" />} label="Activities marked for removal" metric="activities_removal" value={activities['Removal required'] || 0} onOpen={() => go('activity-matrix', 'activityMatrix', { activity_decision: 'Removal required' })} />
-              <Tile icon={<ShieldCheck size={18} aria-hidden="true" />} label="Risks accepted" metric="risks_accepted" value={acceptance.Accepted || 0} onOpen={() => go('risk-matrix', 'riskMatrix', { acceptance: 'Accepted' })} />
-              <Tile icon={<ShieldX size={18} aria-hidden="true" />} label="Risks rejected" metric="risks_rejected" value={acceptance.Rejected || 0} onOpen={() => go('risk-matrix', 'riskMatrix', { acceptance: 'Rejected' })} />
-              <Tile icon={<CircleDashed size={18} aria-hidden="true" />} label="Risk decisions pending" metric="risk_decisions_pending" value={(acceptance.Pending || 0) + (acceptance.Outdated || 0)} onOpen={() => go('risk-matrix', 'riskMatrix', { acceptance: 'Pending' })} />
-            </InfoList>
-          </section>
-          <section className="dashboard-section min-w-0 rounded-card bg-surface p-4" aria-label="Remediation">
-            <SectionHeader title="Remediation" icon={<Wrench size={18} aria-hidden="true" />} />
-            <InfoList>
-              <Tile icon={<UserMinus size={18} aria-hidden="true" />} label="Assignments marked for removal" title="Role assignments recommended for removal by access-review decisions." metric="assignments_removal" value={g.assignments_marked_remove} onOpen={() => go('reviews', undefined, {}, { sodReviews: 'remediation' })} />
-              <Tile icon={<ListChecks size={18} aria-hidden="true" />} label="Open actions" metric="open_actions" value={g.remediation?.open_actions} onOpen={() => go('reviews', undefined, {}, { sodReviews: 'remediation' })} />
-              <Tile icon={<AlertTriangle size={18} aria-hidden="true" />} label="Overdue actions" metric="overdue_actions" value={g.remediation?.overdue} onOpen={() => go('reviews', undefined, {}, { sodReviews: 'remediation' })} />
-              <Tile icon={<Wrench size={18} aria-hidden="true" />} label="Remediation awaiting action" metric="remediation_awaiting" value={g.remediation?.removal_without_action} title="Role assignments recommended for removal that have no tracked remediation action yet."
-                onOpen={() => go('reviews', 'remediation', { tracking: 'untracked' }, { sodReviews: 'remediation' })} />
-            </InfoList>
-          </section>
-        </section>}
-      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
-        <Card className="content-start" aria-label="Review period progress">
-          <SectionHeader title="Review period and approval" icon={<ClipboardCheck size={18} aria-hidden="true" />} />
-          {g.latest_approval
-            ? <p className="ui-description">Last approved: <strong>{g.latest_approval.name}</strong> ({g.latest_approval.state}) on {formatDate(g.latest_approval.approval_date)}, approver {g.latest_approval.approver} (self-reported).</p>
-            : !g.periods?.length && <div className="overview-empty" role="status"><StatusBadge tone="neutral">No approved period</StatusBadge><span className="ui-description">No review period is open either. Create one to capture a snapshot and record approval.</span></div>}
-          {!g.latest_approval && !!g.periods?.length && <p className="ui-description">No period has been approved yet.</p>}
-          {g.periods?.length ? <ul className="overview-periods" aria-label="Open review periods">{g.periods.map((period) => (
-            <li key={period.id}>
-              <span className="overview-period-name">{period.name}</span>
-              <StatusBadge>{period.state}</StatusBadge>
-              <progress max={Math.max(period.total, 1)} value={period.decided} aria-label={`${period.name} decided ${period.decided} of ${period.total}`} />
-              <span className="overview-period-count">{period.decided}/{period.total}{period.blocking ? ` · ${period.blocking} blocking approval` : ''}</span>
-            </li>))}</ul> : null}
-          <Toolbar><Button onClick={() => go('periods')}>Open review periods</Button></Toolbar>
-        </Card>
-        <Card className="content-start" aria-label="Data freshness and coverage">
-          <SectionHeader title="Evidence freshness and coverage" icon={<ShieldCheck size={18} aria-hidden="true" />} />
-          <dl className="overview-facts">
-            <div><dt>SoD matrix imported</dt><dd>{formatTimestamp(source.imported_at)}</dd></div>
-            <div><dt>Last checked</dt><dd>{formatTimestamp(source.checked_at)}</dd></div>
-            <div><dt>Since the previous refresh</dt><dd>{g.change ? (g.change.unavailable ? 'Change summary unavailable (baseline too large)' : `${g.change.new} newly detected · ${g.change.no_longer_detected} no longer detected (${g.change.previous_total} → ${g.change.total} user-risk findings)`) : 'No earlier baseline yet'}</dd></div>
-            <div><dt>Catalogue coverage</dt><dd>{coverage.status === 'available' ? `${coverage.mapped_assignment_records ?? 0} of ${coverage.eligible_assignment_records ?? 0} eligible assignment records matched (${coverage.unmapped_assignment_records ?? 0} unmatched)` : 'Incomplete'}</dd></div>
-          </dl>
-          <p className="ui-description">Potential transaction-derived conflicts, not effective authorization. Review decisions never change what is detected. Criticality labels keep their source values. Risk definitions are maintained in Settings.</p>
-          <Permission permission="admin"><Toolbar><Button onClick={() => change({ settings: true, settingsTarget: 'sod' })}>Configure risks in Settings</Button></Toolbar></Permission>
-        </Card>
-      </div>
+    <section className="grid min-w-0 gap-3" aria-label="SoD overview">
+      <SodFilters view="sod_overview" filters={filters} setFilters={setFilters} fields={['functional_group', 'manager', 'username']} searchLabel="Search SAP users"
+        actions={<><OpenInReviewsButton label="Open Work Queue" />{pageOnly.length > 0 && <span className="ui-description" data-testid="work-queue-scope-note">Not applied in the Work Queue: {pageOnly.join(', ')}</span>}</>}>
+        <div className="flex flex-wrap items-center gap-2">
+          <ScopeBadge kind={scopeKind} />
+          <p className="ui-description">User findings and review metrics follow the selected current population. Risk definitions, source quality, change detection and period history remain global.</p>
+        </div>
+        {!g.available && (
+          <Card>
+            <AlertNote>Conflict analysis is unavailable ({g.reason === 'sod_disabled' ? 'SoD is turned off in Features' : g.reason === 'mapping_disabled' ? 'User–Role Mapping is disabled' : 'a supported SoD matrix, validated role catalogue and User–Role Mapping data are required'}). Missing evidence is not proof that no conflict exists.</AlertNote>
+            <Permission permission="admin"><Toolbar><Button onClick={() => change({ settings: true, settingsTarget: g.reason === 'mapping_disabled' || g.reason === 'sod_disabled' ? 'features' : 'sod' })}>Review configuration</Button></Toolbar></Permission>
+          </Card>
+        )}
+
+        <div className="dashboard-workspace grid min-w-0 gap-4">
+          {/* B. Primary Risk KPI cards */}
+          {g.available && (
+            <DashboardKpiRow label="SoD key figures">
+              <Kpi layout="expanded" icon={<UsersRound size={16} />} label="Users with potential conflicts"
+                value={(g.users_with_conflicts ?? 0).toLocaleString()} tone={kpiTone('users_with_conflicts', g.users_with_conflicts)}
+                note="Open Risk Matrix" onClick={() => go('risk-matrix', 'riskMatrix')} navigates data={{ metric: 'users_with_conflicts' }} />
+              <Kpi layout="expanded" icon={<ShieldAlert size={16} />} label="Users with more than one risk"
+                value={concentration?.multi_risk_users !== undefined ? concentration.multi_risk_users.toLocaleString() : '—'}
+                tone={kpiTone('multi_risk_users', concentration?.multi_risk_users)}
+                note="Distinct users with 2+ risk IDs" title="SAP users with at least two different risk IDs. Several activities or roles for the same risk count once."
+                onClick={() => go('explorer', 'explorer', { multiple_risks: 'true' }, { sodExplorer: 'user_risk' })} navigates data={{ metric: 'multi_risk_users' }} />
+              <Kpi layout="expanded" icon={<Grid3x3 size={16} />} label="Detected user-risk findings"
+                value={(g.user_risk_findings ?? 0).toLocaleString()} tone={kpiTone('user_risk_findings', g.user_risk_findings)}
+                note="Distinct user-risk pairs" onClick={() => go('explorer', 'explorer', {}, { sodExplorer: 'user_risk' })} navigates data={{ metric: 'user_risk_findings' }} />
+              <Kpi layout="expanded" icon={<ListChecks size={16} />} label="Enabled risk definitions"
+                value={counts.enabled != null ? counts.enabled.toLocaleString() : '—'} tone="neutral"
+                note="Global · configured ruleset"
+                onClick={canAdmin ? () => change({ settings: true, settingsTarget: 'sod' }) : undefined} navigates={canAdmin} data={{ metric: 'enabled_risks' }} />
+            </DashboardKpiRow>
+          )}
+
+          {/* C. Conflict Heatmap (directly below primary Risk KPI cards on Overview, SOD-01) */}
+          {g.available && <SodGroupHeatmap />}
+
+          {/* D. Risk Exposure (authoritative distinct-user counts per detected risk) */}
+          {g.available && (
+            <DashboardSection title="Risk Exposure" icon={<BarChart3 size={18} aria-hidden="true" />} scope={scopeKind}
+              tip="Shows the most prevalent detected risks ranked by distinct affected SAP users in scope. One user can appear in multiple risks, so risk bars must never be summed."
+              actions={riskColumns.length > 8 ? <Button size="compact" aria-haspopup="dialog" onClick={() => setShowAllRisks(true)}>Show all {riskColumns.length} risks</Button> : undefined}>
+              {riskExposure.isError ? <ErrorState error={riskExposure.error} onRetry={() => void riskExposure.refetch()} title="Risk exposure could not be loaded" />
+                : !riskExposure.data ? <LoadingState />
+                : !riskColumns.length ? <p className="ui-description">No detected risks match the selected scope.</p>
+                : <BarChart label="Most prevalent detected risks by distinct users" max={riskScale} data={riskColumns.slice(0, 8).map(riskDatum)} />}
+              {showAllRisks && (
+                <Dialog title="Risk Exposure — all detected risks" onClose={() => setShowAllRisks(false)}>
+                  <p className="ui-description">Distinct SAP users per detected risk in the current scope. Select any risk to inspect it in the Risk Matrix.</p>
+                  <BarChart label="All detected risks by distinct users" max={riskScale} data={riskColumns.map(riskDatum)} />
+                </Dialog>
+              )}
+            </DashboardSection>
+          )}
+
+          {/* E. Reviews & Remediation */}
+          {g.available && (
+            <DashboardGrid columns={2} className="sod-overview-cards">
+              <DashboardSection title="Reviews" icon={<ClipboardCheck size={18} aria-hidden="true" />} scope={scopeKind}
+                actions={<Button size="compact" onClick={() => openReviews('overview')}>Open Reviews Overview</Button>}
+                tip="Manual and derived coverage count each item once. Formal risk acceptance and evidence-verified remediation remain separate.">
+                {g.review_coverage && (
+                  <p className="ui-description" aria-label="Access review completion">
+                    <strong>{reviewedTotal.toLocaleString()} / {coverageTotal.toLocaleString()}</strong> access-review items covered across the current context.
+                  </p>
+                )}
+                <InfoList>
+                  <Tile icon={<CircleDashed size={16} aria-hidden="true" />} label="Activities pending or outdated" metric="activities_pending" value={(activities.Pending || 0) + (activities.Outdated || 0)} onOpen={() => go('activity-matrix', 'activityMatrix', { activity_decision: 'Pending' })} />
+                  <Tile icon={<CheckCircle2 size={16} aria-hidden="true" />} label="Activities approved or conditional" metric="activities_approved" value={(activities.Approved || 0) + (activities.Conditional || 0)} onOpen={() => go('activity-matrix', 'activityMatrix', { activity_decision: 'Approved' })} />
+                  <Tile icon={<UserMinus size={16} aria-hidden="true" />} label="Activities marked for removal" metric="activities_removal" value={activities['Removal required'] || 0} onOpen={() => go('activity-matrix', 'activityMatrix', { activity_decision: 'Removal required' })} />
+                  <Tile icon={<ShieldCheck size={16} aria-hidden="true" />} label="Risks accepted" metric="risks_accepted" value={acceptance.Accepted || 0} onOpen={() => go('risk-matrix', 'riskMatrix', { acceptance: 'Accepted' })} />
+                  <Tile icon={<ShieldX size={16} aria-hidden="true" />} label="Risks rejected" metric="risks_rejected" value={acceptance.Rejected || 0} onOpen={() => go('risk-matrix', 'riskMatrix', { acceptance: 'Rejected' })} />
+                  <Tile icon={<CircleDashed size={16} aria-hidden="true" />} label="Risk decisions pending" metric="risk_decisions_pending" value={(acceptance.Pending || 0) + (acceptance.Outdated || 0)} onOpen={() => go('risk-matrix', 'riskMatrix', { acceptance: 'Pending' })} />
+                </InfoList>
+              </DashboardSection>
+              <DashboardSection title="Remediation" icon={<Wrench size={18} aria-hidden="true" />} scope={scopeKind}
+                actions={<Button size="compact" onClick={() => openReviews('remediation')}>Open Remediation</Button>}>
+                <InfoList>
+                  <Tile icon={<UserMinus size={16} aria-hidden="true" />} label="Assignments marked for removal" title="Role assignments recommended for removal by access-review decisions." metric="assignments_removal" value={g.assignments_marked_remove} onOpen={() => go('reviews', undefined, {}, { sodReviews: 'remediation' })} />
+                  <Tile icon={<ListChecks size={16} aria-hidden="true" />} label="Open actions" metric="open_actions" value={g.remediation?.open_actions} onOpen={() => go('reviews', undefined, {}, { sodReviews: 'remediation' })} />
+                  <Tile icon={<AlertTriangle size={16} aria-hidden="true" />} label="Overdue actions" metric="overdue_actions" value={g.remediation?.overdue} onOpen={() => go('reviews', undefined, {}, { sodReviews: 'remediation' })} />
+                  <Tile icon={<Wrench size={16} aria-hidden="true" />} label="Remediation awaiting action" metric="remediation_awaiting" value={g.remediation?.removal_without_action} title="Role assignments recommended for removal that have no tracked remediation action yet."
+                    onOpen={() => go('reviews', 'remediation', { tracking: 'untracked' }, { sodReviews: 'remediation' })} />
+                </InfoList>
+              </DashboardSection>
+            </DashboardGrid>
+          )}
+
+          {/* F. Review Period & Approval + G. Evidence Freshness & Coverage */}
+          <DashboardGrid columns={2}>
+            <DashboardSection title="Review period and approval" icon={<ClipboardCheck size={18} aria-hidden="true" />} scope="global"
+              actions={<Button size="compact" onClick={() => openReviews('periods')}>Open review periods</Button>}>
+              {g.latest_approval
+                ? <p className="ui-description">Last approved: <strong>{g.latest_approval.name}</strong> ({g.latest_approval.state}) on {formatDate(g.latest_approval.approval_date)}, approver {g.latest_approval.approver} (self-reported).</p>
+                : !g.periods?.length && <div className="overview-empty" role="status"><StatusBadge tone="neutral">No approved period</StatusBadge><span className="ui-description">No review period is open either. Create one to capture a snapshot and record approval.</span></div>}
+              {!g.latest_approval && !!g.periods?.length && <p className="ui-description">No period has been approved yet.</p>}
+              {g.periods?.length ? <ul className="overview-periods" aria-label="Open review periods">{g.periods.map((period) => (
+                <li key={period.id}>
+                  <span className="overview-period-name">{period.name}</span>
+                  <StatusBadge>{period.state}</StatusBadge>
+                  <progress max={Math.max(period.total, 1)} value={period.decided} aria-label={`${period.name} decided ${period.decided} of ${period.total}`} />
+                  <span className="overview-period-count">{period.decided}/{period.total}{period.blocking ? ` · ${period.blocking} blocking approval` : ''}</span>
+                </li>))}</ul> : null}
+            </DashboardSection>
+            <DashboardSection title="Evidence freshness and coverage" icon={<ShieldCheck size={18} aria-hidden="true" />} scope="global"
+              actions={<Permission permission="admin"><Button size="compact" onClick={() => change({ settings: true, settingsTarget: 'sod' })}>Configure risks in Settings</Button></Permission>}
+              footnote="Potential transaction-derived conflicts, not effective authorization. Review decisions never change what is detected. Criticality labels keep their source values.">
+              <dl className="overview-facts">
+                <div><dt>SoD matrix imported</dt><dd>{formatTimestamp(source.imported_at)}</dd></div>
+                <div><dt>Last checked</dt><dd>{formatTimestamp(source.checked_at)}</dd></div>
+                <div><dt>Since the previous refresh</dt><dd>{g.change ? (g.change.unavailable ? 'Change summary unavailable (baseline too large)' : `${g.change.new} newly detected · ${g.change.no_longer_detected} no longer detected (${g.change.previous_total} → ${g.change.total} user-risk findings)`) : 'No earlier baseline yet'}</dd></div>
+              </dl>
+              {coverage.status === 'available' ? (
+                <SegmentedProgress
+                  label="Catalogue coverage"
+                  summary={`${mapped.toLocaleString()} / ${eligible.toLocaleString()} matched`}
+                  percent={eligible > 0 ? `${Math.round((mapped / eligible) * 100)}%` : undefined}
+                  total={eligible}
+                  segments={[
+                    { key: 'mapped', label: 'Matched', value: mapped, tone: 'success' },
+                    { key: 'unmapped', label: 'Unmatched', value: unmapped, tone: unmapped ? 'warning' : 'neutral' },
+                  ]}
+                  detail={<span>{unmapped.toLocaleString()} unmatched eligible assignment records</span>}
+                />
+              ) : (
+                <p className="ui-description">Catalogue coverage: Incomplete</p>
+              )}
+            </DashboardSection>
+          </DashboardGrid>
+        </div>
       </SodFilters>
     </section>
   )

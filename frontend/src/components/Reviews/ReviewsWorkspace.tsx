@@ -1,4 +1,4 @@
-import { Building2, CalendarRange, ClipboardCheck, ClipboardList, ListChecks, ShieldCheck, UserCheck, UsersRound, Wrench } from 'lucide-react'
+import { AlertTriangle, BarChart3, Building2, CalendarRange, CheckCircle2, ClipboardCheck, ClipboardList, Clock, ListChecks, ShieldCheck, Table2, UserCheck, UsersRound, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { fetchConfiguration } from '@/api/configuration'
@@ -7,12 +7,14 @@ import { scopeParams, sod, type ContextInfo, type Filters } from '@/api/sod'
 import { useHistoryValue, useViewHistory, reviewsHref, type ReviewsView } from '@/hooks/useViewHistory'
 import { availableReviewsViews, REVIEWS_VIEWS } from '@/lib/navigationItems'
 import { SecondaryNavigation } from '@/components/Shared/Navigation'
-import { Card, DataTable, EmptyState, ErrorState, LoadingState, PageHeader, SectionHeader, StatusBadge, Toolbar } from '@/components/Shared/Presentation'
+import { Card, DataTable, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge, Toolbar } from '@/components/Shared/Presentation'
+import { BarChart, DonutChart, SegmentedProgress } from '@/components/Shared/Charts'
+import { CollapsibleDashboardSection, DashboardGrid, DashboardKpiRow, DashboardSection, ScopeBadge } from '@/components/Shared/DashboardPrimitives'
 import { InfoList, InfoRow } from '@/components/Shared/InfoList'
 import { SortControl } from '@/components/Shared/FilterLayout'
 import { FormField } from '@/components/Shared/Controls'
 import { Select } from '@/components/Shared/Select'
-import { Button } from '@/components/Shared/Button'
+import { Button, ButtonGroup } from '@/components/Shared/Button'
 import { Kpi } from '@/components/Shared/Kpi'
 import { useAuthentication } from '@/components/Auth/Authentication'
 import { stateTone } from '@/lib/kpiTone'
@@ -122,9 +124,9 @@ function ReviewsOverview({ sodEnabled }: { sodEnabled: boolean }) {
 }
 
 /**
- * WP37: operational SoD access-review dashboard for the selected review context. Every figure comes from /api/sod/reviews/overview, which reuses the
- * Work Queue items, the Remediation rows and the period index; filters are the Work Queue's own filters (shared slot), so a drill-down opens a
- * destination with the same population. Period lifecycle figures are global and say so.
+ * REV-01 / WP37: operational SoD access-review dashboard for the selected review context. Every figure comes from /api/sod/reviews/overview, which
+ * reuses the Work Queue items, the Remediation rows and the period index; filters are the Work Queue's own filters (shared slot), so a drill-down
+ * opens a destination with the same population. Period lifecycle figures are global and explicitly marked.
  */
 function AccessReviewsOverview() {
   const [context] = useSodContext(),
@@ -133,7 +135,8 @@ function AccessReviewsOverview() {
     { change } = useViewHistory(),
     [groupBy, setGroupBy] = useState('sap_user_group'),
     [groupSort, setGroupSort] = useState('name'),
-    [groupDescending, setGroupDescending] = useState(false)
+    [groupDescending, setGroupDescending] = useState(false),
+    [groupView, setGroupView] = useState<'table' | 'visual'>('table')
   const params = scopeParams(context, filters, { group_by: groupBy })
   const result = useQuery({ queryKey: ['sod-reviews-overview', params.toString()], queryFn: () => sod<ReviewsOverviewData>('/api/sod/reviews/overview', params) })
   const data = result.data
@@ -143,6 +146,11 @@ function AccessReviewsOverview() {
   const openRemediation = (tracking: '' | 'untracked' | 'verified') =>
     change({ reviewsView: 'remediation', sodFilters: writeFilters(stored, 'remediation', PAGE_FIELDS.remediation, { ...readFilters(stored, 'remediation'), tracking }) })
   const p = data?.progress, r = data?.remediation, periods = data?.periods
+  const outstandingTotal = data ? KINDS.reduce((sum, { kind }) => sum + data.review_coverage[kind].outstanding, 0) : 0
+  const outdatedTotal = data ? KINDS.reduce((sum, { kind }) => sum + data.review_coverage[kind].outdated, 0) : 0
+  const investigateTotal = data ? KINDS.reduce((sum, { kind }) => sum + data.review_coverage[kind].investigate, 0) : 0
+  const recordedTotal = data ? KINDS.reduce((sum, { kind }) => sum + data.review_coverage[kind].manual, 0) : 0
+  const derivedTotal = data ? KINDS.reduce((sum, { kind }) => sum + data.review_coverage[kind].derived, 0) : 0
   const rows = (data?.groups.rows ?? []).slice().sort((a, b) => {
     const ratio = (row: GroupRow) => (row.users ? row.complete / row.users : 0)
     const order = groupSort === 'name' ? a.label.localeCompare(b.label) : groupSort === 'completion' ? ratio(a) - ratio(b) : groupSort === 'outstanding' ? a.requiring_review - b.requiring_review : a.users - b.users
@@ -152,68 +160,217 @@ function AccessReviewsOverview() {
     groupBy === 'sap_user_group' && row.key ? { group: '', groups: [row.key] }
       : groupBy === 'functional_group' ? { functional_group: '', functional_groups: [row.key] }
       : groupBy === 'manager' ? { manager: '', managers: [row.key] } : null   // department and site have no Work Queue filter
+  const scopeKind = data?.frozen ? 'frozen' : data?.filtered ? 'filtered' : 'current'
   return (
-    <section className="grid min-w-0 gap-4" aria-label="SoD access reviews">
+    <section className="grid min-w-0 gap-3" aria-label="SoD access reviews">
       <SodFilters view="sod_queue" workspace="reviews-overview" filters={filters} setFilters={setFilters} storageKey="authlens-reviews-overview-filter-sidebar" defaultOpen={false}
         fields={['group', 'username', 'risk', 'activity', 'role', 'role_suffix', 'tcode', 'category', 'validity']}
         actions={<Button variant="primary" onClick={() => openQueue('')}>Open Work Queue</Button>}>
         <CoverageNotice info={data} />
-        <p className="ui-description" data-testid="access-review-scope">Access Review Progress for SoD access reviews (roles, activities and risks) in the selected review context{data?.filtered ? ' and the applied Work Queue filters' : ''}. {data?.frozen ? 'This period is a frozen snapshot; its population and decisions are read only.' : 'Current evidence is live and changes with imported data.'} Account Review is a separate process and is counted below.</p>
-        {result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} title="The Reviews Overview could not be loaded" /> : !data || !p || !r || !periods ? <LoadingState /> : <>
-          <div className="dashboard-workspace">
-            <div className="dashboard-cards" aria-label="Review key figures">
-              <section className="dashboard-section min-w-0 rounded-card bg-surface p-4" aria-label="Access Review Progress">
-                <SectionHeader title="Access Review Progress" icon={<UsersRound size={18} aria-hidden="true" />} />
+        <div className="flex flex-wrap items-center gap-2" data-testid="access-review-scope">
+          <ScopeBadge kind={scopeKind} />
+          <p className="ui-description">
+            SoD access reviews (roles, activities and risks) in the selected review context{data?.filtered ? ' and applied Work Queue filters' : ''}.{' '}
+            {data?.frozen ? 'Frozen snapshot (read only).' : 'Live evidence (updates with imports).'} Account Review is counted separately below.
+          </p>
+        </div>
+        {result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} title="The Reviews Overview could not be loaded" /> : !data || !p || !r || !periods ? <LoadingState /> : (
+          <div className="dashboard-workspace grid min-w-0 gap-4">
+            {/* B. Primary KPI cards */}
+            <DashboardKpiRow label="Review key figures">
+              <Kpi layout="expanded" icon={<UsersRound size={16} />} label="Users in scope" value={p.users.toLocaleString()}
+                note={data.filtered ? 'Filtered population' : 'All users in review context'}
+                onClick={() => openQueue('')} navigates data={{ metric: 'users_in_scope' }} />
+              <Kpi layout="expanded" icon={<CheckCircle2 size={16} />} label="Users with completed reviews" value={p.complete.toLocaleString()}
+                tone={p.complete ? 'success' : 'neutral'} note={p.users ? `${percent(p.complete, p.users)} of users in scope` : 'No applicable items'}
+                onClick={() => openQueue('complete')} navigates data={{ metric: 'users_complete' }} />
+              <Kpi layout="expanded" icon={<Clock size={16} />} label="Users requiring review" value={p.requiring_review.toLocaleString()}
+                tone={p.requiring_review ? 'warning' : 'neutral'} note={`${p.not_started.toLocaleString()} not started · ${p.partial.toLocaleString()} partly reviewed`}
+                onClick={() => openQueue('outstanding')} navigates data={{ metric: 'users_requiring_review' }} />
+              <Kpi layout="expanded" icon={<AlertTriangle size={16} />} label="Outstanding review items" value={outstandingTotal.toLocaleString()}
+                tone={outstandingTotal ? 'warning' : 'neutral'} note="Pending, under investigation and outdated (deduplicated)"
+                onClick={() => openQueue('outstanding')} navigates data={{ metric: 'outstanding_items' }} />
+            </DashboardKpiRow>
+
+            {/* C. Access Review Progress + D. Review Coverage */}
+            <DashboardGrid columns={2}>
+              <DashboardSection title="Access Review Progress" icon={<UsersRound size={18} aria-hidden="true" />} scope={scopeKind}
+                tip="Each user in scope is in exactly one mutually exclusive state: Completed, Partly reviewed or Not started. Removal recommendations and outdated decisions overlap with these states and are shown under Requires Attention.">
+                <DonutChart
+                  label="Access Review Progress"
+                  total={p.users}
+                  centerValue={p.users ? percent(p.complete, p.users) : '—'}
+                  centerLabel={p.users ? 'complete' : 'no users'}
+                  segments={[
+                    { key: 'complete', label: 'Completed', value: p.complete, tone: 'success', onOpen: () => openQueue('complete'), title: `Users with completed reviews: ${p.complete.toLocaleString()} of ${p.users.toLocaleString()}` },
+                    { key: 'partial', label: 'Partly reviewed', value: p.partial, tone: 'warning', onOpen: () => openQueue('outstanding'), title: `Partly reviewed users: ${p.partial.toLocaleString()} of ${p.users.toLocaleString()}` },
+                    { key: 'not_started', label: 'Not started', value: p.not_started, tone: 'neutral', onOpen: () => openQueue('outstanding'), title: `Users not yet started: ${p.not_started.toLocaleString()} of ${p.users.toLocaleString()}` },
+                  ]}
+                  caption={p.users ? `${p.complete.toLocaleString()} of ${p.users.toLocaleString()} users have all review items covered.` : 'No SAP users have applicable review items in this scope.'}
+                />
+              </DashboardSection>
+
+              <DashboardSection title="Review Coverage" icon={<ShieldCheck size={18} aria-hidden="true" />} scope={scopeKind}
+                tip="Covered means decided by a recorded decision or derived from other decisions (each item counted once). Derived risk coverage is not formal risk acceptance, and coverage is not verified remediation. Review types are never combined into one percentage.">
+                <div className="grid gap-3">
+                  {KINDS.map(({ kind, label }) => {
+                    const c = data.review_coverage[kind]
+                    const uncovered = Math.max(0, c.total - c.covered)
+                    return (
+                      <SegmentedProgress
+                        key={kind}
+                        label={label}
+                        summary={c.total ? `${c.covered.toLocaleString()} / ${c.total.toLocaleString()}` : 'No applicable items'}
+                        percent={c.total ? percent(c.covered, c.total) : undefined}
+                        total={c.total}
+                        segments={[
+                          { key: 'recorded', label: 'Recorded', value: c.manual, tone: 'success' },
+                          { key: 'derived', label: 'Derived', value: c.derived, tone: 'info' },
+                          { key: 'uncovered', label: 'Uncovered', value: uncovered, tone: 'neutral' },
+                        ]}
+                        detail={c.total > 0 ? (
+                          <>
+                            <span><span className="chart-swatch" data-tone="success" aria-hidden="true" /> Recorded {c.manual.toLocaleString()}</span>
+                            <span><span className="chart-swatch" data-tone="info" aria-hidden="true" /> Derived {c.derived.toLocaleString()}</span>
+                            <span><span className="chart-swatch" data-tone="neutral" aria-hidden="true" /> Uncovered {uncovered.toLocaleString()}</span>
+                            {kind === 'acceptance' && c.derived > 0 && <span>· Derived risk coverage is not formal risk acceptance</span>}
+                          </>
+                        ) : undefined}
+                      />
+                    )
+                  })}
+                </div>
+              </DashboardSection>
+            </DashboardGrid>
+
+            {/* E. Requires Attention */}
+            <DashboardSection title="Requires Attention" icon={<ListChecks size={18} aria-hidden="true" />} scope={scopeKind}
+              tip={`Actionable follow-up categories in the current scope. Categories can overlap (for example, an outdated decision or a user with removal recommendations), so do not sum them; the authoritative deduplicated total is ${outstandingTotal.toLocaleString()} outstanding review items.`}>
+              <InfoList>
+                {KINDS.map(({ kind, label }) => {
+                  const c = data.review_coverage[kind]
+                  const pendingAndInvestigate = c.pending + c.investigate
+                  return (
+                    <InfoRow key={kind} label={`Pending ${label.toLowerCase()}`} value={pendingAndInvestigate.toLocaleString()}
+                      tone={pendingAndInvestigate ? 'warning' : 'neutral'} onClick={() => openQueue('outstanding')} navigates
+                      note={c.investigate ? `${c.investigate.toLocaleString()} under investigation` : undefined} />
+                  )
+                })}
+                <InfoRow label="Outdated decisions" value={outdatedTotal.toLocaleString()} tone={outdatedTotal ? 'warning' : 'neutral'}
+                  onClick={() => openQueue('outstanding')} navigates
+                  note={p.with_outdated ? `${p.with_outdated.toLocaleString()} users affected · evidence changed after the decision` : 'Evidence changed after the decision; review again.'} />
+                <InfoRow label="Items under investigation" value={investigateTotal.toLocaleString()} tone={investigateTotal ? 'warning' : 'neutral'}
+                  onClick={() => openQueue('outstanding')} navigates note="Open investigations across role and activity reviews." />
+                <InfoRow label="Users with removal recommendations" value={p.with_removal.toLocaleString()} tone={p.with_removal ? 'error' : 'neutral'}
+                  onClick={() => openQueue('removal')} navigates note="Overlaps with completed and pending users." />
+              </InfoList>
+            </DashboardSection>
+
+            {/* F. Organizational review progress */}
+            <DashboardSection title="Organizational review progress" icon={<Building2 size={18} aria-hidden="true" />} scope={scopeKind}
+              actions={data.groups.available && rows.length > 0 ? (
+                <ButtonGroup label="Organizational progress display" value={groupView} onChange={value => setGroupView(value as 'table' | 'visual')}
+                  options={[{ value: 'table', label: 'Table', icon: <Table2 size={14} aria-hidden="true" /> }, { value: 'visual', label: 'Visual', icon: <BarChart3 size={14} aria-hidden="true" /> }]} />
+              ) : undefined}>
+              <Toolbar aria-label="Organizational grouping">
+                <FormField label="Group by"><Select value={groupBy} onChange={(event) => setGroupBy(event.target.value)}>{GROUPINGS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}</Select></FormField>
+                <SortControl label="Sort groups" value={groupSort} options={GROUP_SORTS} descending={groupDescending} onChange={setGroupSort} onDescending={setGroupDescending} />
+              </Toolbar>
+              {!data.groups.available ? <p role="status" className="ui-description">{data.groups.reason}</p>
+                : !rows.length ? <EmptyState>No SAP users with access-review items match the selected scope.</EmptyState>
+                : groupView === 'visual' ? (
+                  <div className={rows.length > 12 ? 'max-h-[26rem] overflow-y-auto pr-1' : undefined}>
+                    <BarChart label="Organizational review completion" max={100} data={rows.map(row => {
+                      const pct = row.users ? Math.floor((row.complete / row.users) * 100) : 0
+                      const filter = groupFilter(row)
+                      return {
+                        key: row.key || '__none__',
+                        label: row.label,
+                        value: pct,
+                        note: `% (${row.complete.toLocaleString()}/${row.users.toLocaleString()})`,
+                        title: `${row.label}: ${row.complete.toLocaleString()} of ${row.users.toLocaleString()} users complete (${pct}%), ${row.requiring_review.toLocaleString()} requiring review`,
+                        ariaLabel: `${row.label}: ${pct}% complete, ${row.complete.toLocaleString()} of ${row.users.toLocaleString()} users`,
+                        onOpen: filter ? () => openQueue('', filter) : undefined,
+                      }
+                    })} />
+                  </div>
+                ) : (
+                  <DataTable caption="Users and completed access reviews per group" regionLabel="Organizational review progress table" density="compact" sticky={rows.length > 10}>
+                    <thead>
+                      <tr>
+                        <th scope="col">{GROUPINGS.find((g) => g.value === groupBy)?.label}</th>
+                        <th scope="col" data-align="end">Users</th>
+                        <th scope="col" data-align="end">Complete</th>
+                        <th scope="col" data-align="end">Requiring review</th>
+                        <th scope="col">Completion</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => {
+                        const filter = groupFilter(row)
+                        const pct = row.users ? Math.floor((row.complete / row.users) * 100) : 0
+                        return (
+                          <tr key={row.key || '__none__'}>
+                            <th scope="row">{filter ? <button type="button" className="text-link" onClick={() => openQueue('', filter)} aria-label={`Open the Work Queue for ${row.label}`}>{row.label}</button> : row.label}</th>
+                            <td data-align="end">{row.users.toLocaleString()}</td>
+                            <td data-align="end">{row.complete.toLocaleString()}</td>
+                            <td data-align="end">{filter && row.requiring_review ? <button type="button" className="text-link" onClick={() => openQueue('outstanding', filter)} aria-label={`Open users requiring review in ${row.label}`}>{row.requiring_review.toLocaleString()}</button> : row.requiring_review.toLocaleString()}</td>
+                            <td>
+                              <div className="org-progress-bar">
+                                <div className="org-progress-bar-track" role="progressbar" aria-valuenow={row.complete} aria-valuemin={0} aria-valuemax={row.users || 1} aria-label={`${row.complete} of ${row.users} users complete in ${row.label}`}>
+                                  <span className="org-progress-bar-fill" style={{ width: `${row.users ? (row.complete / row.users) * 100 : 0}%` }} />
+                                </div>
+                                <span className="org-progress-bar-pct">{row.users ? `${pct}%` : '—'}</span>
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </DataTable>
+                )}
+              {data.groups.available && rows.length > 0 && (
+                <p className="ui-description">A user in several groups counts in each group; {(data.groups.distinct_users ?? 0).toLocaleString()} distinct users in total. Users without a value are listed in their own row.{groupBy === 'department' || groupBy === 'site' ? ' Department and site have no Work Queue filter, so their rows do not open the Work Queue.' : ''}</p>
+              )}
+            </DashboardSection>
+
+            {/* G. Review Decision Details (collapsed by default) */}
+            <CollapsibleDashboardSection title="Review Decision Details" icon={<ClipboardCheck size={18} aria-hidden="true" />}
+              summary={`${recordedTotal.toLocaleString()} recorded · ${derivedTotal.toLocaleString()} derived · ${outdatedTotal.toLocaleString()} outdated`}
+              scope={scopeKind}
+              tip="Recorded decision states separated by review type (roles, activities and risks), alongside derived coverage and outdated items.">
+              <DashboardGrid columns={3}>
+                {KINDS.map(({ kind, label }) => (
+                  <div key={kind} className="grid gap-1.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">{label}</h3>
+                    <InfoList label={`${label} decisions`}>
+                      {DECISIONS[kind].map(([state, name, tone]) => (
+                        <InfoRow key={state} label={name} value={(data.decisions[kind][state] ?? 0).toLocaleString()} tone={data.decisions[kind][state] ? tone : 'neutral'} />
+                      ))}
+                      {data.review_coverage[kind].derived > 0 && <InfoRow label="Derived coverage (no own decision)" value={data.review_coverage[kind].derived.toLocaleString()} />}
+                      {data.review_coverage[kind].outdated > 0 && <InfoRow label="Outdated (superseded evidence)" value={data.review_coverage[kind].outdated.toLocaleString()} tone="warning" />}
+                    </InfoList>
+                  </div>
+                ))}
+              </DashboardGrid>
+            </CollapsibleDashboardSection>
+
+            {/* H. Remediation & Review Periods */}
+            <DashboardGrid columns={2}>
+              <DashboardSection title="Remediation" icon={<Wrench size={18} aria-hidden="true" />} scope={scopeKind}
+                tip="Removal recommendations are decisions, not proof of removal. Verified removals confirm newer imported SAP data no longer contains the assignment.">
                 <InfoList>
-                  <InfoRow primary label="Users in scope" value={p.users.toLocaleString()} onClick={() => openQueue('')} navigates />
-                  <InfoRow label="Users requiring review" value={p.requiring_review.toLocaleString()} tone={p.requiring_review ? 'warning' : 'neutral'} onClick={() => openQueue('outstanding')} navigates note={`${p.partial.toLocaleString()} partly reviewed · ${p.not_started.toLocaleString()} not started`} />
-                  <InfoRow label="Users with completed reviews" value={p.complete.toLocaleString()} tone={p.complete ? 'success' : 'neutral'} onClick={() => openQueue('complete')} navigates
-                    progress={p.users ? { value: p.complete, max: p.users, label: `${p.complete} of ${p.users} users complete`, tone: 'success' } : undefined} />
-                  <InfoRow label="Completion" value={percent(p.complete, p.users)} />
-                  <InfoRow label="Users with removal recommendations" value={p.with_removal.toLocaleString()} tone={p.with_removal ? 'error' : 'neutral'} onClick={() => openQueue('removal')} navigates note="Overlaps with the counts above: a complete user can have a removal recommendation." />
-                  <InfoRow label="Users with outdated decisions" value={p.with_outdated.toLocaleString()} tone={p.with_outdated ? 'warning' : 'neutral'} note="Also counted as requiring review." />
-                </InfoList>
-              </section>
-              <section className="dashboard-section min-w-0 rounded-card bg-surface p-4" aria-label="Review Coverage">
-                <SectionHeader title="Review Coverage" icon={<ShieldCheck size={18} aria-hidden="true" />} />
-                <InfoList>
-                  {KINDS.map(({ kind, label }) => { const c = data.review_coverage[kind]; return <InfoRow key={kind} label={label} value={c.total ? `${c.covered.toLocaleString()} / ${c.total.toLocaleString()}` : 'No applicable items'}
-                    note={c.total ? `${percent(c.covered, c.total)} · ${c.manual.toLocaleString()} recorded, ${c.derived.toLocaleString()} derived` : undefined}
-                    progress={c.total ? { value: c.covered, max: c.total, label: `${c.covered} of ${c.total} ${label.toLowerCase()} covered`, tone: 'success' } : undefined} /> })}
-                </InfoList>
-                <p className="ui-description">Covered means decided by a recorded decision or derived from other decisions (each item once). Risk coverage is not formal risk acceptance, and coverage is not verified remediation. Review types are not combined into one percentage.</p>
-              </section>
-              <section className="dashboard-section min-w-0 rounded-card bg-surface p-4" aria-label="Review Workload">
-                <SectionHeader title="Review Workload" icon={<ListChecks size={18} aria-hidden="true" />} />
-                <InfoList>
-                  {KINDS.map(({ kind, label }) => <InfoRow key={kind} label={`Pending ${label.toLowerCase()}`} value={(data.review_coverage[kind].pending + data.review_coverage[kind].investigate).toLocaleString()} onClick={() => openQueue('outstanding')} navigates
-                    note={data.review_coverage[kind].investigate ? `${data.review_coverage[kind].investigate.toLocaleString()} under investigation` : undefined} />)}
-                  <InfoRow label="Outdated decisions" value={KINDS.reduce((sum, { kind }) => sum + data.review_coverage[kind].outdated, 0).toLocaleString()} tone="warning" onClick={() => openQueue('outstanding')} navigates note="Evidence changed after the decision; review again." />
-                  <InfoRow primary label="Outstanding review items" value={KINDS.reduce((sum, { kind }) => sum + data.review_coverage[kind].outstanding, 0).toLocaleString()} note="Pending, under investigation and outdated items, each counted once." />
-                </InfoList>
-              </section>
-              <section className="dashboard-section min-w-0 rounded-card bg-surface p-4" aria-label="Review Decisions">
-                <SectionHeader title="Review Decisions" icon={<ClipboardCheck size={18} aria-hidden="true" />} />
-                {KINDS.map(({ kind, label }) => <InfoList key={kind} label={`${label} decisions`}>
-                  <li className="ui-description font-semibold">{label}</li>
-                  {DECISIONS[kind].map(([state, name, tone]) => <InfoRow key={state} label={name} value={(data.decisions[kind][state] ?? 0).toLocaleString()} tone={data.decisions[kind][state] ? tone : 'neutral'} />)}
-                  {data.review_coverage[kind].derived > 0 && <InfoRow label="Derived coverage (no own decision)" value={data.review_coverage[kind].derived.toLocaleString()} />}
-                  {data.review_coverage[kind].outdated > 0 && <InfoRow label="Outdated (superseded evidence)" value={data.review_coverage[kind].outdated.toLocaleString()} tone="warning" />}
-                </InfoList>)}
-              </section>
-              <section className="dashboard-section min-w-0 rounded-card bg-surface p-4" aria-label="Remediation">
-                <SectionHeader title="Remediation" icon={<Wrench size={18} aria-hidden="true" />} />
-                <InfoList>
-                  <InfoRow primary label="Assignments recommended for removal" value={r.removal_recommended.toLocaleString()} tone={r.removal_recommended ? 'error' : 'neutral'} onClick={() => openRemediation('')} navigates note="A recommendation, not proof of removal." />
+                  <InfoRow primary label="Assignments recommended for removal" value={r.removal_recommended.toLocaleString()} tone={r.removal_recommended ? 'error' : 'neutral'} onClick={() => openRemediation('')} navigates note="Recommendation, not proof of removal." />
                   <InfoRow label="Awaiting a remediation action" value={r.awaiting_action.toLocaleString()} tone={r.awaiting_action ? 'warning' : 'neutral'} onClick={() => openRemediation('untracked')} navigates />
                   <InfoRow label="Open remediation actions" value={r.open_actions.toLocaleString()} onClick={() => openRemediation('')} navigates />
                   <InfoRow label="Overdue actions" value={r.overdue.toLocaleString()} tone={r.overdue ? 'error' : 'neutral'} />
                   <InfoRow label="Actions recorded as completed" value={r.completed_actions.toLocaleString()} note="Manually recorded, not proof of removal." />
-                  <InfoRow label="Removals confirmed by SAP evidence" value={r.verified_removals.toLocaleString()} tone={r.verified_removals ? 'success' : 'neutral'} onClick={() => openRemediation('verified')} navigates note="Newer imported SAP data no longer contains the assignment." />
+                  <InfoRow label="Removals confirmed by SAP evidence" value={r.verified_removals.toLocaleString()} tone={r.verified_removals ? 'success' : 'neutral'} onClick={() => openRemediation('verified')} navigates note="Newer SAP evidence no longer contains the assignment." />
                 </InfoList>
-              </section>
-              <section className="dashboard-section min-w-0 rounded-card bg-surface p-4" aria-label="Review Periods">
-                <SectionHeader title="Review Periods" icon={<CalendarRange size={18} aria-hidden="true" />} />
+              </DashboardSection>
+              <DashboardSection title="Review Periods" icon={<CalendarRange size={18} aria-hidden="true" />} scope="global"
+                tip="Global: counts every review period you can open, independent of the selected review context or filters."
+                footnote="Global: every review period you can open, not limited by the review context or filters.">
                 <InfoList>
                   <InfoRow label="Open periods (Draft, In review)" value={periods.open.toLocaleString()} onClick={() => change({ reviewsView: 'periods' })} navigates />
                   <InfoRow label="Awaiting approval" value={periods.awaiting_approval.toLocaleString()} tone={periods.awaiting_approval ? 'warning' : 'neutral'} onClick={() => change({ reviewsView: 'periods' })} navigates />
@@ -221,32 +378,10 @@ function AccessReviewsOverview() {
                   <InfoRow label="Closed" value={periods.closed.toLocaleString()} />
                   {periods.rejected > 0 && <InfoRow label="Rejected (returned for review)" value={periods.rejected.toLocaleString()} tone="warning" />}
                 </InfoList>
-                <p className="ui-description">Global: every review period you can open, not limited by the review context or filters.</p>
-              </section>
-            </div>
+              </DashboardSection>
+            </DashboardGrid>
           </div>
-          <section className="dashboard-section min-w-0 rounded-card bg-surface p-4" aria-label="Organizational review progress">
-            <SectionHeader title="Organizational review progress" icon={<Building2 size={18} aria-hidden="true" />} />
-            <Toolbar aria-label="Organizational grouping">
-              <FormField label="Group by"><Select value={groupBy} onChange={(event) => setGroupBy(event.target.value)}>{GROUPINGS.map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}</Select></FormField>
-              <SortControl label="Sort groups" value={groupSort} options={GROUP_SORTS} descending={groupDescending} onChange={setGroupSort} onDescending={setGroupDescending} />
-            </Toolbar>
-            {!data.groups.available ? <p role="status" className="ui-description">{data.groups.reason}</p>
-              : !rows.length ? <EmptyState>No SAP users with access-review items match the selected scope.</EmptyState>
-              : <>
-                <DataTable caption="Users and completed access reviews per group" regionLabel="Organizational review progress table" density="compact">
-                    <thead><tr><th scope="col">{GROUPINGS.find((g) => g.value === groupBy)?.label}</th><th scope="col">Users</th><th scope="col">Complete</th><th scope="col">Requiring review</th><th scope="col">Completion</th></tr></thead>
-                    <tbody>{rows.map((row) => { const filter = groupFilter(row); return <tr key={row.key || '__none__'}>
-                      <th scope="row">{filter ? <button type="button" className="text-link" onClick={() => openQueue('', filter)} aria-label={`Open the Work Queue for ${row.label}`}>{row.label}</button> : row.label}</th>
-                      <td>{row.users.toLocaleString()}</td><td>{row.complete.toLocaleString()}</td>
-                      <td>{filter && row.requiring_review ? <button type="button" className="text-link" onClick={() => openQueue('outstanding', filter)} aria-label={`Open users requiring review in ${row.label}`}>{row.requiring_review.toLocaleString()}</button> : row.requiring_review.toLocaleString()}</td>
-                      <td><progress value={row.complete} max={row.users || 1} aria-label={`${row.complete} of ${row.users} users complete in ${row.label}`} /> {percent(row.complete, row.users)}</td>
-                    </tr> })}</tbody>
-                </DataTable>
-                <p className="ui-description">A user in several groups counts in each group; {(data.groups.distinct_users ?? 0).toLocaleString()} distinct users in total. Users without a value are listed in their own row.{groupBy === 'department' || groupBy === 'site' ? ' Department and site have no Work Queue filter, so their rows do not open the Work Queue.' : ''}</p>
-              </>}
-          </section>
-        </>}
+        )}
       </SodFilters>
     </section>
   )
@@ -262,19 +397,18 @@ function AccountReviewsOverview() {
   const result = useQuery({ queryKey: ['account-review', 'reviews-overview'], queryFn: () => apiRequest<AccountReviewSummary>('/api/account-review?limit=1') })
   const data = result.data, value = (key: string) => (data?.summary[key] ?? 0).toLocaleString()
   return (
-    <Card aria-label="Account reviews">
-      <h2 className="flex items-center gap-2 text-base font-semibold"><UserCheck size={16} aria-hidden="true" />Account reviews</h2>
-      <p className="ui-description">Account Review in User Access checks SAP accounts against Employee Directory and license evidence (validity, locks, technical users, position changes). Its decisions are account findings, separate from SoD access-review decisions on roles, activities and risks, and are not included in the access-review counters.</p>
-      <p className="ui-description" data-testid="account-review-scope">Scope: every SAP account you can access. Filters on the Account Review page do not apply here; Account Review shows its own filtered counters.</p>
+    <DashboardSection title="Account reviews" icon={<UserCheck size={18} aria-hidden="true" />} scope="independent"
+      actions={<AccountReviewLink primary />}
+      tip="Account Review checks SAP accounts against Employee Directory and license evidence (validity, locks, technical users, position changes). Its decisions are separate from SoD access-review decisions and are not included in access-review counters.">
+      <p className="ui-description" data-testid="account-review-scope">Scope: every SAP account you can access. Separate from SoD access reviews; Account Review page filters do not apply here.</p>
       {result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} title="Account Review progress could not be loaded" />
         : !data ? <LoadingState />
         : !data.loaded ? <p className="ui-description" role="status">No SAP user data is loaded yet.</p>
         : <section className="sod-tiles" aria-label="Account review progress">
-          <Kpi label="SAP accounts" value={value('total')} />
-          <Kpi label="Requiring review" value={value('requiring_review')} tone={stateTone('Needs review', data.summary.requiring_review ?? 0)} />
-          <Kpi label="Completed" value={value('completed')} tone={stateTone('Complete', data.summary.completed ?? 0)} />
+          <Kpi layout="expanded" label="SAP accounts" value={value('total')} />
+          <Kpi layout="expanded" label="Requiring review" value={value('requiring_review')} tone={stateTone('Needs review', data.summary.requiring_review ?? 0)} />
+          <Kpi layout="expanded" label="Completed" value={value('completed')} tone={stateTone('Complete', data.summary.completed ?? 0)} />
         </section>}
-      <Toolbar><AccountReviewLink primary /></Toolbar>
-    </Card>
+    </DashboardSection>
   )
 }

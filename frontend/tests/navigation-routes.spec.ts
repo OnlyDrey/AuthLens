@@ -73,14 +73,14 @@ test('Users and Reviews list their pages in the approved order; account reviews 
 test('the Directory & Data Health card is administrator-only (NAV-5)', async ({ page }) => {
   const card = page.getByRole('region', { name: 'Directory & Data Health', exact: true })
   await page.goto('/#session=browser-test-session')
-  await expect(page.getByRole('region', { name: 'Access & Risk', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Access Landscape', exact: true })).toBeVisible()
   await expect(card).toBeVisible() // the browser host is an administrator session
   // A signed-in viewer: the whole card is absent (no reduced version) and Settings, which holds Data Health, is not offered.
   const viewer = { id: 'viewer-id', username: 'viewer', display_name: 'Viewer', role: 'viewer', permissions: ['read', 'export', 'profile'], enabled: true, revision: 1, last_login: null }
   await page.route('**/api/auth/state', route => route.fulfill({ json: { provider: 'local-sessions', setup_required: false } }))
   await page.route('**/api/auth/me', route => route.fulfill({ json: viewer }))
   await page.reload()
-  await expect(page.getByRole('region', { name: 'Access & Risk', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Access Landscape', exact: true })).toBeVisible()
   await expect(card).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Open settings', exact: true })).toHaveCount(0)
 })

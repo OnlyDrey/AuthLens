@@ -247,17 +247,17 @@ test('Dashboard directory and review rows open supported evidence filters', asyn
   await expect(dashboard.getByRole('region', { name: 'Key figures', exact: true })).toHaveCount(0)
   const directory = dashboard.getByRole('region', { name: 'Directory & Data Health', exact: true })
   await expect(directory).toContainText('75.0%')
-  await expect(directory.getByRole('button', { name: 'Matched identities', exact: true })).toBeVisible()
-  await directory.getByRole('button', { name: 'Missing matches', exact: true }).click()
+  await expect(directory.getByRole('button', { name: /^Matched identities:/ })).toBeVisible()
+  await directory.getByRole('button', { name: /^Missing matches:/ }).click()
   await expect(page.getByRole('button', { name: 'Remove review finding Missing directory matches', exact: true })).toBeVisible()
   await expect(
     page.getByRole('region', { name: 'Account review results', exact: true }),
   ).toContainText('DEMO_UNKNOWN')
   await page.goBack()
-  await dashboard.getByRole('region', { name: 'Directory & Data Health', exact: true }).getByRole('button', { name: 'Matched identities', exact: true }).click()
+  await dashboard.getByRole('region', { name: 'Directory & Data Health', exact: true }).getByRole('button', { name: /^Matched identities:/ }).click()
   await expect(page.getByRole('button', { name: 'Remove review finding Reliably matched identities', exact: true })).toBeVisible()
   await page.goBack()
-  await dashboard.getByRole('region', { name: 'Review Progress', exact: true }).getByRole('button', { name: /^Not yet reviewed:/ }).click()
+  await dashboard.getByRole('region', { name: 'Account Review', exact: true }).getByRole('button', { name: /^Not yet reviewed:/ }).click()
   await expect(page.getByRole('button', { name: 'Remove review finding Pending reviews', exact: true })).toBeVisible()
 })
 

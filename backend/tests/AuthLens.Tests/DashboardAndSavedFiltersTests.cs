@@ -256,6 +256,123 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
         }
     }
 
+    /// <summary>SOD-01: group heatmap summary returns distinct detected risks and activities per SAP user group and distinct overall totals
+    /// across both risk and activity modes, current and frozen review contexts, and CSV exports without summing group counts or counting
+    /// configured definitions that lack detected evidence.</summary>
+    [Fact]
+    public async Task SoD_group_heatmap_summary_computes_distinct_risks_and_activities_per_group_and_total()
+    {
+        foreach (var source in new[] { "roles", "users", "sod" })
+            await Import(source, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sod", "analysis", source + ".sod.txt")));
+        var settings = JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
+        settings["features"]!["sod"] = true;
+        Assert.True((await _client.PostAsync("/api/configuration", new StringContent(settings.ToJsonString(), Encoding.UTF8, "application/json"))).IsSuccessStatusCode);
+        async Task<JsonNode> Get(string url) => JsonNode.Parse(await _client.GetStringAsync(url))!;
+
+        var riskUsers = await Get("/api/sod/matrix/risk?context=current&limit=200");
+        var activityUsers = await Get("/api/sod/matrix/activity?context=current&limit=200");
+        var risksByUser = riskUsers["rows"]!.AsArray().ToDictionary(
+            r => (string)r!["user"]!,
+            r => r!["cells"]!.AsObject().Select(c => c.Key).ToHashSet(StringComparer.Ordinal),
+            StringComparer.Ordinal);
+        var activitiesByUser = activityUsers["rows"]!.AsArray().ToDictionary(
+            r => (string)r!["user"]!,
+            r => r!["cells"]!.AsObject().Select(c => c.Key).ToHashSet(StringComparer.Ordinal),
+            StringComparer.Ordinal);
+        var groupsByUser = riskUsers["rows"]!.AsArray().ToDictionary(
+            r => (string)r!["user"]!,
+            r => { var g = r!["groups"]!.AsArray().Select(x => (string)x!).ToList(); return g.Count > 0 ? g : new List<string> { "(no group)" }; },
+            StringComparer.Ordinal);
+
+        var expectedGroupUsers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var expectedGroupRisks = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var expectedGroupActivities = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var allExpectedRisks = new HashSet<string>(StringComparer.Ordinal);
+        var allExpectedActivities = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (user, userGroups) in groupsByUser)
+        {
+            var ur = risksByUser.GetValueOrDefault(user) ?? [];
+            var ua = activitiesByUser.GetValueOrDefault(user) ?? [];
+            allExpectedRisks.UnionWith(ur);
+            allExpectedActivities.UnionWith(ua);
+            foreach (var group in userGroups)
+            {
+                if (!expectedGroupUsers.TryGetValue(group, out var gu)) expectedGroupUsers[group] = gu = new(StringComparer.Ordinal);
+                if (!expectedGroupRisks.TryGetValue(group, out var gr)) expectedGroupRisks[group] = gr = new(StringComparer.Ordinal);
+                if (!expectedGroupActivities.TryGetValue(group, out var ga)) expectedGroupActivities[group] = ga = new(StringComparer.Ordinal);
+                gu.Add(user);
+                gr.UnionWith(ur);
+                ga.UnionWith(ua);
+            }
+        }
+
+        foreach (var kind in new[] { "risk", "activity" })
+        {
+            // Without summary=true, v1 row shape has no risks/activities counters.
+            var legacy = await Get($"/api/sod/matrix/{kind}?context=current&group_by=group&limit=200");
+            Assert.All(legacy["rows"]!.AsArray(), r => { Assert.Null(r!["risks"]); Assert.Null(r["activities"]); });
+
+            // With summary=true, both risk and activity modes expose exact per-group and overall distinct counts.
+            var summary = await Get($"/api/sod/matrix/{kind}?context=current&group_by=group&limit=200&summary=true");
+            var rows = summary["rows"]!.AsArray().Select(r => r!.AsObject()).ToList();
+            Assert.NotEmpty(rows);
+            foreach (var row in rows)
+            {
+                var group = (string)row["user"]!;
+                Assert.Equal(expectedGroupUsers[group].Count, (int)row["users"]!);
+                Assert.Equal(expectedGroupRisks[group].Count, (int)row["risks"]!);
+                Assert.Equal(expectedGroupActivities[group].Count, (int)row["activities"]!);
+            }
+            var totals = summary["totals"]!.AsObject();
+            Assert.Equal(groupsByUser.Count, (int)totals["users"]!);
+            Assert.Equal(allExpectedRisks.Count, (int)totals["risks"]!);
+            Assert.Equal(allExpectedActivities.Count, (int)totals["activities"]!);
+            // Distinct totals must never exceed the sum of per-group counts.
+            Assert.True((int)totals["risks"]! <= rows.Sum(r => (int)r["risks"]!));
+            Assert.True((int)totals["activities"]! <= rows.Sum(r => (int)r["activities"]!));
+            // Only detected risks are counted (never configured definitions without detected evidence).
+            Assert.Equal(riskUsers["columns"]!.AsArray().Count, (int)totals["risks"]!);
+            Assert.Equal(activityUsers["columns"]!.AsArray().Count, (int)totals["activities"]!);
+
+            // Empty population returns 0 across all distinct totals.
+            var empty = await Get($"/api/sod/matrix/{kind}?context=current&group_by=group&summary=true&population=overview&usernames=NO_SUCH_USER_X");
+            Assert.Empty(empty["rows"]!.AsArray());
+            Assert.Equal(0, (int)empty["totals"]!["users"]!);
+            Assert.Equal(0, (int)empty["totals"]!["risks"]!);
+            Assert.Equal(0, (int)empty["totals"]!["activities"]!);
+
+            // CSV export includes per-group risks/activities and distinct overall totals.
+            var csv = await _client.GetStringAsync($"/api/sod/matrix/{kind}/group-export?context=current");
+            var lines = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var header = lines[0].Trim('\r').Split(';').Select(c => c.Trim('"')).ToArray();
+            Assert.Equal(["SAP_USER_GROUP", kind == "risk" ? "RISK_ID" : "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "ACTIVITIES_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL"], header);
+            Assert.True(lines.Length > 1);
+            var first = lines[1].Trim('\r').Split(';').Select(c => c.Trim('"')).ToArray();
+            Assert.Equal(groupsByUser.Count.ToString(), first[6]);
+            Assert.Equal(allExpectedRisks.Count.ToString(), first[7]);
+            Assert.Equal(allExpectedActivities.Count.ToString(), first[8]);
+        }
+
+        // Frozen review period context produces matching distinct summary counters.
+        var periodIndex = await Get("/api/sod/periods");
+        var periodPayload = new JsonObject
+        {
+            ["name"] = "SOD-01 Frozen Check",
+            ["start"] = "2026-01-01",
+            ["end"] = "2026-12-31",
+            ["evaluation_date"] = "2026-06-01",
+            ["expected_revision"] = (int)periodIndex["revision"]!,
+        };
+        var periodResp = await _client.PostAsync("/api/sod/periods", new StringContent(periodPayload.ToJsonString(), Encoding.UTF8, "application/json"));
+        Assert.True(periodResp.IsSuccessStatusCode, await periodResp.Content.ReadAsStringAsync());
+        var periodId = (string)JsonNode.Parse(await periodResp.Content.ReadAsStringAsync())!["period"]!["id"]!;
+        var frozen = await Get($"/api/sod/matrix/risk?context={Uri.EscapeDataString(periodId)}&group_by=group&limit=200&summary=true");
+        Assert.Equal(periodId, (string)frozen["period"]!["id"]!);
+        Assert.Equal(groupsByUser.Count, (int)frozen["totals"]!["users"]!);
+        Assert.Equal(allExpectedRisks.Count, (int)frozen["totals"]!["risks"]!);
+        Assert.Equal(allExpectedActivities.Count, (int)frozen["totals"]!["activities"]!);
+    }
+
     [Theory]
     [InlineData(0, "0–5")]
     [InlineData(5, "0–5")]

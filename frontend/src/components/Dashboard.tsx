@@ -6,9 +6,9 @@ import {FilterLayout,PageToolbar} from '@/components/Shared/FilterLayout'
 import {useModules} from '@/hooks/useModules'
 import {ModuleBadge} from '@/components/Modules/ModuleBadge'
 import {useSourceEvidence} from '@/components/Settings/SourceStatus'
-import { PageHeader, SectionHeader, StatusBadge } from '@/components/Shared/Presentation'
+import { PageHeader, SectionHeader, StatusBadge, Toolbar } from '@/components/Shared/Presentation'
 import { ModeBadge } from '@/components/Shared/StatusBadges'
-import { RefreshCw, AlertTriangle, Loader2, CircleDashed, LayoutDashboard, ShieldAlert, ShieldCheck, HeartPulse, BarChart3, SlidersHorizontal, UsersRound as ConflictUsers } from 'lucide-react'
+import { RefreshCw, AlertTriangle, Loader2, CircleDashed, LayoutDashboard, ShieldAlert, ShieldCheck, HeartPulse, BarChart3, SlidersHorizontal, UsersRound as ConflictUsers, Layers } from 'lucide-react'
 import { formatTimestamp } from '@/lib/dateFormat'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -27,16 +27,17 @@ import { useViewHistory } from '@/hooks/useViewHistory'
 import { kpiTone } from '@/lib/kpiTone'
 import { useApplicationData } from '@/state/ApplicationData'
 import { InfoList, InfoRow } from '@/components/Shared/InfoList'
-import { BarChart, StackedBar } from '@/components/Shared/Charts'
-import { InfoTip } from '@/components/Shared/InfoTip'
+import { BarChart, DonutChart, StackedBar } from '@/components/Shared/Charts'
+import { DashboardKpiRow, DashboardSection, ScopeBadge } from '@/components/Shared/DashboardPrimitives'
+import { Kpi } from '@/components/Shared/Kpi'
 import { Dialog } from '@/components/Shared/Dialog'
-import { MATCH_HEALTH_LEGEND, matchHealthTone } from '@/lib/health'
+import { MATCH_HEALTH_LEGEND } from '@/lib/health'
 import { ASSIGNMENT_BANDS } from '@/lib/assignmentBands'
 import { sourceState } from '@/lib/sourceState'
 import { fetchConfiguration } from '@/api/configuration'
 import { useAuthentication } from '@/components/Auth/Authentication'
-/** Cards below SAP Overview, in reading order. Reordering this list reorders the rendered elements. */
-export const DASHBOARD_CARDS = ['access-risk', 'review-progress', 'directory-health', 'sod', 'role-distribution', 'assignment-distribution'] as const
+/** Cards below the primary KPI strip, in reading order (DSH-02). Reordering this list reorders the rendered elements. */
+export const DASHBOARD_CARDS = ['access-landscape', 'directory-health', 'role-distribution', 'assignment-distribution', 'account-review', 'sod'] as const
 type DashboardCard = (typeof DASHBOARD_CARDS)[number]
 const SOURCE_NAMES: Record<string, string> = { roles: 'Role Catalogue', users: 'User–Role Mapping', employees: 'Employee Directory', sod: 'SoD Matrix' }
 /** Account Review filter applied when a Dashboard metric opens it. Each value is a real finding the review list can filter by. */
@@ -108,6 +109,7 @@ export function Dashboard() {
   const sodEnabled=configuration.data?.settings.features?.sod===true
   const sodSummary=useQuery({queryKey:['sod-overview',subjectParameters],enabled:sodEnabled,queryFn:()=>apiRequest<{governance:{available:boolean;reason?:string|null;missing?:string[];users_with_conflicts?:number;user_risk_findings?:number;activities?:Record<string,number>;acceptance?:Record<string,number>;review_coverage?:Record<string,{total:number;reviewed:number}>;remediation?:{open_actions:number;overdue:number}}}>('/api/sod/overview'+(subjectParameters?'?'+subjectParameters:''))})
   const openSod=(sodView:'overview'|'risk-matrix'|'activity-matrix'|'reviews')=>change({page:'sod',sodView,settings:false,detailRole:null,sodFilters:{...view.sodFilters,shared:{...view.sodFilters?.shared,...subjectFilters}}})
+  const openReviews=(reviewsView:'overview'|'queue'|'remediation')=>change({page:'reviews',reviewsView,settings:false,detailRole:null,sodFilters:{...view.sodFilters,shared:{...view.sodFilters?.shared,...subjectFilters}}})
   const query = useQuery({
     queryKey: ['dashboard',subjectParameters],
     queryFn: () =>
@@ -195,103 +197,116 @@ export function Dashboard() {
   })
   const metricOf = (d: DashboardData, id: string) => d.metrics.find(m => m.id === id)
   const list = (d: DashboardData, ids: readonly string[]) => ids.map(id => metricOf(d, id)).filter((m): m is Metric => !!m)
-  /** Card with a heading, an optional info popover for secondary explanations and a short footnote. */
-  const card = (name: string, icon: ReactNode, children: ReactNode, opts: { note?: string; tip?: ReactNode; className?: string } = {}) => (
-    <section key={name} aria-label={name} className={`dashboard-section dashboard-card ${opts.className ?? ''}`.trim()}>
-      <SectionHeader title={name} icon={icon}>{opts.tip && <InfoTip label={`About ${name}`}>{opts.tip}</InfoTip>}</SectionHeader>
-      {children}
-      {opts.note && <p className="text-xs text-[var(--muted)]">{opts.note}</p>}
-    </section>
-  )
-  /** Access & Risk: SAP users as the primary figure, the remaining source facts as compact rows. */
-  const renderAccessRisk = (d: DashboardData) => {
-    const users = metricOf(d, 'users')
-    return card('Access & Risk', <ShieldAlert size={18}/>, (
-      <InfoList label="Access & Risk">
-        {users && row(users, { primary: true })}
-        {list(d, ['ad_disabled_open', 'assignments', ...(filtered ? ['assigned_roles', 'assigned_tcodes'] : []), 'mappings', 'roles', 'releases']).map(m => row(m, m.id === 'ad_disabled_open' ? { label: 'AD disabled / SAP active' } : {}))}
+  const sodGovernance = sodSummary.data?.governance
+  const sodPendingCount = sodGovernance?.available
+    ? (sodGovernance.review_coverage
+        ? Object.values(sodGovernance.review_coverage).reduce((total, item) => total + Math.max(0, item.total - item.reviewed), 0)
+        : (sodGovernance.activities?.Pending || 0) + (sodGovernance.activities?.Outdated || 0) + (sodGovernance.acceptance?.Pending || 0) + (sodGovernance.acceptance?.Outdated || 0))
+    : null
+  const sodBusy = sodEnabled && (!sodGovernance || (!sodGovernance.available && loading)) && !sodSummary.isError
+
+  /** B. Primary KPI cards: global access volume plus SoD/review operational signals when enabled. Never zero-fills loading or unavailable states. */
+  const renderPrimaryKpis = (d: DashboardData) => {
+    const users = metricOf(d, 'users'), assignments = metricOf(d, 'assignments')
+    const metricKpi = (metric: Metric | undefined, fallbackLabel: string, icon: ReactNode) => {
+      if (!metric) return null
+      const { unavailable, value } = present(metric)
+      return (
+        <Kpi layout="expanded" icon={icon} label={metric.label || fallbackLabel} value={value}
+          tone={kpiTone(metric.id, metric.value)}
+          note={unavailable ? metric.unavailable_reason : filtered ? 'Filtered population' : 'All validated SAP users'}
+          title={metric.context} data={{ metric: metric.id }} onClick={() => open(metric)} navigates />
+      )
+    }
+    const sodKpiValue = (readyValue: number | null) =>
+      sodSummary.isError && !sodGovernance ? 'Error'
+        : sodBusy ? <><span className="dashboard-skeleton" aria-hidden="true" /><span className="sr-only">Loading</span></>
+        : sodGovernance?.available && readyValue !== null ? readyValue.toLocaleString()
+        : 'Unavailable'
+    const sodKpiNote = (readyNote: string) =>
+      sodSummary.isError && !sodGovernance ? 'SoD analysis could not be loaded'
+        : sodBusy ? 'Preparing SoD analysis…'
+        : sodGovernance?.available ? readyNote
+        : 'SoD analysis unavailable'
+    return (
+      <DashboardKpiRow label="Dashboard key figures" count={sodEnabled ? 4 : 2}>
+        {metricKpi(users, 'SAP users', <UsersRound size={16} />)}
+        {metricKpi(assignments, 'Role assignment records', <Layers size={16} />)}
+        {sodEnabled && (
+          <Kpi layout="expanded" icon={<ConflictUsers size={16} />} label="Users with potential conflicts"
+            value={sodKpiValue(sodGovernance?.users_with_conflicts ?? 0)}
+            tone={sodGovernance?.available ? kpiTone('users_with_conflicts', sodGovernance.users_with_conflicts ?? 0) : 'neutral'}
+            note={sodKpiNote('Potential conflicts in scope')}
+            data={{ metric: 'sod_conflicts' }}
+            onClick={sodGovernance?.available ? () => openSod('risk-matrix') : undefined}
+            navigates={!!sodGovernance?.available} />
+        )}
+        {sodEnabled && (
+          <Kpi layout="expanded" icon={<CircleDashed size={16} />} label="Outstanding access-review items"
+            value={sodKpiValue(sodPendingCount)}
+            tone={sodGovernance?.available ? kpiTone('sod_reviews_pending', sodPendingCount ?? 0) : 'neutral'}
+            note={sodKpiNote('Pending or outdated SoD reviews')}
+            data={{ metric: 'sod_reviews_pending' }}
+            onClick={sodGovernance?.available ? () => openReviews('queue') : undefined}
+            navigates={!!sodGovernance?.available} />
+        )}
+      </DashboardKpiRow>
+    )
+  }
+
+  /** C. Access Landscape: catalogue, release, mapping and account-access source counts. */
+  const renderAccessLandscape = (d: DashboardData) => (
+    <DashboardSection key="access-landscape" title="Access Landscape" icon={<Database size={18} aria-hidden="true" />}
+      scope={filtered ? 'filtered' : 'global'}
+      footnote="Counts describe source evidence, not effective SAP authorization.">
+      <InfoList label="Access Landscape">
+        {list(d, ['roles', 'releases', 'mappings', 'ad_disabled_open', ...(filtered ? ['assigned_roles', 'assigned_tcodes'] : [])]).map(m =>
+          row(m, m.id === 'ad_disabled_open' ? { label: 'AD disabled / SAP active' } : {}))}
       </InfoList>
-    ), { note: 'Counts describe source evidence, not effective SAP authorization.' })
-  }
-  /** Review Progress: the single Dashboard presentation of account review completion. */
-  const renderReviewProgress = (d: DashboardData) => {
-    const reviewed = metricOf(d, 'reviewed'), pending = metricOf(d, 'pending'), outdated = metricOf(d, 'outdated')
-    const ready = d.review_population != null && reviewed?.value != null && pending?.value != null && outdated?.value != null
-    const population = d.review_population ?? 0, done = reviewed?.value ?? 0
-    return card('Review Progress', <ClipboardCheck size={18}/>, ready ? (
-      <>
-        <div className="progress-summary" data-metric="review_completion">
-          <strong className="progress-summary-value">{population ? `${((done / population) * 100).toFixed(1)}%` : '0.0%'}</strong>
-          <span className="progress-summary-caption">{done.toLocaleString()} of {population.toLocaleString()} accounts reviewed</span>
-        </div>
-        <StackedBar label="Account review progress" total={population} segments={[
-          { key: 'completed', label: 'Completed reviews', value: done, tone: 'success', onOpen: () => open(reviewed!) },
-          { key: 'pending', label: 'Not yet reviewed', value: pending!.value! - outdated!.value!, tone: 'neutral', title: 'Accounts without a current decision (excluding outdated reviews)', onOpen: () => open(pending!) },
-          { key: 'outdated', label: 'Outdated reviews', value: outdated!.value!, tone: 'warning', title: 'The decision was recorded against evidence that has since changed', onOpen: () => open(outdated!) },
-        ]} caption={`All ${population.toLocaleString()} imported SAP accounts. Outdated reviews are pending until reviewed again.`} />
-      </>
-    ) : <p className="ui-description">{reviewed?.unavailable_reason ?? 'Review progress needs the User Access data and account-review annotations.'}</p>)
-  }
-  /** Directory & Data Health: match quality (matched share of SAP identities) first, then the status rows. Position changes are a separate signal. */
+    </DashboardSection>
+  )
+
+  /** D. Directory & Data Health: administrator-only identity match donut (mutually exclusive) plus separate position changes. */
   const renderDirectory = (d: DashboardData) => {
     // NAV-5: the whole card is administrator-only (the backend also leaves its figures out for other roles); no reduced version is shown.
     if (!canAdmin) return null
-    const matched = metricOf(d, 'email_matches'), total = d.coverage_total || 0
+    const matched = metricOf(d, 'email_matches'), missing = metricOf(d, 'directory_missing'), ambiguous = metricOf(d, 'directory_ambiguous'), positions = metricOf(d, 'position_changes')
+    const total = d.coverage_total || 0
     const percent = matched?.value != null && total ? (matched.value / total) * 100 : null
-    return card('Directory & Data Health', <HeartPulse size={18}/>, (
-      <>
-        {percent !== null && matched?.value != null
-          ? <div className="progress-summary" data-metric="directory_match_quality">
-              <strong className="progress-summary-value">{percent.toFixed(1)}%</strong>
-              <span className="progress-summary-caption">{matched.value.toLocaleString()} / {total.toLocaleString()} SAP identities matched</span>
-              <progress className="progress-summary-bar" data-tone={matchHealthTone(percent)} max={total} value={matched.value} aria-label={`SAP identity match coverage: ${percent.toFixed(1)}% matched`} title="Directory matching quality only; it does not describe other data sources or SAP authorizations." />
-            </div>
-          : <p className="ui-description">{matched?.unavailable_reason ?? 'Directory matching is unavailable.'}</p>}
-        <InfoList label="Directory & Data Health">
-          {list(d, ['email_matches', 'directory_missing', 'directory_ambiguous', 'position_changes']).map(m => row(m, m.id === 'email_matches' ? { label: 'Matched identities' } : m.id === 'position_changes' ? { label: 'Position changes' } : {}))}
-        </InfoList>
-      </>
-    ), { tip: <><p>The percentage is the share of SAP users matched to the Employee Directory. It describes directory matching quality only, not the health of other data sources or any SAP authorization.</p><p>{MATCH_HEALTH_LEGEND} The percentage is always shown as text.</p><p>Position changes are independent of matching and never change the percentage.</p></> })
+    return (
+      <DashboardSection key="directory-health" title="Directory & Data Health" icon={<HeartPulse size={18} aria-hidden="true" />}
+        scope={filtered ? 'filtered' : 'global'}
+        tip={<><p>The percentage is the share of SAP users matched to the Employee Directory. It describes directory matching quality only, not the health of other data sources or any SAP authorization.</p><p>{MATCH_HEALTH_LEGEND} The percentage is always shown as text.</p><p>Position changes are independent of matching and never change the percentage.</p></>}>
+        {percent !== null && matched?.value != null && missing?.value != null && ambiguous?.value != null ? (
+          <div data-metric="directory_match_quality">
+            <DonutChart
+              label="SAP identity match coverage"
+              total={total}
+              centerValue={`${percent.toFixed(1)}%`}
+              centerLabel="matched"
+              segments={[
+                { key: 'matched', label: 'Matched identities', value: matched.value, tone: 'success', title: matched.context, onOpen: () => open(matched) },
+                { key: 'missing', label: 'Missing matches', value: missing.value, tone: 'warning', title: missing.context, onOpen: () => open(missing) },
+                { key: 'ambiguous', label: 'Ambiguous matches', value: ambiguous.value, tone: 'error', title: ambiguous.context, onOpen: () => open(ambiguous) },
+              ]}
+              caption={`${matched.value.toLocaleString()} of ${total.toLocaleString()} SAP identities matched to the Employee Directory.`}
+            />
+          </div>
+        ) : (
+          <p className="ui-description">{matched?.unavailable_reason ?? 'Directory matching is unavailable.'}</p>
+        )}
+        {positions && (
+          <div className="border-t border-[var(--border)] pt-2">
+            <InfoList label="Position changes">
+              {row(positions, { label: 'Position changes' })}
+            </InfoList>
+          </div>
+        )}
+      </DashboardSection>
+    )
   }
-  /** Segregation of Duties: shown only when the feature is enabled; never zero-filled when the analysis is unavailable. */
-  /** Segregation of Duties: loading, failed, unavailable (with its real cause) and ready are different states; none is inferred from another. */
-  const renderSod = () => {
-    if (!sodEnabled) return null
-    const note = 'Potential transaction-derived conflicts, not effective SAP authorization.'
-    const g = sodSummary.data?.governance
-    if (sodSummary.isError && !g) return card('Segregation of Duties', <ShieldAlert size={18}/>, (
-      <div className="dashboard-card-state" role="alert">
-        <p className="text-sm">SoD analysis could not be loaded.</p>
-        <Button size="compact" onClick={() => void sodSummary.refetch()}><RefreshCw size={14} aria-hidden="true"/>Try again</Button>
-      </div>
-    ), { note })
-    // Persisted data is still being restored, or the analysis has not answered yet: a temporary state, never a missing-data verdict.
-    if (!g || (!g.available && loading)) return card('Segregation of Duties', <ShieldAlert size={18}/>, (
-      <p className="dashboard-card-state ui-description" role="status"><Loader2 size={14} className="animate-spin" aria-hidden="true"/>Preparing SoD analysis…</p>
-    ), { note })
-    const pending = g.review_coverage
-      ? Object.values(g.review_coverage).reduce((total,item)=>total+Math.max(0,item.total-item.reviewed),0)
-      : (g.activities?.Pending || 0) + (g.activities?.Outdated || 0) + (g.acceptance?.Pending || 0) + (g.acceptance?.Outdated || 0)
-    if (g.available) return card('Segregation of Duties', <ShieldAlert size={18}/>, (
-      <InfoList label="Segregation of Duties">
-        <InfoRow icon={<ConflictUsers size={16} aria-hidden="true"/>} label="Users with potential conflicts" value={(g.users_with_conflicts ?? 0).toLocaleString()} tone={kpiTone('users_with_conflicts', g.users_with_conflicts ?? 0)} onClick={() => openSod('risk-matrix')} navigates data={{ metric: 'sod_conflicts' }}/>
-        <InfoRow icon={<ShieldAlert size={16} aria-hidden="true"/>} label="User-risk findings" value={(g.user_risk_findings ?? 0).toLocaleString()} tone={kpiTone('user_risk_findings', g.user_risk_findings ?? 0)} onClick={() => openSod('risk-matrix')} navigates/>
-        <InfoRow icon={<CircleDashed size={16} aria-hidden="true"/>} label="SoD reviews pending" value={pending.toLocaleString()} tone={kpiTone('sod_reviews_pending', pending)} onClick={() => openSod('reviews')} navigates/>
-        <InfoRow icon={<ShieldCheck size={16} aria-hidden="true"/>} label="Open remediation actions" value={(g.remediation?.open_actions ?? 0).toLocaleString()} tone={kpiTone('open_actions', g.remediation?.open_actions ?? 0)} onClick={() => openSod('reviews')} navigates/>
-        <InfoRow icon={<AlertTriangle size={16} aria-hidden="true"/>} label="Overdue remediation actions" value={(g.remediation?.overdue ?? 0).toLocaleString()} tone={kpiTone('overdue_actions', g.remediation?.overdue ?? 0)} onClick={() => openSod('reviews')} navigates/>
-      </InfoList>
-    ), { note })
-    const names: Record<string, { label: string; target: 'roles' | 'users' | 'sod' }> = { roles: { label: 'Role Catalogue', target: 'roles' }, users: { label: 'User Access', target: 'users' }, sod: { label: 'SoD matrix', target: 'sod' } }
-    const missing = (g.missing ?? []).filter(key => names[key]), first = names[missing[0] ?? 'sod']
-    const cause = g.reason === 'mapping_disabled' ? 'User–Role Mapping is disabled.' : g.reason === 'sod_disabled' ? 'The SoD feature is disabled.'
-      : missing.length ? `The ${missing.map(key => names[key].label).join(', ')} ${missing.length === 1 ? 'is' : 'are'} not loaded.` : 'A supported SoD matrix and a validated role catalogue are required.'
-    return card('Segregation of Duties', <ShieldAlert size={18}/>, (
-      <div className="dashboard-card-state">
-        <p className="text-sm text-[var(--muted)]">SoD analysis is not available. {cause}</p>
-        {g.reason !== 'sod_disabled' && <Button size="compact" onClick={() => change({ settings: true, settingsTarget: first.target })}><Database size={14} aria-hidden="true"/>Open {first.label === 'SoD matrix' ? 'SoD' : first.label} source</Button>}
-      </div>
-    ), { note })
-  }
+
+  /** E. Role Distribution: catalogue roles by canonical SAP area. */
   const renderRoleDistribution = (d: DashboardData) => {
     const entries = d.role_distribution ? Object.entries(d.role_distribution).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) : []
     const scale = Math.max(1, ...entries.map(([, count]) => count)), roleTotal = entries.reduce((sum, [, count]) => sum + count, 0)
@@ -299,28 +314,115 @@ export function Dashboard() {
       key: area, label: <ModuleBadge moduleId={area} variant="compact" showUnclassified/>, value: count, note: roleTotal ? `${Math.round((count / roleTotal) * 100)}%` : undefined,
       title: `${modules.data?.find(module => module.function_key === area)?.module_name || area}: ${count} catalogue roles${roleTotal ? ` (${((count / roleTotal) * 100).toFixed(1)}% of ${roleTotal})` : ''}`,
       ariaLabel: `Investigate ${area} catalogue roles`, onOpen: () => { setAllAreas(false); const metric = metricOf(d, 'roles'); if (metric) open(metric, area) } })
-    return card('Role Distribution', <BarChart3 size={18}/>, d.role_distribution == null ? <p>Role catalogue unavailable.</p> : (
-      <>
-        <BarChart label="Catalogue roles by SAP area" max={scale} data={entries.slice(0, 5).map(datum)} />
-        {entries.length > 5 && <Button size="compact" aria-haspopup="dialog" onClick={() => setAllAreas(true)}>Show all {entries.length} areas</Button>}
-        {allAreas && <Dialog title="Role Distribution by SAP area" onClose={() => setAllAreas(false)}>
-          <p className="ui-description">Distinct catalogue roles by canonical SAP area. Select an area to investigate its roles.</p>
-          <BarChart label="Catalogue roles by SAP area (all areas)" max={scale} data={entries.map(datum)} />
-        </Dialog>}
-      </>
-    ), { note: d.scope?.role_distribution === 'population' ? 'Roles currently assigned to the filtered user population.' : undefined, tip: <p>Distinct catalogue roles by canonical SAP area. Single-role relationships and release assignments are separate evidence. With dashboard filters, only roles currently assigned to the selected users are counted.</p> })
+    return (
+      <DashboardSection key="role-distribution" title="Role Distribution" icon={<BarChart3 size={18} aria-hidden="true" />}
+        scope={d.scope?.role_distribution === 'population' ? 'filtered' : 'global'}
+        footnote={d.scope?.role_distribution === 'population' ? 'Roles currently assigned to the filtered user population.' : undefined}
+        tip={<p>Distinct catalogue roles by canonical SAP area. Single-role relationships and release assignments are separate evidence. With dashboard filters, only roles currently assigned to the selected users are counted.</p>}>
+        {d.role_distribution == null ? <p className="ui-description">Role catalogue unavailable.</p> : (
+          <>
+            <BarChart label="Catalogue roles by SAP area" max={scale} data={entries.slice(0, 5).map(datum)} />
+            {entries.length > 5 && <Button size="compact" aria-haspopup="dialog" onClick={() => setAllAreas(true)}>Show all {entries.length} areas</Button>}
+            {allAreas && <Dialog title="Role Distribution by SAP area" onClose={() => setAllAreas(false)}>
+              <p className="ui-description">Distinct catalogue roles by canonical SAP area. Select an area to investigate its roles.</p>
+              <BarChart label="Catalogue roles by SAP area (all areas)" max={scale} data={entries.map(datum)} />
+            </Dialog>}
+          </>
+        )}
+      </DashboardSection>
+    )
   }
-  /** Assignment Distribution: five non-overlapping ranges that together cover every applicable SAP user (zero roles included). */
+
+  /** F. Assignment Distribution: five non-overlapping ranges covering every applicable SAP user. */
   const renderAssignmentDistribution = (d: DashboardData) => {
     const counts = ASSIGNMENT_BANDS.map(band => d.assignment_distribution?.[band] || 0), total = counts.reduce((sum, count) => sum + count, 0)
-    return card('Assignment Distribution', <UsersRound size={18}/>, d.assignment_distribution ? (
-      <BarChart label="Users by currently valid role count" data={ASSIGNMENT_BANDS.map((band, index) => ({
-        key: band, label: `${band} roles`, value: counts[index], note: total ? `${Math.round((counts[index] / total) * 100)}%` : undefined,
-        title: `${counts[index]} users with ${band} currently valid roles${total ? ` (${((counts[index] / total) * 100).toFixed(1)}% of ${total} SAP users)` : ''}`,
-        ariaLabel: `Investigate users with ${band} currently valid roles`, onOpen: () => change({ page: 'users', accessMode: 'directory', user: '', userContext: {}, assignmentBand: band, settings: false, detailRole: null }) }))} />
-    ) : <p>User–Role Mapping unavailable.</p>, { tip: <><p>SAP users by the number of distinct currently valid assigned roles. Users without any valid role are in the first range; every user is counted once.</p><p>Historical and unknown intervals are excluded. High counts are not security findings.</p></> })
+    return (
+      <DashboardSection key="assignment-distribution" title="Assignment Distribution" icon={<UsersRound size={18} aria-hidden="true" />}
+        scope={filtered ? 'filtered' : 'global'}
+        tip={<><p>SAP users by the number of distinct currently valid assigned roles. Users without any valid role are in the first range; every user is counted once.</p><p>Historical and unknown intervals are excluded. High counts are not security findings.</p></>}>
+        {d.assignment_distribution ? (
+          <BarChart label="Users by currently valid role count" data={ASSIGNMENT_BANDS.map((band, index) => ({
+            key: band, label: `${band} roles`, value: counts[index], note: total ? `${Math.round((counts[index] / total) * 100)}%` : undefined,
+            title: `${counts[index]} users with ${band} currently valid roles${total ? ` (${((counts[index] / total) * 100).toFixed(1)}% of ${total} SAP users)` : ''}`,
+            ariaLabel: `Investigate users with ${band} currently valid roles`, onOpen: () => change({ page: 'users', accessMode: 'directory', user: '', userContext: {}, assignmentBand: band, settings: false, detailRole: null }) }))} />
+        ) : <p className="ui-description">User–Role Mapping unavailable.</p>}
+      </DashboardSection>
+    )
   }
-  /** Data Sources & Configuration: one compact card per relevant source with its honest load state. */
+
+  /** G. Account Review (renamed from Review Progress, DSH-02): independent of SoD access reviews. */
+  const renderAccountReview = (d: DashboardData) => {
+    const reviewed = metricOf(d, 'reviewed'), pending = metricOf(d, 'pending'), outdated = metricOf(d, 'outdated')
+    const ready = d.review_population != null && reviewed?.value != null && pending?.value != null && outdated?.value != null
+    const population = d.review_population ?? 0, done = reviewed?.value ?? 0
+    return (
+      <DashboardSection key="account-review" title="Account Review" icon={<ClipboardCheck size={18} aria-hidden="true" />}
+        scope="independent"
+        tip="Account Review checks SAP accounts against Employee Directory and license evidence. It is separate from SoD access reviews and is not affected by the SoD feature switch.">
+        {ready ? (
+          <>
+            <div className="progress-summary" data-metric="review_completion">
+              <strong className="progress-summary-value">{population ? `${((done / population) * 100).toFixed(1)}%` : '0.0%'}</strong>
+              <span className="progress-summary-caption">{done.toLocaleString()} of {population.toLocaleString()} accounts reviewed</span>
+            </div>
+            <StackedBar label="Account review progress" total={population} segments={[
+              { key: 'completed', label: 'Completed reviews', value: done, tone: 'success', onOpen: () => open(reviewed!) },
+              { key: 'pending', label: 'Not yet reviewed', value: Math.max(0, pending!.value! - outdated!.value!), tone: 'neutral', title: 'Accounts without a current decision (excluding outdated reviews)', onOpen: () => open(pending!) },
+              { key: 'outdated', label: 'Outdated reviews', value: outdated!.value!, tone: 'warning', title: 'The decision was recorded against evidence that has since changed', onOpen: () => open(outdated!) },
+            ]} caption={`All ${population.toLocaleString()} imported SAP accounts${filtered ? ' in the filtered scope' : ''}. Outdated reviews remain pending until reviewed again.`} />
+          </>
+        ) : <p className="ui-description">{reviewed?.unavailable_reason ?? 'Account review progress needs the User Access data and account-review annotations.'}</p>}
+      </DashboardSection>
+    )
+  }
+
+  /** H. Segregation of Duties summary: findings, remediation and workspace links; explicit loading/error/unavailable states. */
+  const renderSod = () => {
+    if (!sodEnabled) return null
+    const footnote = 'Potential transaction-derived conflicts, not effective SAP authorization.'
+    const g = sodGovernance
+    if (sodSummary.isError && !g) return (
+      <DashboardSection key="sod" title="Segregation of Duties" icon={<ShieldAlert size={18} aria-hidden="true" />} footnote={footnote}>
+        <div className="dashboard-card-state" role="alert">
+          <p className="text-sm">SoD analysis could not be loaded.</p>
+          <Button size="compact" onClick={() => void sodSummary.refetch()}><RefreshCw size={14} aria-hidden="true"/>Try again</Button>
+        </div>
+      </DashboardSection>
+    )
+    if (!g || (!g.available && loading)) return (
+      <DashboardSection key="sod" title="Segregation of Duties" icon={<ShieldAlert size={18} aria-hidden="true" />} footnote={footnote}>
+        <p className="dashboard-card-state ui-description" role="status"><Loader2 size={14} className="animate-spin" aria-hidden="true"/>Preparing SoD analysis…</p>
+      </DashboardSection>
+    )
+    if (g.available) return (
+      <DashboardSection key="sod" title="Segregation of Duties" icon={<ShieldAlert size={18} aria-hidden="true" />}
+        scope={filtered ? 'filtered' : 'current'} footnote={footnote}>
+        <InfoList label="Segregation of Duties">
+          <InfoRow icon={<ShieldAlert size={16} aria-hidden="true"/>} label="User-risk findings" value={(g.user_risk_findings ?? 0).toLocaleString()} tone={kpiTone('user_risk_findings', g.user_risk_findings ?? 0)} onClick={() => openSod('risk-matrix')} navigates />
+          <InfoRow icon={<ShieldCheck size={16} aria-hidden="true"/>} label="Open remediation actions" value={(g.remediation?.open_actions ?? 0).toLocaleString()} tone={kpiTone('open_actions', g.remediation?.open_actions ?? 0)} onClick={() => openReviews('remediation')} navigates />
+          <InfoRow icon={<AlertTriangle size={16} aria-hidden="true"/>} label="Overdue remediation actions" value={(g.remediation?.overdue ?? 0).toLocaleString()} tone={kpiTone('overdue_actions', g.remediation?.overdue ?? 0)} onClick={() => openReviews('remediation')} navigates />
+        </InfoList>
+        <Toolbar aria-label="SoD and Reviews shortcuts">
+          <Button size="compact" onClick={() => openSod('overview')}>Open SoD Overview</Button>
+          <Button size="compact" onClick={() => openReviews('overview')}>Open Reviews Overview</Button>
+        </Toolbar>
+      </DashboardSection>
+    )
+    const names: Record<string, { label: string; target: 'roles' | 'users' | 'sod' }> = { roles: { label: 'Role Catalogue', target: 'roles' }, users: { label: 'User Access', target: 'users' }, sod: { label: 'SoD matrix', target: 'sod' } }
+    const missing = (g.missing ?? []).filter(key => names[key]), first = names[missing[0] ?? 'sod']
+    const cause = g.reason === 'mapping_disabled' ? 'User–Role Mapping is disabled.' : g.reason === 'sod_disabled' ? 'The SoD feature is disabled.'
+      : missing.length ? `The ${missing.map(key => names[key].label).join(', ')} ${missing.length === 1 ? 'is' : 'are'} not loaded.` : 'A supported SoD matrix and a validated role catalogue are required.'
+    return (
+      <DashboardSection key="sod" title="Segregation of Duties" icon={<ShieldAlert size={18} aria-hidden="true" />} footnote={footnote}>
+        <div className="dashboard-card-state">
+          <p className="text-sm text-[var(--muted)]">SoD analysis is not available. {cause}</p>
+          {g.reason !== 'sod_disabled' && canAdmin && <Button size="compact" onClick={() => change({ settings: true, settingsTarget: first.target })}><Database size={14} aria-hidden="true"/>Open {first.label === 'SoD matrix' ? 'SoD' : first.label} source</Button>}
+        </div>
+      </DashboardSection>
+    )
+  }
+
+  /** I. Data Sources & Configuration: one compact card per relevant source with honest load state and separate import vs refresh timestamps. */
   const renderSources = (d: DashboardData) => {
     const relevant = (sourceEvidence.data?.sources ?? []).filter(source => source.enabled !== false || source.configured)
     const records = (source: NonNullable<typeof sourceEvidence.data>['sources'][number]) => {
@@ -332,25 +434,37 @@ export function Dashboard() {
     }
     return (
       <section key="sources" aria-label="Data Sources & Configuration" className="dashboard-section dashboard-sources-section">
-        <SectionHeader title="Data Sources & Configuration" icon={<SlidersHorizontal size={18}/>}/>
-        <p className="text-xs text-[var(--muted)]">Last successful refresh: {formatTimestamp(d.last_successful_refresh)}</p>
+        <SectionHeader title="Data Sources & Configuration" icon={<SlidersHorizontal size={18}/>}>
+          <span className="text-xs text-[var(--muted)]">Last successful refresh: {formatTimestamp(d.last_successful_refresh)}</span>
+        </SectionHeader>
         {d.source_warning && <p role="status" className="text-sm text-[var(--warning)]">{d.source_warning}</p>}
         {sourceEvidence.isError ? <p role="alert" className="text-sm">Source status could not be checked.</p> : !sourceEvidence.data ? <p role="status" className="ui-description">Checking source status…</p> : (
           <ul className="dashboard-sources" aria-label="Data sources">
             {relevant.map(source => {
               const state = sourceState(source), line = records(source)
+              const body = (
+                <>
+                  <span className="dashboard-source-head"><Database size={16} aria-hidden="true"/><strong>{SOURCE_NAMES[source.id] ?? source.name}</strong>{canAdmin && <ArrowUpRight size={14} aria-hidden="true" className="dashboard-source-arrow"/>}</span>
+                  <span className="dashboard-source-badges">
+                    <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+                    {source.mode && <ModeBadge mode={source.mode} />}
+                  </span>
+                  {state.key !== 'not_configured' && <span className="dashboard-source-meta">{line ?? 'No records'}</span>}
+                  <span className="dashboard-source-meta">{source.last_successful_load ? `Last import ${formatTimestamp(source.last_successful_load)}` : 'No successful import'}</span>
+                  {state.detail && <span className="dashboard-source-meta" data-tone={state.tone}>{state.detail}</span>}
+                </>
+              )
               return (
                 <li key={source.id}>
-                  <button type="button" className="dashboard-source" data-state={state.key} data-source={source.id} aria-label={`${SOURCE_NAMES[source.id] ?? source.name}: ${state.label}. Open source settings`} onClick={() => change({ settings: true, settingsTarget: source.id as 'roles' | 'users' | 'employees' | 'sod' })}>
-                    <span className="dashboard-source-head"><Database size={16} aria-hidden="true"/><strong>{SOURCE_NAMES[source.id] ?? source.name}</strong><ArrowUpRight size={14} aria-hidden="true" className="dashboard-source-arrow"/></span>
-                    <span className="dashboard-source-badges">
-                      <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
-                      {source.mode && <ModeBadge mode={source.mode} />}
-                    </span>
-                    {state.key !== 'not_configured' && <span className="dashboard-source-meta">{line ?? 'No records'}</span>}
-                    <span className="dashboard-source-meta">{source.last_successful_load ? `Last import ${formatTimestamp(source.last_successful_load)}` : 'No successful import'}</span>
-                    {state.detail && <span className="dashboard-source-meta" data-tone={state.tone}>{state.detail}</span>}
-                  </button>
+                  {canAdmin ? (
+                    <button type="button" className="dashboard-source" data-state={state.key} data-source={source.id} aria-label={`${SOURCE_NAMES[source.id] ?? source.name}: ${state.label}. Open source settings`} onClick={() => change({ settings: true, settingsTarget: source.id as 'roles' | 'users' | 'employees' | 'sod' })}>
+                      {body}
+                    </button>
+                  ) : (
+                    <div className="dashboard-source" data-state={state.key} data-source={source.id}>
+                      {body}
+                    </div>
+                  )}
                 </li>
               )
             })}
@@ -361,27 +475,27 @@ export function Dashboard() {
   }
   // Reading and keyboard order follow DASHBOARD_CARDS; the grid only wraps columns.
   const cards: Record<DashboardCard, (d: DashboardData) => ReactNode> = {
-    'access-risk': renderAccessRisk,
-    'review-progress': renderReviewProgress,
+    'access-landscape': renderAccessLandscape,
     'directory-health': renderDirectory,
-    sod: renderSod,
     'role-distribution': renderRoleDistribution,
     'assignment-distribution': renderAssignmentDistribution,
+    'account-review': renderAccountReview,
+    sod: renderSod,
   }
   return (
-    <section aria-label="Dashboard" className="space-y-5">
+    <section aria-label="Dashboard" className="space-y-4">
       <PageHeader title="Dashboard" icon={<LayoutDashboard size={22} aria-hidden="true"/>}/>
       <FilterLayout workspace="dashboard" label="Filters" storageKey="authlens-dashboard-filter-sidebar" defaultOpen={false} activeCount={activeCount}
         onClear={()=>setFilters(emptyDashboardFilters())} clearDisabled={!filtered} clearLabel="Reset dashboard filters"
-        toolbar={<PageToolbar lead={<p className="ui-description dashboard-scope" role="status" aria-label="Dashboard scope">{filtered
-          ? `Filtered overview: user metrics count the selected user population${dashboardOnly&&query.data&&!population?'; drill-down opens with the organization filters only because the population has more than 500 users':''}. Catalogue, source integrity and Employee Directory totals stay global and are marked.`
-          : 'Global overview: all users in the validated SAP data.'}</p>}>{filtered&&<Button size="compact" variant="ghost" onClick={()=>setFilters(emptyDashboardFilters())}>Reset filters</Button>}</PageToolbar>}
+        toolbar={<PageToolbar lead={<div className="flex flex-wrap items-center gap-2"><ScopeBadge kind={filtered ? 'filtered' : 'global'} /><p className="ui-description dashboard-scope" role="status" aria-label="Dashboard scope">{filtered
+          ? `Filtered overview: user metrics count the selected user population${dashboardOnly&&query.data&&!population?'; drill-down opens with the organization filters only because the population has more than 500 users':''}. Global totals are marked.`
+          : 'Global overview: all users in the validated SAP data.'}</p></div>}>{filtered&&<Button size="compact" variant="ghost" onClick={()=>setFilters(emptyDashboardFilters())}>Reset filters</Button>}</PageToolbar>}
         sidebar={<DashboardFilterControls value={filters} onApply={setFilters}/>}>
       <DashboardFilterSummary value={filters} onChange={setFilters}/>
-      <p className="ui-description">Current validated SAP data and available capabilities.</p>
       <DataLifecycleStatus state={lifecycle} validatedAt={query.data?.last_successful_refresh} warning={query.data?.source_warning} onConfigure={()=>change({settings:true,settingsTarget:'roles'})}/>
       {query.data && (
-        <div className="dashboard-workspace">
+        <div className="dashboard-workspace grid min-w-0 gap-4">
+          {renderPrimaryKpis(query.data)}
           <div className="dashboard-cards">
             {DASHBOARD_CARDS.map(id => <Fragment key={id}>{cards[id](query.data!)}</Fragment>)}
             {renderSources(query.data)}

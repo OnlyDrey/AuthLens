@@ -147,7 +147,7 @@ test('Account Review keeps investigation controls across secondary navigation an
   ).toHaveValue('name')
   await goTo(page, 'Dashboard')
   await page
-    .getByRole('region', { name: 'Review Progress', exact: true })
+    .getByRole('region', { name: 'Account Review', exact: true })
     .getByRole('button', { name: /^Not yet reviewed:/ })
     .click()
   await expect(

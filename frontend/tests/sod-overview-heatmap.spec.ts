@@ -7,13 +7,13 @@ test.afterEach(async ({ request }) => { await cleanup(request, directory) })
 
 const heatmap = (page: import('@playwright/test').Page) => page.getByRole('region', { name: 'SAP user group heatmap', exact: true })
 
-test('Overview uses Dashboard-style sections and a SAP user group heatmap with distinct users', async ({ page }) => {
+test('Overview uses Dashboard-style sections and a SAP user group heatmap with distinct users, risks and activities', async ({ page }) => {
   await openSod(page)
-  for (const name of ['Conflicts', 'Reviews', 'Remediation']) await expect(page.getByRole('region', { name, exact: true })).toBeVisible()
+  for (const name of ['SoD key figures', 'Risk Exposure', 'Reviews', 'Remediation']) await expect(page.getByRole('region', { name, exact: true })).toBeVisible()
   const table = heatmap(page).getByRole('table')
   await expect(table.getByRole('row', { name: /^FIN\b/ }).getByRole('button', { name: /1 user in group FIN with R1/ })).toBeVisible()
   await expect(table.getByRole('row', { name: /^P2P\b/ }).getByRole('button', { name: /1 user in group P2P with R1/ })).toBeVisible()
-  await expect(table.getByRole('row', { name: /^Distinct users/ })).toContainText('2')
+  await expect(table.getByRole('row', { name: /^Distinct totals/ })).toContainText('2')
   await heatmap(page).getByRole('button', { name: 'Activities', exact: true }).click()
   await expect(table.getByRole('row', { name: /^FIN\b/ }).getByRole('button', { name: /in group FIN with A\./ })).toBeVisible()
 })
@@ -40,9 +40,7 @@ test('Dashboard summarizes SoD when enabled and opens the matching SoD view', as
   await page.goto('/#session=browser-test-session')
   const section = page.getByRole('region', { name: 'Segregation of Duties', exact: true })
   await expect(section).toBeVisible()
-  // The conflict count lives in the Segregation of Duties card next to findings, pending reviews and remediation; there is no separate key figure row.
-  await expect(page.getByRole('region', { name: 'Key figures', exact: true })).toHaveCount(0)
-  const key = section.getByRole('button', { name: 'Users with potential conflicts' })
+  const key = page.getByRole('region', { name: 'Dashboard key figures', exact: true }).getByRole('button', { name: /Users with potential conflicts/ })
   await expect(key).toContainText('2')
   await expect(section.getByRole('button', { name: 'User-risk findings' })).toBeVisible()
   await key.click()

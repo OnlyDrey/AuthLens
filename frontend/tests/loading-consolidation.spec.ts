@@ -205,8 +205,9 @@ test('Dashboard is the default landing route and configuration links target thei
   ).toBeVisible()
   expect(new URL(page.url()).hash).toBe('#/dashboard')
   for (const name of [
-    'Access & Risk',
-    'Review Progress',
+    'Dashboard key figures',
+    'Access Landscape',
+    'Account Review',
     'Directory & Data Health',
     'Data Sources & Configuration',
   ])

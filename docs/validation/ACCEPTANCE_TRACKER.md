@@ -683,3 +683,14 @@ once and keeps its own focused tests:
 | T-001 | Test gap (automated part implemented; native pending) | VerifyCandidate is not tested against a journal written by an older build (`manual_recovery_required` as terminal, no `-RecoveryAction` era) with a configuration without `AccessMode`/`RepositoryPath` and service arguments changed manually afterwards | Add the cases: consistent manual correction completes and preserves history; inconsistent command line, changed pointer, manifest/commit mismatch, pending markers and missing marker refuse | `Deployment-Recovery.Tests.ps1` |
 
 New findings from RC3 acceptance are added above and consolidated before any further candidate.
+
+### Unified Dashboard Design System (DSH-01, DSH-02, REV-01, SOD-01 — source level, awaiting next candidate)
+
+Implemented on `experiment/dotnet-backend` after RC8 corrections and CMP-01; verified on this host with Level 1–2 backend xUnit (23/23), frontend unit (53/53) and Playwright browser tests (66/66 across 9 affected specs including light/dark 375–1600 px responsive checks and before/after visual verification). Not yet included in a built RC; FULL regression, release build and native Windows acceptance remain pending explicit authorization.
+
+| Work package | Scope | Automated verification (source) | Native Windows acceptance |
+| --- | --- | --- | --- |
+| DSH-01 | Shared dashboard primitives (`DashboardKpiRow`, `DashboardGrid`, `DashboardSection`, `CollapsibleDashboardSection`, `ScopeBadge`, `DonutChart`, `SegmentedProgress`) | `unified-dashboards.spec.ts` (13/13) | Pending next candidate |
+| REV-01 | Reviews Overview hierarchy, KPI row, mutually exclusive progress donut, 3 separate coverage bars, Requires Attention, org Table/Visual toggle, collapsed Review Decision Details, separate Account reviews | `reviews-overview.spec.ts` (4/4), `unified-dashboards.spec.ts` | Pending next candidate |
+| DSH-02 | Main Dashboard hierarchy, 4/2 primary KPIs, Access Landscape, admin-only Directory & Data Health donut + Position changes, Account Review rename, SoD summary + shortcuts, Data Sources | `refinement-r2.spec.ts` (15/15), `navigation-routes.spec.ts` (4/4), `sod-dashboard-startup.spec.ts` (4/4), `unified-dashboards.spec.ts` | Pending next candidate |
+| SOD-01 | SoD Overview hierarchy, KPI row above Conflict Heatmap, Risk Exposure chart, Reviews & Remediation, Period & Freshness; backend & UI distinct `Users`/`Risks`/`Activities` heatmap counters + `Distinct totals` + CSV export | `DashboardAndSavedFiltersTests`, `SodViewsTests`, `SodRoutesTests` (23/23); `sod-shared-heatmap.spec.ts` (5/5), `sod-heatmap-population.spec.ts` (2/2), `sod-overview-heatmap.spec.ts` (3/3), `sod-layout.spec.ts` (16/16), `unified-dashboards.spec.ts` | Pending next candidate |
