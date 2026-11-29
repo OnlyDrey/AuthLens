@@ -585,6 +585,138 @@ public sealed partial class ApplicationBackups(DatabaseOptions options, IDbConte
         }
     }
 
+    /// <summary>Offline verified restoration from a pre-deployment SLBAK3 backup during transactional rollback. Verifies exact SHA-256,
+    /// unseals and validates the archive, atomically moves aside the failed database and all SQLite sidecars (-wal/-shm/-journal) as
+    /// preserved diagnostic evidence, restores the pre-migration database and accounts/branding/sources, verifies SQLite integrity and
+    /// migration history, and rolls back its own file moves if any step fails.</summary>
+    public static JsonObject RestoreLocal(string data, string archive, string expectedSha256, IReadOnlyCollection<string> knownMigrations, DateTimeOffset now)
+    {
+        DatabaseOptions.ValidateLocal(data);
+        data = Path.GetFullPath(data);
+        if (!Directory.Exists(data)) throw new InvalidOperationException("The data directory does not exist.");
+        if (!Path.IsPathFullyQualified(archive) || !File.Exists(archive))
+            throw new InvalidOperationException("--restore-local requires an existing absolute backup archive path.");
+        if (expectedSha256.Length != 64 || !expectedSha256.All(Uri.IsHexDigit))
+            throw new InvalidOperationException("--expected-sha256 must be a 64-character SHA-256 digest.");
+        var actualSha = Sha(archive);
+        if (!actualSha.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Pre-deployment backup digest does not match the recorded SHA-256; rollback restore refused.");
+        var host = BackupKeys.Host(data) ?? throw new BackupException("Host backup key is unavailable; rollback restore refused.");
+        var id = Guid.NewGuid().ToString("N");
+        var rollbackRoot = Path.Combine(data, "restore", "rollback-" + id);
+        var staged = Path.Combine(rollbackRoot, "staged");
+        var previous = Path.Combine(rollbackRoot, "failed-upgrade");
+        var zip = Path.Combine(rollbackRoot, "payload.zip");
+        var moved = new List<(string From, string To)>();
+        Directory.CreateDirectory(rollbackRoot);
+        try
+        {
+            using (var input = File.OpenRead(archive))
+            using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write))
+                BackupArchive.Unseal(input, output, "", host);
+            var manifest = Extract(zip, staged, knownMigrations);
+            SqliteConnection.ClearAllPools();
+
+            var database = Path.Combine(data, DatabaseEntry);
+            var accounts = Path.Combine(data, AccountsEntry);
+            foreach (var storePath in new[] { database, accounts }.Where(File.Exists))
+            {
+                try
+                {
+                    using var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = storePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 1 }.ToString());
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT; PRAGMA wal_checkpoint(TRUNCATE);";
+                    cmd.ExecuteNonQuery();
+                }
+                catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
+                {
+                    throw new InvalidOperationException($"Database '{Path.GetFileName(storePath)}' is currently in use by another process. Stop the AuthLens service before restoring.");
+                }
+                finally { SqliteConnection.ClearAllPools(); }
+            }
+
+            Directory.CreateDirectory(previous);
+            void Move(string from, string to)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                if (Directory.Exists(from)) Directory.Move(from, to);
+                else File.Move(from, to);
+                moved.Add((from, to));
+            }
+            foreach (var suffix in Sidecars)
+                if (File.Exists(database + suffix)) Move(database + suffix, Path.Combine(previous, DatabaseEntry + suffix));
+            foreach (var suffix in Sidecars)
+                if (File.Exists(accounts + suffix)) Move(accounts + suffix, Path.Combine(previous, AccountsEntry + suffix));
+            if (Directory.Exists(Path.Combine(data, "branding"))) Move(Path.Combine(data, "branding"), Path.Combine(previous, "branding"));
+            if (Directory.Exists(Path.Combine(data, "sources"))) Move(Path.Combine(data, "sources"), Path.Combine(previous, "sources"));
+
+            Move(Path.Combine(staged, DatabaseEntry), database);
+            if (File.Exists(Path.Combine(staged, AccountsEntry)))
+                Move(Path.Combine(staged, AccountsEntry), accounts);
+            else if (File.Exists(Path.Combine(previous, AccountsEntry)))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(accounts)!);
+                File.Copy(Path.Combine(previous, AccountsEntry), accounts);
+                Execute(accounts, "DELETE FROM sessions;");
+            }
+            if (Directory.Exists(Path.Combine(staged, "branding"))) Move(Path.Combine(staged, "branding"), Path.Combine(data, "branding"));
+            if (Directory.Exists(Path.Combine(staged, "sources"))) Move(Path.Combine(staged, "sources"), Path.Combine(data, "sources"));
+            ManagedSourceFiles.RestorePaths(data);
+
+            Integrity(database);
+            var actualMigrations = Migrations(database).OrderBy(m => m, StringComparer.Ordinal).ToList();
+            var expectedMigrations = manifest["migrations"]?.AsArray().Select(n => (string)n!).OrderBy(m => m, StringComparer.Ordinal).ToList() ?? [];
+            if (!expectedMigrations.SequenceEqual(actualMigrations, StringComparer.Ordinal))
+                throw new BackupException("Restored database migration history does not match the pre-migration backup manifest.");
+            Execute(database, "PRAGMA wal_checkpoint(TRUNCATE);");
+            SqliteConnection.ClearAllPools();
+            foreach (var stale in new[] { "-wal", "-shm", "-journal" })
+            {
+                var sidecar = database + stale;
+                if (File.Exists(sidecar) && new FileInfo(sidecar).Length == 0)
+                    try { File.Delete(sidecar); } catch (IOException) { }
+            }
+
+            try { if (File.Exists(zip)) File.Delete(zip); } catch (IOException) { }
+            try { if (Directory.Exists(staged)) Directory.Delete(staged, true); } catch (IOException) { }
+            return new JsonObject
+            {
+                ["restored"] = true,
+                ["archive"] = archive,
+                ["sha256"] = actualSha,
+                ["restored_utc"] = now.UtcDateTime.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
+                ["applied_migrations"] = new JsonArray([.. actualMigrations.Select(m => (JsonNode?)m)]),
+                ["integrity_ok"] = true,
+                ["preserved_failed_data"] = previous,
+            };
+        }
+        catch (Exception)
+        {
+            SqliteConnection.ClearAllPools();
+            for (var i = moved.Count - 1; i >= 0; i--)
+            {
+                var (from, to) = moved[i];
+                try
+                {
+                    if (Directory.Exists(to))
+                    {
+                        if (Directory.Exists(from)) Directory.Delete(from, true);
+                        Directory.Move(to, from);
+                    }
+                    else if (File.Exists(to))
+                    {
+                        File.Move(to, from, overwrite: true);
+                    }
+                }
+                catch (IOException) { }
+            }
+            try { if (File.Exists(zip)) File.Delete(zip); } catch (IOException) { }
+            try { if (Directory.Exists(staged)) Directory.Delete(staged, true); } catch (IOException) { }
+            throw;
+        }
+    }
+
     private static string Fail(string data, string? id, string message)
     {
         try { File.Delete(PendingFile(data)); } catch (IOException) { }

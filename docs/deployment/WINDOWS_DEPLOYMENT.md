@@ -2169,10 +2169,28 @@ key access, certificate chain/Windows TLS and client trust still need post-deplo
 
 The preparation stage is distinct: `-PrepareOnly` **does** provision protected directories after successful read-only checks and explicit `-Yes`.
 It is not a synonym for `-PreflightOnly`. Full release verification and the configuration fingerprint are checked again before deployment.
-Pending schema changes or an incompatible/unverified previous release refuse installer upgrades. Product channel order is
-`alpha < beta < rc < stable`; Windows' numeric file revision alone is not an authoritative product version comparison. Older versions remain refused;
-only a separately approved, compatible rollback/recovery procedure may downgrade. Same-version/different-build updates retain the newer-build and
-rollback checks.
+Preflight classifies each target as `fresh`, `binary_only`, `schema_migration` or `repair`:
+
+- **Binary-only upgrades** (no pending EF Core migrations) keep the fast pre-stop verified backup and binary-only rollback.
+- **Supported schema-changing upgrades** (compatible existing database with one or more pending EF Core migrations compiled into the candidate,
+  such as `20261129110000_ReportTemplates`, a verified previous release that can open the pre-migration schema, a readable host backup key, and
+  sufficient free storage including `migration_workspace`) run an ordered migration-aware transaction: controlled service shutdown (`stopping`) ->
+  quiesced encrypted pre-migration backup & verification (`backup`, `quiesced: true`) -> controlled offline schema migration (`migrating`,
+  `AuthLens.Api.exe --migrate-database`, verifying exclusive access, integrity and zero remaining pending migrations, followed by `Grant-ALAccess`) ->
+  release activation (`switched`) -> service start (`starting`) -> readiness & post-upgrade schema verification (`verifying`) -> `complete`.
+  If migration, activation, startup or readiness verification fails (or an interrupted `migrating`/`switched`/`starting`/`verifying` journal is
+  recovered with `Rollback`), `Invoke-ALRollbackCore` re-verifies the quiesced pre-migration archive SHA-256 and host key, runs
+  `AuthLens.Api.exe --restore-local` (atomically moving aside the failed database and `-wal`/`-shm`/`-journal` sidecars as preserved diagnostic
+  evidence and verifying restored SQLite integrity and migration history), re-applies service ACLs, re-proves previous-binary compatibility,
+  switches `releases\current` back and restores the previous service state. If rollback cannot be proven safe (missing/tampered or non-quiesced
+  backup), automatic rollback refuses with exit `4` and `manual_recovery_required` without overwriting data.
+- **Refused upgrades (exit 2 or 4):** product downgrades, older/equal same-version builds, databases written by a newer build (unknown applied
+  migrations), an incompatible/unverified previous release, offline `Repair` across pending schema changes, missing host backup key, insufficient
+  disk space or an existing critical deployment journal (`stopping`, `migrating`, `switched`, `starting`, `verifying`, `manual_recovery_required`).
+
+Product channel order is `alpha < beta < rc < stable`; Windows' numeric file revision alone is not an authoritative product version comparison.
+Older versions remain refused; only a separately approved, compatible rollback/recovery procedure may downgrade. Same-version/different-build
+updates retain the newer-build and rollback checks.
 
 #### Supported adapter operations
 

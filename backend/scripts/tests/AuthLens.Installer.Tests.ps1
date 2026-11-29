@@ -112,8 +112,10 @@ Describe 'Installer transactions on isolated program/data fixtures' {
             param($ExePath,$Arguments)
             switch ($Arguments[0]) {
                 '--schema-info' { return [pscustomobject]@{compatible=$true;database_exists=$true;pending=$script:Pending;applied=$script:Applied} }
-                '--backup-local' { if ($script:FailBackup) { Stop-AL 'synthetic backup refusal' }; return [pscustomobject]@{file='synthetic.slbak';sha256='abc';size=42} }
-                '--backup-verify' { return [pscustomobject]@{verified=$true;sha256='abc'} }
+                '--migrate-database' { $script:Applied = @($script:Applied + $script:Pending); $script:Pending = @(); return [pscustomobject]@{migrated=$true;integrity_ok=$true;pending=@();applied_after=$script:Applied} }
+                '--backup-local' { if ($script:FailBackup) { Stop-AL 'synthetic backup refusal' }; $f = Join-Path $Arguments[1] 'synthetic.slbak'; [IO.File]::WriteAllText($f, 'synthetic archive'); $h = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant(); $script:BackupSha = $h; return [pscustomobject]@{file=$f;sha256=$h;size=17} }
+                '--backup-verify' { return [pscustomobject]@{verified=$true;sha256=$script:BackupSha} }
+                '--restore-local' { $script:Applied = @('m1'); $script:Pending = @('m2'); return [pscustomobject]@{restored=$true;integrity_ok=$true} }
                 default { throw 'Unexpected maintenance operation' }
             }
         }
@@ -144,11 +146,20 @@ Describe 'Installer transactions on isolated program/data fixtures' {
         [IO.File]::ReadAllText((Join-Path $Fixture.Root 'AuthLens.exe')) | Should -Be 'old'
         (Get-Content (Join-Path $Fixture.Root '.setup-state/journal.json') -Raw | ConvertFrom-Json).phase | Should -Be 'rolled_back'
     }
-    It 'refuses a pending schema change before backup or replacement' {
+    It 'supports a pending schema migration after verified backup and restores both database and binary on candidate failure' {
         $script:Pending=@('m2')
-        { Invoke-ALInstallerDesktop $Fixture.Root $Fixture.Data $Fixture.Package } | Should -Throw '*pending schema migrations*'
-        Should -Invoke -ModuleName $M Invoke-ALDesktopProbe -Times 0
+        $result=Invoke-ALInstallerDesktop $Fixture.Root $Fixture.Data $Fixture.Package
+        $result.updated | Should -BeTrue
+        [IO.File]::ReadAllText((Join-Path $Fixture.Root 'AuthLens.exe')) | Should -Be 'new'
+        Should -Invoke -ModuleName $M Invoke-ALMaintenance -Times 1 -ParameterFilter { $Arguments[0] -eq '--migrate-database' }
+
+        # Candidate probe failure after migration restores BOTH pre-migration DB and previous executable
+        $script:Fixture=New-InstallerFixture
+        $script:Pending=@('m2'); $script:Applied=@('m1'); $script:FailNew=$true
+        { Invoke-ALInstallerDesktop $Fixture.Root $Fixture.Data $Fixture.Package } | Should -Throw '*previous Desktop was restored*'
         [IO.File]::ReadAllText((Join-Path $Fixture.Root 'AuthLens.exe')) | Should -Be 'old'
+        Should -Invoke -ModuleName $M Invoke-ALMaintenance -Times 1 -ParameterFilter { $Arguments[0] -eq '--restore-local' }
+        (Get-Content (Join-Path $Fixture.Root '.setup-state/journal.json') -Raw | ConvertFrom-Json).phase | Should -Be 'rolled_back'
     }
     It 'preserves a failed backup run and never replaces installed files' {
         $script:FailBackup=$true

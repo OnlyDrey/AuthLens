@@ -49,10 +49,14 @@ by the same process. See [network/security](SERVER_NETWORK_ACCESS.md) and [Windo
 
 For an interrupted installed Server transaction, retain the original configuration and use the supported
 `Install-AuthLens.ps1 -Mode Server -ConfigFile <same-configuration> -Recover -Yes` with verified retained helpers.
-Recovery must bind the original journal, release and backup and prove schema compatibility before switching binaries.
+Recovery binds the original journal, release and verified backup: for binary-only updates it verifies schema compatibility before switching
+binaries, and for schema-changing upgrades (where the journal records a verified quiesced pre-migration backup taken after controlled service
+shutdown) rollback restores both the verified pre-migration database (`--restore-local`, cleaning stale WAL/SHM sidecars and preserving the failed
+upgrade database for diagnostics) and the previous verified release binaries before restarting and verifying readiness.
 A completed update uses the explicit, reviewed deployment `Rollback` operation; `Recover` is not a generic downgrade.
-If binary rollback is refused, restore the verified pre-update backup into a separate clean environment with the
-compatible previous release and verify it before a cutover. Do not copy live SQLite files or overwrite newer data.
+If rollback cannot be proven safe (missing/tampered backup, non-quiesced backup after schema change, or restore/startup failure), automatic
+rollback stops in `manual_recovery_required` (exit 4) without discarding data; restore the verified pre-update backup into a separate clean
+environment with the compatible previous release and verify it before a cutover. Do not copy live SQLite files or overwrite newer data.
 Desktop uses its private `.setup-state` recovery journal and retained previous executable/manifest; close the app
 and use its supported `-Mode Desktop ... -Recover -Yes` adapter with the same explicit program/data paths.
 
