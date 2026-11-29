@@ -177,7 +177,12 @@ public static class V1Reports
         public CsvColumn[]? ColumnsFor(string dataset) => Datasets.FirstOrDefault(d => d.Id == dataset)?.Columns ?? Datasets.FirstOrDefault()?.Columns;
     }
 
-    public sealed record AvailabilityResult(List<string> Pages, List<CatalogEntry> Reports, Dictionary<string, string?> Reasons, bool SodEnabled);
+    /// <summary>Schema version of the dedicated Reports catalog returned by GET /api/reports/availability (RPT-01 / RPT-02).</summary>
+    public const int CatalogVersion = 2;
+
+    public sealed record AvailabilityResult(
+        List<string> Pages, List<CatalogEntry> Reports, Dictionary<string, string?> Reasons,
+        bool SodEnabled, bool CanExport, bool UserRoleMappingEnabled, bool UsersLoaded, bool DirectoryLoaded);
 
     /// <summary>RPT-01 approved dedicated report catalog and format matrix (per RPT-01 Format Strategy Amendment).
     /// Contextual exports (Work Queue, Follow-up Actions, Account Review, Position Changes, Compare Users, SoD Ruleset) stay on their operational pages.</summary>
@@ -258,19 +263,26 @@ public static class V1Reports
         var settings = await store.GetAsync(ct);
         var snapshot = await snapshots.GetAsync(ct);
         var sodEnabled = (bool?)settings["features"]?["sod"] == true;
-        var mapping = ((bool?)settings["features"]?["user_role_mapping"] ?? true) && snapshot.Ids.Users is not null;
+        var userRoleMappingEnabled = (bool?)settings["features"]?["user_role_mapping"] ?? true;
+        var usersLoaded = snapshot.Ids.Users is not null;
+        var mapping = userRoleMappingEnabled && usersLoaded;
         var directory = snapshot.Directory is not null;
         var read = Can(http, "read") && Can(http, "export");
-        string? Reason(CatalogEntry r) => !read ? "Your account cannot export reports."
-            : r.Sod && !sodEnabled ? "SoD is turned off in Features."
-            : r.Data == "users" && !mapping ? "No validated User Access data is loaded."
+        if (!read)
+        {
+            // Never expose protected report metadata or definitions to unauthorized accounts (RPT-02 §4).
+            return new AvailabilityResult([], [], new Dictionary<string, string?>(StringComparer.Ordinal), sodEnabled, false, userRoleMappingEnabled, usersLoaded, directory);
+        }
+        string? Reason(CatalogEntry r) => r.Sod && !sodEnabled ? "SoD is turned off in Features."
+            : r.Data == "users" && !userRoleMappingEnabled ? "User–Role Mapping is turned off in Features."
+            : r.Data == "users" && !usersLoaded ? "No validated User Access data is loaded."
             : r.Data == "directory" && (!mapping || !directory) ? "Needs User Access data and an Employee Directory import."
             : null;
         var offered = Catalogue.Where(r => !(r.Sod && !sodEnabled)).ToList();
         var reasons = offered.ToDictionary(r => r.Id, Reason, StringComparer.Ordinal);
         var pages = Pages.Where(p => offered.Any(r => r.Page == p && reasons[r.Id] is null)).ToList();
-        if (read && pages.Count > 0) pages.Add("templates");
-        return new AvailabilityResult(pages, offered, reasons, sodEnabled);
+        if (pages.Count > 0) pages.Add("templates");
+        return new AvailabilityResult(pages, offered, reasons, sodEnabled, true, userRoleMappingEnabled, usersLoaded, directory);
     }
 
     public static void Map(RouteGroupBuilder api)
@@ -302,7 +314,16 @@ public static class V1Reports
                 }).ToList(),
                 columns = r.Datasets.FirstOrDefault()?.Columns?.Select(c => new { key = c.Key, label = c.Label, required = c.Required, @default = c.Default }).ToList(),
             }).ToList();
-            return Results.Ok(new { pages = eval.Pages, reports, sod_enabled = eval.SodEnabled });
+            return Results.Ok(new
+            {
+                catalog_version = CatalogVersion,
+                pages = eval.Pages,
+                reports,
+                sod_enabled = eval.SodEnabled,
+                can_export = eval.CanExport,
+                features = new { sod = eval.SodEnabled, user_role_mapping = eval.UserRoleMappingEnabled },
+                data = new { users_loaded = eval.UsersLoaded, directory_loaded = eval.DirectoryLoaded },
+            });
         });
 
         api.MapGet("/account-review/export", async (HttpContext http, IServiceProvider services, CancellationToken ct) =>

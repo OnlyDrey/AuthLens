@@ -11,6 +11,7 @@ import {
   FileText,
   Grid3x3,
   Pencil,
+  RefreshCw,
   Search,
   Settings2,
   ShieldAlert,
@@ -20,6 +21,8 @@ import {
 } from 'lucide-react'
 import { useHistoryValue, useViewHistory, reportsHref, type ReportsView } from '@/hooks/useViewHistory'
 import { REPORTS_NAVIGATION } from '@/lib/navigationItems'
+import { useUiVersionMismatch } from '@/hooks/useUiVersionMismatch'
+import { recoverTrustedSession } from '@/api/client'
 import { SecondaryNavigation } from '@/components/Shared/Navigation'
 import { Card, DataTable, EmptyState, LoadingState, PageHeader, SectionHeader, StatusBadge, Toolbar } from '@/components/Shared/Presentation'
 import { Button, ButtonGroup } from '@/components/Shared/Button'
@@ -74,14 +77,29 @@ function contextLabel(contexts: string[]): string {
 export function ReportsWorkspace() {
   const [selected] = useHistoryValue('reportsView')
   const { change } = useViewHistory()
-  const { pages, reports, sodEnabled, loading } = useReportAvailability()
+  const {
+    pages,
+    reports,
+    sodEnabled,
+    canExport,
+    features,
+    data,
+    loading,
+    fetching,
+    isError,
+    error,
+    incompatible,
+    incompatibleReason,
+    refetch,
+  } = useReportAvailability()
+  const uiMismatch = useUiVersionMismatch()
   const view: ReportsView | undefined = selected && pages.includes(selected) ? selected : pages[0]
   const [search, setSearch] = useState('')
   const [activeDialog, setActiveDialog] = useState<{ report: ReportDefinition; template?: ReportTemplate | null } | null>(null)
 
   useEffect(() => {
-    if (!loading && view && view !== selected) change({ reportsView: view }, true)
-  }, [loading, view, selected, change])
+    if (!loading && !isError && !incompatible && view && view !== selected) change({ reportsView: view }, true)
+  }, [loading, isError, incompatible, view, selected, change])
 
   useEffect(() => {
     setSearch('')
@@ -112,11 +130,55 @@ export function ReportsWorkspace() {
   const isCatalogTab = view === 'review' || view === 'access' || view === 'sod'
   const showContextBar = sodEnabled && (view === 'review' || view === 'sod' || view === 'evidence')
 
+  const disabledExplanation = useMemo(() => {
+    const reasons: string[] = []
+    if (features && !features.sod) reasons.push('SoD is turned off in Settings → Features')
+    if (features && !features.user_role_mapping) reasons.push('User–Role Mapping is turned off in Settings → Features')
+    else if (data && !data.users_loaded) reasons.push('no validated User Access dataset is loaded')
+    if (reasons.length === 0) return 'No reports are currently enabled with the active feature configuration and loaded datasets.'
+    return `No reports are currently available because ${reasons.join(' and ')}.`
+  }, [features, data])
+
   return (
     <section className="sod-workspace grid min-w-0 gap-3" aria-label="Reports">
       <PageHeader title="Reports" icon={<FileText size={22} aria-hidden="true" />} />
-      {loading ? <LoadingState /> : !view ? (
-        <EmptyState>No reports are available for this account with the current features and data.</EmptyState>
+      {loading ? <LoadingState /> : (uiMismatch || incompatible) ? (
+        <Card className="grid gap-3" role="alert" aria-label="Reports compatibility notice">
+          <SectionHeader title="Application reload required" icon={<AlertTriangle size={18} aria-hidden="true" />} />
+          <p className="ui-description">
+            {uiMismatch
+              ? 'This browser tab is running an older AuthLens interface than the upgraded server. Reload to load the matching Reports workspace and templates.'
+              : (incompatibleReason || 'The Reports catalog returned by the server does not match this client version. Reload to update.')}
+          </p>
+          <Toolbar>
+            <Button variant="primary" onClick={recoverTrustedSession}>
+              <RefreshCw size={15} aria-hidden="true" />
+              Reload application
+            </Button>
+            <Button disabled={fetching} loading={fetching} onClick={() => void refetch()}>
+              Retry
+            </Button>
+          </Toolbar>
+        </Card>
+      ) : isError ? (
+        <Card className="grid gap-3" role="alert" aria-label="Reports availability error">
+          <SectionHeader title="Reports could not be loaded" icon={<AlertTriangle size={18} aria-hidden="true" />} />
+          <p className="ui-description">
+            {error?.message || 'AuthLens could not load the report catalog from the server. Retry; if the issue persists, check the server logs.'}
+          </p>
+          <Toolbar>
+            <Button variant="primary" disabled={fetching} loading={fetching} onClick={() => void refetch()}>
+              <RefreshCw size={15} aria-hidden="true" />
+              Retry
+            </Button>
+          </Toolbar>
+        </Card>
+      ) : !canExport ? (
+        <EmptyState>
+          Your account does not have permission to view or export reports. Contact your AuthLens administrator if you need reporting access.
+        </EmptyState>
+      ) : !view ? (
+        <EmptyState>{disabledExplanation}</EmptyState>
       ) : (
         <>
           <SecondaryNavigation
@@ -158,7 +220,7 @@ export function ReportsWorkspace() {
                 <EmptyState>
                   {search.trim()
                     ? `No reports on this tab match "${search.trim()}".`
-                    : 'No reports are configured for this category.'}
+                    : 'No reports are currently available in this category for your account, feature settings and loaded data.'}
                 </EmptyState>
               ) : (
                 <div className="reports-catalog-grid" role="list" aria-label="Available reports">
@@ -259,7 +321,19 @@ function EvidencePage() {
       <p className="ui-description">
         A review period freezes its evidence when it is approved; Formal Access Review and Access Remediation reports can be regenerated from that frozen model and carry its integrity checksum. Reports are generated on request; AuthLens does not store generated report files.
       </p>
-      {periods.isLoading ? <LoadingState /> : !items.length ? (
+      {periods.isLoading ? <LoadingState /> : periods.isError ? (
+        <div role="alert" className="grid gap-2">
+          <p className="ui-description">
+            {periods.error instanceof Error ? periods.error.message : 'Review periods could not be loaded.'}
+          </p>
+          <div>
+            <Button size="compact" disabled={periods.isFetching} loading={periods.isFetching} onClick={() => void periods.refetch()}>
+              <RefreshCw size={14} aria-hidden="true" />
+              Retry
+            </Button>
+          </div>
+        </div>
+      ) : !items.length ? (
         <EmptyState>No review periods exist yet.</EmptyState>
       ) : (
         <DataTable caption="Review periods" density="compact">
@@ -558,6 +632,19 @@ function SavedTemplatesPage({
 
       {templatesQuery.isLoading ? (
         <LoadingState />
+      ) : templatesQuery.isError ? (
+        <Card className="grid gap-3" role="alert" aria-label="Saved templates error">
+          <SectionHeader title="Saved templates could not be loaded" icon={<AlertTriangle size={18} aria-hidden="true" />} />
+          <p className="ui-description">
+            {templatesQuery.error instanceof Error ? templatesQuery.error.message : 'AuthLens could not load saved report templates.'}
+          </p>
+          <Toolbar>
+            <Button variant="primary" disabled={templatesQuery.isFetching} loading={templatesQuery.isFetching} onClick={() => void templatesQuery.refetch()}>
+              <RefreshCw size={15} aria-hidden="true" />
+              Retry
+            </Button>
+          </Toolbar>
+        </Card>
       ) : (
         <>
           {(scopeFilter === 'all' || scopeFilter === 'personal') &&

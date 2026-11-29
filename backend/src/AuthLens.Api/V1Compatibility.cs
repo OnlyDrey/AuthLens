@@ -61,6 +61,7 @@ public static class V1Compatibility
         "POST /api/sod/reviews/{finding_id}", "GET /api/sod/reviews/{finding_id}/history",
         "GET /api/data-sources/sod/inspection", "POST /api/data-sources/sod/inspect",
         "POST /api/sod/reports/preview", "POST /api/sod/reports/{kind}", "POST /api/sod/reports/remediation/preview", "POST /api/sod/reports/remediation/{kind}", "POST /api/sod/reports/remediation/csv",
+        "GET /api/reports/availability", "GET /api/reports/templates", "POST /api/reports/templates", "PUT /api/reports/templates/{id}", "POST /api/reports/templates/{id}/duplicate", "DELETE /api/reports/templates/{id}", "POST /api/reports/preview/{id}", "POST /api/reports/run/{id}",
         "GET /api/backups", "POST /api/backups/create", "POST /api/backups/key/verify", "POST /api/backups/cancel", "GET /api/backups/schedule", "POST /api/backups/schedule",
         "GET /api/backups/history", "POST /api/backups/{identity}/delete", "POST /api/backups/upload", "POST /api/backups/uploads/{identity}/cancel", "POST /api/backups/restore",
         "GET /api/backups/{identity}/download", "GET /api/storage/status", "POST /api/storage/migration/confirm", "POST /api/storage/migration/delete-backup",
@@ -84,6 +85,8 @@ public static class V1Compatibility
                 var ids = await SnapshotService.ActiveAsync(db, context.HttpContext.RequestAborted);
                 context.HttpContext.Response.Headers["X-Data-Revision"] = V1Access.Revision(ids);
             }
+            var uiAsset = context.HttpContext.RequestServices.GetService<UiBuildInfo>()?.EntryAsset;
+            if (!string.IsNullOrEmpty(uiAsset)) context.HttpContext.Response.Headers[UiAssets.UiAssetHeader] = uiAsset;
             return await next(context);
         }).AddEndpointFilter(async (context, next) =>
         {

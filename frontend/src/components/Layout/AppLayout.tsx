@@ -14,8 +14,9 @@ import { useHistoryValue } from '@/hooks/useViewHistory'
 import { type ReactNode, lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { RefreshCw, Sun, Moon, Settings, Loader2, Database, Menu, UserRound, LogOut } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { apiRequest, ApiError } from '@/api/client'
+import { apiRequest, ApiError, recoverTrustedSession } from '@/api/client'
 import { useSession } from '@/api/session'
+import { useUiVersionMismatch } from '@/hooks/useUiVersionMismatch'
 import { SessionNotice } from './SessionNotice'
 import { fetchConfiguration } from '@/api/configuration'
 const SettingsView = lazy(() => import('@/components/Settings/SettingsView').then((module) => ({ default: module.SettingsView })))
@@ -45,6 +46,7 @@ export function AppLayout({
     return()=>{window.removeEventListener('hashchange',close);desktop.removeEventListener('change',resize)}
   },[])
   const dataState=useApplicationData()
+  const uiMismatch = useUiVersionMismatch()
   const sessionIssue = ['manual', 'failed', 'reconnecting', 'disconnected'].includes(useSession().phase) // SessionNotice owns every connection or session message
   const configurationQuery = useQuery({
     queryKey: ['configuration'], queryFn: fetchConfiguration, retry:false
@@ -202,6 +204,10 @@ export function AppLayout({
         </div>
         </div>
       )}
+      {uiMismatch && <div role="alert" className="service-notice" data-ui-version-mismatch="true">
+        <strong>Application update available.</strong><span>AuthLens was updated on the server. Reload to load the matching interface; unsaved form edits are kept until you reload.</span>
+        <button type="button" className="settings-secondary-button" onClick={recoverTrustedSession}>Reload application</button>
+      </div>}
       {!settingsOpen && <SessionNotice onRetry={() => void configurationQuery.refetch()} retrying={configurationQuery.isFetching} />}
       {configurationQuery.isError && !settingsOpen && !sessionIssue && <div role="alert" className="service-notice">
         <strong>{configurationQuery.error instanceof ApiError&&configurationQuery.error.kind==='session'?'Local session changed.':configurationQuery.error instanceof ApiError&&['authentication','permission'].includes(configurationQuery.error.kind)?'Access needs attention.':'Local service unavailable.'}</strong><span>{configurationQuery.error instanceof Error?configurationQuery.error.message:'The current view is retained. Retry the connection.'}</span>

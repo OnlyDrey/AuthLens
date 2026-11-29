@@ -422,4 +422,179 @@ public sealed class ReportsWorkspaceTests : IAsyncLifetime
             await host.StopAsync();
         }
     }
+
+    [Fact]
+    public async Task Upgraded_pre_rpt01_database_in_accounts_mode_serves_full_7_report_catalog_and_templates_for_all_roles()
+    {
+        var data = Path.Combine(_root, "upgraded-accounts");
+        var tok = HostSettings.NewToken();
+
+        // 1. Seed a full dataset & persisted pre-RPT-01 settings in a host, then rewind schema to pre-RPT-01 (no ReportTemplates table).
+        await using (var pre = AuthLensHost.Build(new HostSettings { DataDirectory = data, Port = 0, AccessToken = tok, JsonConsoleLogging = false, Mode = HostMode.Desktop }))
+        {
+            await pre.StartAsync();
+            using var seedClient = new HttpClient { BaseAddress = new Uri(pre.Urls.First()) };
+            seedClient.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, tok);
+            foreach (var source in new[] { "roles", "users", "sod" })
+            {
+                var csv = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sod", "analysis", source + ".sod.txt"));
+                var resp = await seedClient.PostAsync($"/api/v1/imports/{source}", new StringContent(csv, Encoding.UTF8, "text/csv"));
+                Assert.True(resp.IsSuccessStatusCode);
+                var jobId = (long)JsonNode.Parse(await resp.Content.ReadAsStringAsync())!["id"]!;
+                for (var i = 0; i < 60 && (string)JsonNode.Parse(await seedClient.GetStringAsync($"/api/v1/jobs/{jobId}"))!["status"]! != "Completed"; i++)
+                    await Task.Delay(100);
+            }
+            var settings = JsonNode.Parse(await seedClient.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
+            settings["features"]!["sod"] = true;
+            settings["features"]!["user_role_mapping"] = true;
+            Assert.True((await seedClient.PostAsync("/api/configuration", new StringContent(settings.ToJsonString(), Encoding.UTF8, "application/json"))).IsSuccessStatusCode);
+            await pre.StopAsync();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        var dbPath = Path.Combine(data, AuthLens.Application.Backups.ApplicationBackups.DatabaseEntry);
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = """
+                DROP TABLE ReportTemplates;
+                DELETE FROM __EFMigrationsHistory WHERE MigrationId = '20261129110000_ReportTemplates';
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        // 2. Run the exact installer schema migration step and provision administrator, reviewer, and viewer accounts.
+        var migrated = MaintenanceCommands.MigrateDatabase(data);
+        Assert.True((bool)migrated["migrated"]!);
+        Assert.True((bool)migrated["integrity_ok"]!);
+
+        var store = new AuthLens.Application.Accounts.AccountStore(AuthLens.Application.Accounts.AccountStore.For(data), TimeProvider.System);
+        store.Prepare();
+        var (code, _, _) = await store.IssueAsync();
+        await store.CompleteAsync(code, "admin", "Admin User", "Synthetic Admin Pass 123!", recovery: false);
+
+        // 3. Boot upgraded Server in Accounts mode and verify full 7-report catalog for all 3 roles.
+        await using var host = AuthLensHost.Build(new HostSettings
+        {
+            DataDirectory = data,
+            Port = 0,
+            AccessToken = tok,
+            JsonConsoleLogging = false,
+            Mode = HostMode.Server,
+            Authentication = AuthenticationMode.Accounts,
+        });
+        await host.StartAsync();
+        try
+        {
+            var baseUri = new Uri(host.Urls.First());
+            async Task<HttpClient> SignIn(string username, string password)
+            {
+                var cookies = new CookieContainer();
+                var client = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = baseUri };
+                client.DefaultRequestHeaders.Add("Origin", baseUri.GetLeftPart(UriPartial.Authority));
+                var login = await client.PostAsync("/api/auth/login", new StringContent(System.Text.Json.JsonSerializer.Serialize(new { username, password }), Encoding.UTF8, "application/json"));
+                Assert.True(login.IsSuccessStatusCode, await login.Content.ReadAsStringAsync());
+                var csrf = cookies.GetCookies(baseUri).Single(ck => ck.Name == V1Auth.CsrfCookie).Value;
+                client.DefaultRequestHeaders.Add(V1Auth.CsrfHeader, csrf);
+                return client;
+            }
+
+            using var admin = await SignIn("admin", "Synthetic Admin Pass 123!");
+            foreach (var (u, d, role, p) in new[] { ("rev", "Reviewer User", "reviewer", "Synthetic Reviewer Pass 123!"), ("view", "Viewer User", "viewer", "Synthetic Viewer Pass 123!") })
+            {
+                var created = await admin.PostAsync("/api/auth/users", new StringContent(System.Text.Json.JsonSerializer.Serialize(new { username = u, display_name = d, role, password = p }), Encoding.UTF8, "application/json"));
+                Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+            }
+            using var reviewer = await SignIn("rev", "Synthetic Reviewer Pass 123!");
+            using var viewer = await SignIn("view", "Synthetic Viewer Pass 123!");
+
+            foreach (var (label, client) in new[] { ("administrator", admin), ("reviewer", reviewer), ("viewer", viewer) })
+            {
+                var resp = await client.GetAsync("/api/reports/availability");
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                Assert.True(resp.Headers.TryGetValues(UiAssets.UiAssetHeader, out var uiHeaders) && !string.IsNullOrWhiteSpace(uiHeaders.Single()), $"{label}: missing {UiAssets.UiAssetHeader}");
+
+                var avail = JsonNode.Parse(await resp.Content.ReadAsStringAsync())!;
+                Assert.Equal(V1Reports.CatalogVersion, (int)avail["catalog_version"]!);
+                Assert.True((bool)avail["can_export"]!, label);
+                Assert.True((bool)avail["sod_enabled"]!, label);
+                Assert.Equal(["review", "access", "sod", "evidence", "templates"], avail["pages"]!.AsArray().Select(n => (string)n!).ToArray());
+
+                var reports = avail["reports"]!.AsArray().Select(n => n!.AsObject()).ToList();
+                Assert.Equal(2, reports.Count(r => (string)r["page"]! == "review" && (bool)r["available"]!));
+                Assert.Equal(2, reports.Count(r => (string)r["page"]! == "access" && (bool)r["available"]!));
+                Assert.Equal(3, reports.Count(r => (string)r["page"]! == "sod" && (bool)r["available"]!));
+                Assert.Equal(1, reports.Count(r => (string)r["id"]! == "evidence_periods" && (bool)r["available"]!));
+
+                var tplResp = await client.GetAsync("/api/reports/templates");
+                Assert.Equal(HttpStatusCode.OK, tplResp.StatusCode);
+            }
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Entry_html_and_product_identity_enforce_no_store_and_api_responses_emit_matching_ui_asset_header()
+    {
+        var rootResp = await _client.GetAsync("/");
+        Assert.Equal(HttpStatusCode.OK, rootResp.StatusCode);
+        var rootCache = rootResp.Headers.CacheControl?.ToString() ?? "";
+        Assert.Contains("no-store", rootCache, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("no-cache", rootCache, StringComparison.OrdinalIgnoreCase);
+
+        var idResp = await _client.GetAsync("/product-version.json");
+        Assert.Equal(HttpStatusCode.OK, idResp.StatusCode);
+        Assert.Contains("no-store", idResp.Headers.CacheControl?.ToString() ?? "", StringComparison.OrdinalIgnoreCase);
+        var uiAsset = (string)JsonNode.Parse(await idResp.Content.ReadAsStringAsync())!["ui_asset"]!;
+        Assert.False(string.IsNullOrWhiteSpace(uiAsset));
+
+        var availResp = await _client.GetAsync("/api/reports/availability");
+        Assert.Equal(HttpStatusCode.OK, availResp.StatusCode);
+        Assert.Equal(uiAsset, availResp.Headers.GetValues(UiAssets.UiAssetHeader).Single());
+
+        // When index.html references a Vite-hashed entry script, ui_asset matches it verbatim.
+        var html = await rootResp.Content.ReadAsStringAsync();
+        if (uiAsset.StartsWith("/assets/index-", StringComparison.Ordinal))
+            Assert.Contains($"src=\"{uiAsset}\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Availability_reflects_disabled_features_and_missing_data_honestly()
+    {
+        // Fresh DB before any import: SoD is off and no User Access dataset is loaded -> zero pages, explicit diagnostics.
+        var fresh = JsonNode.Parse(await _client.GetStringAsync("/api/reports/availability"))!;
+        Assert.Equal(V1Reports.CatalogVersion, (int)fresh["catalog_version"]!);
+        Assert.True((bool)fresh["can_export"]!);
+        Assert.False((bool)fresh["sod_enabled"]!);
+        Assert.False((bool)fresh["features"]!["sod"]!);
+        Assert.True((bool)fresh["features"]!["user_role_mapping"]!);
+        Assert.False((bool)fresh["data"]!["users_loaded"]!);
+        Assert.Empty(fresh["pages"]!.AsArray());
+
+        // Seed datasets with SoD enabled, then turn SoD off -> Access Reports + Saved Templates remain available.
+        await SeedAllAsync();
+        var settings = JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
+        settings["features"]!["sod"] = false;
+        Assert.True((await _client.PostAsync("/api/configuration", new StringContent(settings.ToJsonString(), Encoding.UTF8, "application/json"))).IsSuccessStatusCode);
+
+        var sodOff = JsonNode.Parse(await _client.GetStringAsync("/api/reports/availability"))!;
+        Assert.False((bool)sodOff["sod_enabled"]!);
+        Assert.Equal(["access", "templates"], sodOff["pages"]!.AsArray().Select(n => (string)n!).ToArray());
+        Assert.Equal(2, sodOff["reports"]!.AsArray().Count(r => (string)r!["page"]! == "access" && (bool)r["available"]!));
+
+        // Turn User-Role Mapping off as well -> zero pages, explicit feature flags.
+        settings = JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
+        settings["features"]!["user_role_mapping"] = false;
+        Assert.True((await _client.PostAsync("/api/configuration", new StringContent(settings.ToJsonString(), Encoding.UTF8, "application/json"))).IsSuccessStatusCode);
+
+        var allOff = JsonNode.Parse(await _client.GetStringAsync("/api/reports/availability"))!;
+        Assert.False((bool)allOff["features"]!["sod"]!);
+        Assert.False((bool)allOff["features"]!["user_role_mapping"]!);
+        Assert.Empty(allOff["pages"]!.AsArray());
+    }
 }

@@ -1,6 +1,6 @@
 # Reports
 
-Status: implemented in source (RPT-01, superseding NAV-4); focused backend xUnit, frontend unit and Playwright browser tests pass on this host; Windows acceptance and FULL regression pending. Navigation and routes: [navigation](../architecture/NAVIGATION.md#routing-contract).
+Status: implemented in source (RPT-01 / RPT-02, superseding NAV-4); focused backend xUnit, frontend unit and Playwright browser tests pass on this host; Windows acceptance and FULL regression pending. Navigation and routes: [navigation](../architecture/NAVIGATION.md#routing-contract).
 
 Reports is a top-level workspace with five pages in this order: **Review Reports** (default when authorized), **Access Reports**, **SoD Reports**, **Evidence** and **Saved Templates**. There is no Reports Overview page. `#/reports` opens the first page the signed-in account may use.
 
@@ -12,11 +12,17 @@ Operational page exports remain directly on their source workspaces (and keep th
 
 ## Availability and authorization
 
-`GET /api/reports/availability` returns the report catalog for the signed-in account: each report with its page, description, datasets, supported formats, supported contexts, configurable columns and availability (`available` and `reason`), plus the authorized `pages`:
+`GET /api/reports/availability` returns `catalog_version` (`2`), `can_export`, feature/dataset diagnostics (`features`, `data`), the authorized `pages`, and the report catalog for the signed-in account (each report with its page, description, datasets, supported formats, supported contexts, configurable columns and availability `available` + `reason`):
 
+- Accounts without `read` and `export` receive `can_export: false`, `pages: []`, and `reports: []` — protected report metadata is never exposed to unauthorized users.
 - Reports does not depend on the SoD feature switch as a whole. With SoD turned off, SoD and SoD-backed Review reports are omitted while **Access Reports** and **Saved Templates** stay available where User Access data is loaded (`#/reports` resolves to `#/reports/access`).
 - A report missing required source data is shown as unavailable with an explicit reason.
 - Every report execution, preview and template endpoint (`POST /api/reports/run/{reportId}`, `POST /api/reports/preview/{reportId}`, `/api/reports/templates*`) enforces its own backend `read` + `export` authorization, SoD feature gating and account boundaries independent of navigation visibility.
+
+## Upgrade resilience and explicit workspace states (RPT-02)
+
+- **No-store entry documents & build-mismatch detection:** HTML entry documents (`/`, `/index.html`, `/login.html`) and `/product-version.json` are served with `Cache-Control: no-store, no-cache, must-revalidate` and `Pragma: no-cache`. Every `/api/*` response emits `X-AuthLens-UI-Asset` carrying the server's embedded Vite entry script path (also exposed as `ui_asset` in `/product-version.json`). If an open browser tab survives an in-place Server upgrade and receives a mismatched `X-AuthLens-UI-Asset` header, the application immediately surfaces a non-destructive **Application update available** alert banner with **Reload application** (preserving unsaved form edits until reloaded) and blocks stale rendering inside Reports.
+- **No silently empty workspace:** `ReportsWorkspace` explicitly distinguishes loading, loaded catalog, API failure (`role="alert"` with error details and **Retry**), UI/catalog version incompatibility (`role="alert"` with **Reload application** and **Retry**), lack of reporting permissions (`can_export: false`), and disabled features or missing imported datasets. Both **Evidence** and **Saved Templates** also surface explicit `role="alert"` + **Retry** panels on fetch errors.
 
 ## Approved report catalog and format matrix
 

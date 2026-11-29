@@ -1,6 +1,7 @@
 import { recordSession, sessionSnapshot } from './session'
 import { blocksRequests } from '@/lib/sessionState'
 import { RevisionTracker } from '@/lib/dataRevision'
+import { observeServerUiAsset } from '@/lib/uiVersion'
 import { isUserActive } from '@/lib/userActivity'
 import type {
   ModuleInfo,
@@ -85,6 +86,7 @@ const apiClient = {
     finally { if(timer)clearTimeout(timer) }
     // Read text first: a proxy or crash page is not JSON and must not surface as a parser exception.
     const text = await response.text().catch(() => '')
+    observeServerUiAsset(response.headers.get('X-AuthLens-UI-Asset'))
     let data: unknown
     let parsed = true
     try { data = text === '' ? undefined : JSON.parse(text) } catch { parsed = false }
