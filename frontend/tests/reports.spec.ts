@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { goTo, headers, mainNavigation, seedSources, type SeededSources } from './support'
 
-/** NAV-4: the Reports module. Availability comes from the backend per report; SoD off still offers the account and access reports. */
+/** RPT-01 / NAV-4: the Reports module. Availability comes from the backend per report; SoD off still offers Access Reports and Saved Templates. */
 const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
 MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
 `
@@ -17,56 +17,61 @@ test.afterEach(async () => { await seeded.cleanup() })
 test('Reports opens its first available page and generates configurable reports with preview', { tag: '@workflow' }, async ({ page, request }) => {
   const availability = await (await request.get('/api/reports/availability', { headers })).json()
   expect(availability.sod_enabled).toBe(false)
-  expect(availability.pages).toEqual(['review', 'access'])
+  expect(availability.pages).toEqual(['access', 'templates'])
   await page.goto('/#session=browser-test-session')
   await expect(mainNavigation(page).getByRole('link')).toHaveText(['Dashboard', 'Role Lookup', 'Users', 'Reviews', 'Reports'])
   await mainNavigation(page).getByRole('link', { name: 'Reports', exact: true }).click()
-  await expect(page).toHaveURL(/#\/reports\/review$/) // Review Reports is the default landing page
+  await expect(page).toHaveURL(/#\/reports\/access$/) // First available tab when SoD is turned off
   const views = page.getByRole('navigation', { name: 'Report views', exact: true })
-  await expect(views.getByRole('link')).toHaveText(['Review Reports', 'Access Reports']) // SoD reports and Evidence follow the SoD switch
-  // Account Review: columns with the required username, a preview of the matching rows and a download.
-  const review = page.getByRole('region', { name: 'Account Review report', exact: true })
-  await expect(review.getByRole('checkbox', { name: 'SAP username (required)', exact: true })).toBeDisabled()
-  await review.getByRole('checkbox', { name: 'Employee', exact: true }).uncheck()
-  await review.getByRole('button', { name: 'Preview', exact: true }).click()
-  await expect(review.getByRole('status')).toContainText('2 rows match')
-  await expect(review.getByRole('table', { name: 'Account Review preview' }).getByRole('columnheader').first()).toHaveText('SAP username')
-  await expect(review.getByRole('table', { name: 'Account Review preview' }).getByRole('columnheader', { name: 'Employee', exact: true })).toHaveCount(0)
-  const download = page.waitForEvent('download')
-  await review.getByRole('button', { name: 'Generate CSV', exact: true }).click()
-  expect((await download).suggestedFilename()).toMatch(/^authlens-account-review-review-\d{4}-\d{2}-\d{2}\.csv$/)
-  // Position Changes is listed with the reason it is not available (no Employee Directory import).
-  await expect(page.getByRole('region', { name: 'Position Changes report', exact: true })).toContainText('Employee Directory')
-  // Access Reports: Compare Users needs both users before it can run.
-  await views.getByRole('link', { name: 'Access Reports', exact: true }).click()
-  const compare = page.getByRole('region', { name: 'Compare Users report', exact: true })
-  await expect(compare.getByRole('button', { name: 'Generate CSV', exact: true })).toBeDisabled()
-  await compare.getByRole('textbox', { name: 'User A', exact: true }).fill('SYN_REP_A')
-  await compare.getByRole('textbox', { name: 'User B', exact: true }).fill('SYN_REP_B')
-  await compare.getByRole('button', { name: 'Preview', exact: true }).click()
-  await expect(compare.getByRole('status')).toContainText('2 rows match') // one shared role, one assignment row per user
+  await expect(views.getByRole('link')).toHaveText(['Access Reports', 'Saved Templates'])
+  // Catalog tiles on Access Reports: User Access Profile and Release Access only
+  const tiles = page.getByRole('list', { name: 'Available reports', exact: true }).getByRole('listitem')
+  await expect(tiles).toHaveCount(2)
+  // Open User Access Profile configuration dialog: switch to Role assignments, check required username, preview and export CSV + XLSX
+  const profileTile = page.getByRole('listitem', { name: 'User Access Profile report', exact: true })
+  await profileTile.getByRole('button', { name: 'Configure & export', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'User Access Profile', exact: true })
+  await dialog.getByLabel('Report dataset', { exact: true }).selectOption('role_assignments')
+  await expect(dialog.getByRole('checkbox', { name: 'SAP username (required)', exact: true })).toBeDisabled()
+  await dialog.getByRole('checkbox', { name: 'SAP user group', exact: true }).uncheck()
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+  const preview = dialog.getByRole('region', { name: 'Report preview', exact: true })
+  await expect(preview).toContainText('2 rows')
+  await expect(preview.getByRole('table').getByRole('columnheader').first()).toHaveText('SAP username')
+  await expect(preview.getByRole('table').getByRole('columnheader', { name: 'SAP user group', exact: true })).toHaveCount(0)
+  const csvDownload = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Export CSV', exact: true }).click()
+  expect((await csvDownload).suggestedFilename()).toMatch(/^authlens-user-access-profile-\d{4}-\d{2}-\d{2}\.csv$/)
+  await dialog.getByRole('group', { name: 'Export format', exact: true }).getByRole('button', { name: 'XLSX', exact: true }).click()
+  const xlsxDownload = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Export XLSX', exact: true }).click()
+  expect((await xlsxDownload).suggestedFilename()).toMatch(/^authlens-user-access-profile-\d{4}-\d{2}-\d{2}\.xlsx$/)
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
   // A page the account may not use resolves to an available one.
   await page.goto('/#/reports/sod')
-  await expect(page).toHaveURL(/#\/reports\/review$/)
+  await expect(page).toHaveURL(/#\/reports\/access$/)
 })
 
-// #35: Access Reports offers the same export scope as the User Directory, on the same endpoint; preview and file agree.
-test('User Directory report exports matching role assignments or all assignments of the matching users', { tag: '@workflow' }, async ({ page, request }) => {
+// #35: User Access Profile offers the same export scope as the User Directory; preview and file agree.
+test('User Access Profile report exports matching role assignments or all assignments of the matching users', { tag: '@workflow' }, async ({ page, request }) => {
   await seeded.cleanup()
   seeded = await seedSources(request, { roles: `${roles}FI,ZC:FI:B,Beta,ZS:B,FI - Accounting,FB03,Display document\n`, users: `${users}SYN_REP_A,ZC:FI:B,G1,20200101,99991231\nSYN_REP_C,ZC:FI:B,G1,20200101,99991231\n` })
   await page.goto('/#session=browser-test-session')
   await goTo(page, 'Access Reports')
-  const report = page.getByRole('region', { name: 'User Directory report', exact: true })
-  await report.getByRole('textbox', { name: 'Role', exact: true }).fill('ZC:MM:BUY:ENP')
-  const scope = report.getByLabel('Assignment rows', { exact: true })
+  await page.getByRole('listitem', { name: 'User Access Profile report', exact: true }).getByRole('button', { name: 'Configure & export', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'User Access Profile', exact: true })
+  await dialog.getByLabel('Report dataset', { exact: true }).selectOption('role_assignments')
+  await dialog.getByRole('textbox', { name: 'Role name', exact: true }).fill('ZC:MM:BUY:ENP')
+  const scope = dialog.getByLabel('Assignment rows', { exact: true })
   await expect(scope).toHaveValue('matching')
-  await report.getByRole('button', { name: 'Preview', exact: true }).click()
-  await expect(report.getByRole('status')).toContainText('2 rows match') // SYN_REP_A and SYN_REP_B, the role only
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+  await expect(dialog.getByRole('region', { name: 'Report preview', exact: true })).toContainText('2 rows') // SYN_REP_A and SYN_REP_B, the role only
   await scope.selectOption('all_assignments')
-  await report.getByRole('button', { name: 'Preview', exact: true }).click()
-  await expect(report.getByRole('status')).toContainText('3 rows match') // plus SYN_REP_A's other role; SYN_REP_C is outside the population
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+  await expect(dialog.getByRole('region', { name: 'Report preview', exact: true })).toContainText('3 rows') // plus SYN_REP_A's other role; SYN_REP_C is outside the population
   const download = page.waitForEvent('download')
-  await report.getByRole('button', { name: 'Generate CSV', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Export CSV', exact: true }).click()
   const file = await download
   const lines = readFileSync((await file.path())!, 'utf8').replace(new RegExp(`^${String.fromCharCode(0xfeff)}`), '').trim().split(/\r?\n/).slice(1)
   expect(lines).toHaveLength(3)
@@ -74,12 +79,12 @@ test('User Directory report exports matching role assignments or all assignments
   expect(lines.filter(line => line.includes('ZC:FI:B'))).toHaveLength(1)
 })
 
-test('legacy report routes open Review Reports and Goto opens the first available page', async ({ page }) => {
+test('legacy report routes resolve to the first available page and Goto opens Access Reports', async ({ page }) => {
   await page.goto('/#session=browser-test-session')
   await goTo(page, 'Access Reports')
   await expect(page).toHaveURL(/#\/reports\/access$/)
   await page.goto('/#/reviews/reports')
-  await expect(page).toHaveURL(/#\/reports\/review$/)
+  await expect(page).toHaveURL(/#\/reports\/access$/)
   await page.goto('/#/reports')
-  await expect(page).toHaveURL(/#\/reports\/review$/)
+  await expect(page).toHaveURL(/#\/reports\/access$/)
 })

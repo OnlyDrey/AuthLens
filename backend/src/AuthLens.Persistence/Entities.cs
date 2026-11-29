@@ -180,3 +180,23 @@ public sealed class SodEvidenceSnapshot
     public required string Sha256 { get; set; }
     public required string Json { get; set; }
 }
+
+/// <summary>Named report configuration template (RPT-01.6). Stores configuration only (never generated files or historical results), scoped
+/// either to one authenticated user (<c>personal</c>) or to administrators (<c>shared</c>).</summary>
+public sealed class ReportTemplate
+{
+    public required string Id { get; set; }
+    public required string Scope { get; set; } // "personal" or "shared"
+    public required string OwnerId { get; set; } // authenticated user id for personal; "" for shared
+    public required string ReportId { get; set; }
+    public required string Dataset { get; set; }
+    public required string Name { get; set; }
+    public required string NameKey { get; set; }
+    public string Description { get; set; } = "";
+    public int SchemaVersion { get; set; } = 1;
+    public required string ConfigJson { get; set; }
+    public required string CreatedUtc { get; set; }
+    public required string ModifiedUtc { get; set; }
+    public string CreatedBy { get; set; } = "";
+    public string ModifiedBy { get; set; } = "";
+}

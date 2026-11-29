@@ -645,12 +645,29 @@ public static class SodReports
         return Service<LogoStore>(services).Read(id) ?? throw new ReportException(409, "The frozen report logo is unavailable or invalid. Restore its private branding backup before exporting.");
     }
 
-    private static byte[] Render(IServiceProvider services, JsonObject model, string kind)
+    internal static byte[] Render(IServiceProvider services, JsonObject model, string kind)
     {
         IReportRenderer renderer = kind == "pdf" ? new PdfReportRenderer() : new DocxReportRenderer();
         try { return ReportText.Render(renderer, model, Logo(services, model)); }
         catch (ReportRenderException error) { throw new ReportException(error.Status, error.Message); }
     }
+
+    internal static async Task<(JsonObject Organization, string? LogoId)> BrandingAsync(IServiceProvider services, CancellationToken ct)
+    {
+        var settings = await Service<V1Settings>(services).GetAsync(ct);
+        var orgNode = settings["organization"] as JsonObject;
+        var organization = new JsonObject
+        {
+            ["name"] = (string?)orgNode?["name"] ?? "Organization",
+            ["platform"] = (string?)orgNode?["platform"] ?? "SAP S/4HANA",
+            ["system_id"] = (string?)orgNode?["system_id"] ?? "",
+            ["client"] = (string?)orgNode?["client"] ?? "",
+        };
+        var logoId = await CurrentReportLogoAsync(services, ct) ?? (settings["logo_id"] is JsonValue lv ? lv.ToString() : null);
+        return (organization, logoId);
+    }
+
+    internal static void SealModel(JsonObject model) => Seal(model);
 
     /// <summary>log_report: an immutable report log entry attributed to the preparer (an authenticated identity where one exists).</summary>
     private static async Task LogAsync(HttpContext http, string periodId, string kind, JsonObject model, string? previous, CancellationToken ct)

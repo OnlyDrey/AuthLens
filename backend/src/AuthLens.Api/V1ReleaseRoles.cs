@@ -175,6 +175,37 @@ public static class V1ReleaseRoles
         http.Response.Headers.CacheControl = "no-store";
     }
 
+    /// <summary>RPT-01D: shared release role / assignment row builder for consolidated CSV and XLSX exports.</summary>
+    internal static async Task<(List<string?[]>? Rows, IResult? Error)> BuildReportRowsAsync(HttpContext http, IQueryCollection q, string dataset, CancellationToken ct)
+    {
+        var (f, error) = await ParseAsync(http, ct);
+        if (error is not null) return (null, error);
+        var snapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+        if (snapshot.Ids.Users is null) return (null, Detail(409, "No validated User Access dataset is loaded."));
+        var today = V1Access.Today();
+        if (dataset == "release_roles")
+        {
+            var distinct = DistinctRoles(snapshot, f!, today);
+            return ([.. distinct.Select(r => new string?[]
+            {
+                (string?)r["role_name"], (string?)r["description"], (string?)r["release_area"], (string?)r["release_group"], (string?)r["release_strategy"], (string?)r["document_type"],
+            })], null);
+        }
+        static string Local(string? value) => SapDates.Parse(value) is { } d ? $"{d.Day:00}.{d.Month:00}.{d.Year:0000}" : "";
+        var rows = Filtered(snapshot.Users, f!, today).Select(a =>
+        {
+            var identity = snapshot.Users.Users.TryGetValue(SubjectSelection.Key(a.Username), out var u) ? UserLookup.Summary(u, [a], today) : null;
+            var interval = SapDates.IntervalStatus(a.ValidFrom, a.ValidTo, today);
+            return new string?[]
+            {
+                a.Username, identity?.FirstName, identity?.LastName, identity?.Email, a.UserGroup, a.RoleName,
+                Local(a.ValidFrom), Local(a.ValidTo), char.ToUpperInvariant(interval[0]) + interval[1..],
+                a.Release?.DocumentType, a.Release?.ReleaseGroup, a.Release?.ReleaseStrategy, "Yes",
+            };
+        }).ToList();
+        return (rows, null);
+    }
+
     public static void Map(RouteGroupBuilder api)
     {
         api.MapGet("/access/release-options", async (HttpContext http, SnapshotService snapshots, CancellationToken ct) =>

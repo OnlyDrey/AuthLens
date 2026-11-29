@@ -14,6 +14,7 @@ initialize an empty database over a recovery failure or adopt a different instal
 | `ReviewDecisions` | Append-only review decisions with the users revision they were made against and a SHA-256 hash chained to the previous row | Unique `Hash`; FK to dataset (restrict) |
 | `ReviewInvalidations` | Append-only: an assignment key disappeared in an activated revision | FK to dataset (restrict) |
 | `Backups` | Backup catalogue: kind (automatic, manual, migration), file, SHA-256, size, admin confirmation, deletion | Index `(Kind, CreatedUtc)` |
+| `ReportTemplates` | Named personal and administrator-managed shared report templates (`20261129110000_ReportTemplates`): scope, owner ID, report ID, dataset, name, description, schema version, config JSON, audit timestamps/actors | Unique `(Scope, OwnerId, ReportId, NameKey)`; personal templates isolated by `OwnerId`, shared templates managed by administrators |
 
 ## Invariants enforced by the database (not only by code)
 

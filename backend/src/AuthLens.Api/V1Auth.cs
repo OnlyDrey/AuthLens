@@ -56,9 +56,11 @@ public static partial class V1Auth
         if (method is "GET" or "HEAD") return AdminRead.Any(p => path.StartsWith(p, StringComparison.Ordinal)) ? "admin" : "read";
         // v1 answered "unknown" for every PUT, PATCH and DELETE, so in Server account mode no session could save the retention policy, the SoD reference
         // library, report branding or a functional group rename. Here they are administrator writes on the administrator paths only; other methods and paths stay denied.
+        // RPT-01.6: personal/shared report template mutations require export permission (fine-grained ownership & admin-only shared checks enforced inside V1ReportTemplates).
+        if (path.StartsWith("/api/reports/templates", StringComparison.Ordinal) && method is "POST" or "PUT" or "DELETE") return "export";
         if (method is "PUT" or "PATCH" or "DELETE") return AdminWrite.Any(p => path.StartsWith(p, StringComparison.Ordinal)) ? "admin" : "unknown";
         if (method != "POST") return "unknown";
-        if (path == "/api/compare" || ReadOnlyPosts.Contains(path)) return path == "/api/compare" ? "read" : "export";
+        if (path == "/api/compare" || ReadOnlyPosts.Contains(path) || path.StartsWith("/api/reports/run/", StringComparison.Ordinal) || path.StartsWith("/api/reports/preview/", StringComparison.Ordinal)) return path == "/api/compare" ? "read" : "export";
         if (PeriodTransition().IsMatch(path)) return "approve";
         if (ReviewDecision().IsMatch(path) || SodReview().IsMatch(path) || PeriodReview().IsMatch(path) || ReviewerPosts.Contains(path)) return "review";
         if (AdminWrite.Any(p => path.StartsWith(p, StringComparison.Ordinal))) return "admin";

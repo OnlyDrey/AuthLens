@@ -16,6 +16,7 @@ public sealed class AuthLensDb(DbContextOptions<AuthLensDb> options) : DbContext
     public DbSet<SodDocument> SodDocuments => Set<SodDocument>();
     public DbSet<SodDecisionRecord> SodDecisionEvents => Set<SodDecisionRecord>();
     public DbSet<SodEvidenceSnapshot> SodEvidenceSnapshots => Set<SodEvidenceSnapshot>();
+    public DbSet<ReportTemplate> ReportTemplates => Set<ReportTemplate>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -71,6 +72,18 @@ public sealed class AuthLensDb(DbContextOptions<AuthLensDb> options) : DbContext
             e.Property(x => x.View).HasMaxLength(32);
             e.HasIndex(x => new { x.View, x.NameKey }).IsUnique();
             e.HasIndex(x => x.Sequence).IsUnique();
+        });
+        model.Entity<ReportTemplate>(e =>
+        {
+            e.Property(x => x.Id).HasMaxLength(64);
+            e.Property(x => x.Scope).HasMaxLength(16);
+            e.Property(x => x.OwnerId).HasMaxLength(128);
+            e.Property(x => x.ReportId).HasMaxLength(64);
+            e.Property(x => x.Dataset).HasMaxLength(64);
+            e.Property(x => x.Name).HasMaxLength(120);
+            e.Property(x => x.NameKey).HasMaxLength(120);
+            e.HasIndex(x => new { x.Scope, x.OwnerId, x.ReportId, x.NameKey }).IsUnique();
+            e.HasIndex(x => new { x.Scope, x.OwnerId });
         });
     }
 }
