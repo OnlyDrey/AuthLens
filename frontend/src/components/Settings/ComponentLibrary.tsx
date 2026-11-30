@@ -163,10 +163,13 @@ export function ComponentLibrary() {
       {(category==='all'||category==='buttons')&&<Card>
         <h2>Buttons &amp; actions</h2>
         <p className="ui-description">
-          Operations use buttons. Primary for the main operation; destructive
-          only for deletion. Every icon action has an accessible name.
+          Operations use shared buttons with intrinsic content width (never
+          compressed or vertically stacked into narrow columns). Wrap multiple
+          actions inside <code>.ui-actions</code> or <code>Toolbar</code>.
+          Primary for the main operation; destructive only for deletion. Every
+          icon-only action has an accessible name.
         </p>
-        <Toolbar>
+        <div className="ui-actions">
           {(
             ['primary', 'secondary', 'outline', 'ghost', 'destructive'] as const
           ).map((variant) => (
@@ -175,6 +178,8 @@ export function ComponentLibrary() {
               variant={variant}
               onClick={() => setFeedback(`${variant} demo action`)}
             >
+              {variant === 'primary' && <CheckCircle2 size={16} aria-hidden="true" />}
+              {variant === 'secondary' && <Download size={16} aria-hidden="true" />}
               {variant.charAt(0).toUpperCase()+variant.slice(1)}
             </Button>
           ))}
@@ -184,6 +189,10 @@ export function ComponentLibrary() {
           >
             <Copy size={16} />
           </IconButton>
+          <Button size="compact" onClick={() => setFeedback('compact demo action')}>
+            <Database size={15} aria-hidden="true" />
+            Compact
+          </Button>
           <Button loading>Loading</Button>
           <Button disabled>Disabled</Button>
           <Button
@@ -195,7 +204,7 @@ export function ComponentLibrary() {
           >
             Simulate loading
           </Button>
-        </Toolbar>
+        </div>
         {feedback && <p role="status">{feedback}</p>}
       </Card>}
       {(category==='all'||category==='navigation')&&<Card>

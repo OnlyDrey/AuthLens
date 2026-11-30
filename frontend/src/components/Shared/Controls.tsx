@@ -39,10 +39,12 @@ export const useFieldActionSlot = () => useContext(FieldActionSlot)
 export function FormField({
   label,
   description,
+  className = '',
   children,
 }: {
   label: string
   description?: string
+  className?: string
   children: ReactNode
 }) {
   const generated = useId(),
@@ -67,7 +69,7 @@ export function FormField({
     })
   })
   return (
-    <div className="ui-field">
+    <div className={`ui-field ${className}`.trim()}>
       <label htmlFor={controlId}>{label}</label>
       <span ref={setSlot} className="ui-field-action" />
       <FieldActionSlot.Provider value={slot}>{content}</FieldActionSlot.Provider>
@@ -86,7 +88,7 @@ export function Checkbox({
   return (
     <label className="ui-checkbox">
       <input {...props} type="checkbox" />
-      {children}
+      <span className="ui-checkbox-label">{children}</span>
     </label>
   )
 }
