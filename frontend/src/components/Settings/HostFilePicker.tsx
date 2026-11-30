@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ChevronRight, FileSpreadsheet, FileX, Folder, FolderCheck, HardDrive, Network, RefreshCw, Server, Trash2 } from 'lucide-react'
+import { ArrowUp, Check, ChevronRight, FileSpreadsheet, FileX, Folder, FolderCheck, FolderOpen, HardDrive, Network, RefreshCw, Server, Trash2 } from 'lucide-react'
 import { ApiError } from '@/api/client'
 import { approveFolder, approvedFolders, browseHost, hostLocations, isNetworkPath, parentFolder, revokeFolder, type HostEntry, type HostListing } from '@/api/hostFiles'
 import { Button, IconButton } from '@/components/Shared/Button'
 import { Checkbox, FormField, Input, SearchInput } from '@/components/Shared/Controls'
 import { Dialog } from '@/components/Shared/Dialog'
 import { EmptyState, LoadingState, StatusBadge } from '@/components/Shared/Presentation'
+import { useAuthentication } from '@/components/Auth/Authentication'
 import { formatTimestamp } from '@/lib/dateFormat'
 
 type Sort = 'name' | 'size' | 'modified'
@@ -24,7 +25,20 @@ const RECENT_KEY = 'authlens-host-recent-folders'
 function readRecent(): string[] { try { const value = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]'); return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string').slice(0, 5) : [] } catch { return [] } }
 function rememberRecent(folder: string) { try { localStorage.setItem(RECENT_KEY, JSON.stringify([folder, ...readRecent().filter(item => item.toLowerCase() !== folder.toLowerCase())].slice(0, 5))) } catch { /* optional convenience */ } }
 
-export function HostFilePicker({ initialPath = '', onSelect, onCancel }: { initialPath?: string; onSelect: (path: string) => void; onCancel: () => void }) {
+export function HostFilePicker({
+  initialPath = '',
+  title = 'Select a file on the AuthLens host',
+  readOnly = false,
+  onSelect,
+  onCancel,
+}: {
+  initialPath?: string
+  title?: string
+  readOnly?: boolean
+  onSelect: (path: string) => void
+  onCancel: () => void
+}) {
+  const { canAdmin } = useAuthentication()
   const client = useQueryClient()
   const start = initialPath ? (initialPath.toLowerCase().endsWith('.csv') ? parentFolder(initialPath) : initialPath) : ''
   const [folder, setFolder] = useState(start), [typed, setTyped] = useState(start), [query, setQuery] = useState(''), [sort, setSort] = useState<Sort>('name'), [descending, setDescending] = useState(false)
@@ -60,17 +74,24 @@ export function HostFilePicker({ initialPath = '', onSelect, onCancel }: { initi
   const failure = listing.error ? category(listing.error) : undefined
   const header = (key: Sort, label: string) => <th scope="col" aria-sort={sort === key ? (descending ? 'descending' : 'ascending') : 'none'}><button type="button" className="host-file-sort" onClick={() => { if (sort === key) setDescending(!descending); else { setSort(key); setDescending(false) } }}>{label}</button></th>
   return (
-    <Dialog title="Select a file on the AuthLens host" onClose={onCancel}
-      description={`Browsing ${host} as the AuthLens service. Files on your own device are uploaded with "Upload from this device" instead.`}
-      footer={<>
-        <Button onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" disabled={!selected} onClick={() => { rememberRecent(parentFolder(selected)); onSelect(selected) }}>Select</Button>
-      </>}>
+    <Dialog title={title} onClose={onCancel}
+      description={`Browsing ${host} as the AuthLens service (not files on your browser device). Use "Upload from this device" to import local workstation files.`}
+      footer={readOnly ? (
+        <Button variant="primary" onClick={onCancel}>Close</Button>
+      ) : (
+        <>
+          <Button onClick={onCancel}>Cancel</Button>
+          <Button variant="primary" disabled={!selected} onClick={() => { rememberRecent(parentFolder(selected)); onSelect(selected) }}>
+            <Check size={16} aria-hidden="true" />
+            Select file
+          </Button>
+        </>
+      )}>
       <div className="host-file-picker">
         <nav aria-label="Host locations" className="host-file-locations">
           <p className="host-file-host"><Server size={16} aria-hidden="true" /><strong>{host}</strong></p>
           {locations.isLoading ? <LoadingState /> : locations.isError ? <p role="alert">Host locations could not be loaded.</p> :
-            !locations.data?.locations.length ? <p className="ui-description">No folder is approved for browsing yet. Enter a folder path below; an administrator can approve it.</p> :
+            !locations.data?.locations.length ? <p className="ui-description">No folder is approved for browsing yet. Enter a folder path on the right to approve it or manage folders under Data Sources &gt; Approved Folders.</p> :
             <ul>{locations.data.locations.map(location => <li key={location.path}>
               <button type="button" className="host-file-location" aria-current={folder === location.path ? 'location' : undefined} title={location.path} onClick={() => open(location.path)}>
                 {location.network ? <Network size={16} aria-hidden="true" /> : <HardDrive size={16} aria-hidden="true" />}<span>{location.name}</span>
@@ -81,18 +102,22 @@ export function HostFilePicker({ initialPath = '', onSelect, onCancel }: { initi
               <button type="button" className="host-file-location" aria-current={folder === path ? 'location' : undefined} title={path} onClick={() => open(path)}>
                 {isNetworkPath(path) ? <Network size={16} aria-hidden="true" /> : <HardDrive size={16} aria-hidden="true" />}<span>{path.split(/[\\/]/).filter(Boolean).pop() ?? path}</span><small>Recent folder</small>
               </button></li>)}</ul></> })()}
-          <Button size="compact" variant="ghost" aria-expanded={manage} onClick={() => setManage(!manage)}><FolderCheck size={14} aria-hidden="true" />Approved folders</Button>
-          {manage && <div className="grid gap-2" aria-label="Approved folders">
-            {folders.data?.approved.length ? <ul className="grid gap-1">{folders.data.approved.map(path => <li key={path} className="flex min-w-0 items-center gap-2"><span className="host-file-path" title={path}>{path}</span><IconButton label={`Remove approval of ${path}`} onClick={() => void revoke(path)}><Trash2 size={14} /></IconButton></li>)}</ul> : <p className="ui-description">No administrator-approved folders.</p>}
-            {!!folders.data?.operator_roots.length && <p className="ui-description">Operator folders (server configuration): {folders.data.operator_roots.join(', ')}</p>}
-            <p className="ui-description">Approval lets AuthLens list and read CSV files below a folder. Windows NTFS and share permissions for the service identity are still required and are never changed by AuthLens.</p>
-          </div>}
+          {canAdmin && (
+            <>
+              <Button size="compact" variant="ghost" aria-expanded={manage} onClick={() => setManage(!manage)}><FolderCheck size={14} aria-hidden="true" />Approved folders</Button>
+              {manage && <div className="grid gap-2" aria-label="Approved folders">
+                {folders.data?.approved.length ? <ul className="grid gap-1">{folders.data.approved.map(path => <li key={path} className="flex min-w-0 items-center gap-2"><span className="host-file-path" title={path}>{path}</span><IconButton label={`Remove approval of ${path}`} onClick={() => void revoke(path)}><Trash2 size={14} /></IconButton></li>)}</ul> : <p className="ui-description">No administrator-approved folders.</p>}
+                {!!folders.data?.operator_roots.length && <p className="ui-description">Operator folders (server configuration): {folders.data.operator_roots.join(', ')}</p>}
+                <p className="ui-description">Approval lets AuthLens list and read CSV files below a folder. Windows NTFS and share permissions for the service identity are still required and are never changed by AuthLens.</p>
+              </div>}
+            </>
+          )}
         </nav>
         <section className="host-file-main" aria-label="Folder contents">
           <form className="host-file-address" onSubmit={go}>
             <IconButton label="Parent folder" disabled={!listing.data?.parent} onClick={() => listing.data?.parent && open(listing.data.parent)}><ArrowUp size={16} /></IconButton>
             <FormField label="Folder or file path"><Input value={typed} maxLength={4096} spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder="D:\Exports or \\fileserver\share\exports" onChange={event => setTyped(event.target.value)} /></FormField>
-            <Button type="submit" size="compact" disabled={!typed.trim()}>Open</Button>
+            <Button type="submit" size="compact" disabled={!typed.trim()}><FolderOpen size={15} aria-hidden="true" />Open</Button>
             {folder && <IconButton label="Reload folder" onClick={() => void listing.refetch()}><RefreshCw size={16} /></IconButton>}
           </form>
           {listing.data && <nav aria-label="Folder path" className="host-file-breadcrumbs"><ol>{listing.data.breadcrumbs.map((crumb, index) => <li key={crumb.path}>
@@ -103,9 +128,9 @@ export function HostFilePicker({ initialPath = '', onSelect, onCancel }: { initi
           {notice && <p role="status" className="ui-description">{notice}</p>}
           {!folder ? <EmptyState>Choose a location or enter a folder path on {host}.</EmptyState>
             : listing.isLoading ? <LoadingState>Reading the folder on the AuthLens host…</LoadingState>
-            : listing.isError ? <Problem error={listing.error} category={failure} folder={folder} confirm={confirm} setConfirm={setConfirm} approving={approving} onApprove={() => void approve()} />
-            : listing.data && <FileList listing={listing.data} entries={entries} selected={selected} header={header} onOpen={open} onSelect={setSelected} onChoose={path => onSelect(path)} />}
-          {selected && <p className="host-file-selected" role="status"><FileSpreadsheet size={16} aria-hidden="true" />Selected: <span className="host-file-path" title={selected}>{selected}</span>{isNetworkPath(selected) && <StatusBadge tone="info">Network file</StatusBadge>}</p>}
+            : listing.isError ? <Problem error={listing.error} category={failure} folder={folder} canAdmin={canAdmin} confirm={confirm} setConfirm={setConfirm} approving={approving} onApprove={() => void approve()} />
+            : listing.data && <FileList listing={listing.data} entries={entries} selected={selected} header={header} onOpen={open} onSelect={readOnly ? () => {} : setSelected} onChoose={readOnly ? () => {} : path => onSelect(path)} />}
+          {!readOnly && selected && <p className="host-file-selected" role="status"><FileSpreadsheet size={16} aria-hidden="true" />Selected: <span className="host-file-path" title={selected}>{selected}</span>{isNetworkPath(selected) && <StatusBadge tone="info">Network file</StatusBadge>}</p>}
         </section>
       </div>
     </Dialog>
@@ -138,12 +163,26 @@ function FileList({ listing, entries, selected, header, onOpen, onSelect, onChoo
   </div>
 }
 
-function Problem({ error, category, folder, confirm, setConfirm, approving, onApprove }: { error: unknown; category?: string; folder: string; confirm: boolean; setConfirm: (value: boolean) => void; approving: boolean; onApprove: () => void }) {
+function Problem({ error, category, folder, canAdmin, confirm, setConfirm, approving, onApprove }: { error: unknown; category?: string; folder: string; canAdmin: boolean; confirm: boolean; setConfirm: (value: boolean) => void; approving: boolean; onApprove: () => void }) {
   const message = error instanceof Error ? error.message.split(' Reference:')[0] : 'The folder could not be read.'
   if (category !== 'not_approved') return <div role="alert" className="host-file-problem"><p>{message}</p>{category === 'access_denied' && <p className="ui-description">Application approval and Windows permissions are separate: the folder must also grant the AuthLens service identity read access.</p>}</div>
   return <div role="alert" className="host-file-problem">
     <p>{message}</p>
-    <Checkbox checked={confirm} onChange={event => setConfirm(event.target.checked)}>I approve AuthLens to list and read CSV files below <strong>{folder}</strong>{isNetworkPath(folder) ? ' and to connect to this network share with its service identity' : ''}. I control this location and who can write to it.</Checkbox>
-    <Button variant="primary" size="compact" loading={approving} disabled={!confirm} onClick={onApprove}>Approve folder</Button>
+    {canAdmin ? (
+      <div className="host-file-approval-box">
+        <Checkbox checked={confirm} onChange={event => setConfirm(event.target.checked)}>
+          I approve AuthLens to list and read CSV files below <code className="host-file-path">{folder}</code>
+          {isNetworkPath(folder) ? ' and to connect to this network share with its service identity' : ''}. I control this location and who can write to it.
+        </Checkbox>
+        <div className="ui-actions">
+          <Button variant="primary" size="compact" loading={approving} disabled={!confirm} onClick={onApprove}>
+            <FolderCheck size={15} aria-hidden="true" />
+            Approve folder
+          </Button>
+        </div>
+      </div>
+    ) : (
+      <p className="ui-description">Administrator privileges are required to approve server folders for browsing. Ask an administrator to approve this folder under Settings &gt; Data Sources &gt; Approved Folders.</p>
+    )}
   </div>
 }

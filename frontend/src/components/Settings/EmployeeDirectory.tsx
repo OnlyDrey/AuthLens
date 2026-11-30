@@ -313,9 +313,8 @@ export function FeatureSettings({
                   })
                 }
               />
-              <button
-                type="button"
-                className="settings-secondary-button"
+              <Button
+                size="compact"
                 onClick={() =>
                   onConfigure(
                     key === 'employee_directory' ? 'employees' : key === 'sod' ? 'sod' : 'users',
@@ -324,7 +323,7 @@ export function FeatureSettings({
               >
                 <Settings2 size={15} aria-hidden="true" />
                 Configure source
-              </button>
+              </Button>
             </div>
           </section>
         )
@@ -333,28 +332,31 @@ export function FeatureSettings({
         className="settings-card feature-card"
         aria-label="SAP Identity Enrichment dependencies"
       >
-        <div>
+        <div className="space-y-2">
           <h2 className="settings-subheading">
             <UsersRound size={18} aria-hidden="true" />
             SAP Identity Enrichment
+            <StatusBadge tone="neutral">Derived capability</StatusBadge>
           </h2>
           <p className="text-sm text-[var(--muted)]">
             Derived from User–Role Mapping and Employee Directory. Exact email
             matching enriches SAP profiles without overwriting SAP attributes.
           </p>
-          <div className="feature-operational"><StatusBadge
-            tone={
-              directory.data?.operational_status === 'ready'
-                ? 'success'
-                : 'neutral'
-            }
-          >
-            {directory.data?.operational_status === 'ready'
-              ? 'Operational'
-              : 'Unavailable'}
-          </StatusBadge></div>
-          <p className="text-xs">Runtime status uses saved preferences.</p>
-          <p className="text-xs">
+          <div className="feature-operational flex flex-wrap items-center gap-2">
+            <StatusBadge
+              tone={
+                directory.data?.operational_status === 'ready'
+                  ? 'success'
+                  : 'neutral'
+              }
+            >
+              {directory.data?.operational_status === 'ready'
+                ? 'Operational'
+                : 'Unavailable'}
+            </StatusBadge>
+            <span className="text-xs text-[var(--muted)]">Runtime status uses saved preferences.</span>
+          </div>
+          <p className="text-xs text-[var(--muted)]">
             {!draft.features?.employee_directory
               ? 'Enable Employee Directory. '
               : ''}
@@ -369,32 +371,37 @@ export function FeatureSettings({
             unavailable.
           </p>
         </div>
-        <Button onClick={() => onConfigure('employees')}>
-          <Settings2 size={16} />
-          Configure source
-        </Button>
+        <div className="feature-controls">
+          <Button size="compact" onClick={() => onConfigure('employees')}>
+            <Settings2 size={15} aria-hidden="true" />
+            Configure source
+          </Button>
+        </div>
       </section>
-      <label className="flex flex-col gap-1 text-sm">
-        Unlicensed SAP user groups
-        <input
-          className="settings-review-groups"
-          value={groupText}
-          onChange={(e) => {
-            setGroupText(e.target.value)
-            onChange({
-              ...draft,
-              unlicensed_user_groups: e.target.value
-                .split(',')
-                .map((v) => v.trim())
-                .filter(Boolean),
-            })
-          }}
-        />
-        <span className="text-xs text-[var(--muted)]">
-          Comma-separated group values. This classification does not prove
-          license entitlement and never suppresses account security findings.
-        </span>
-      </label>
+      <section className="settings-card space-y-2" aria-label="Review classification">
+        <h2 className="settings-subheading">Review classification</h2>
+        <label className="flex flex-col gap-1.5 text-sm">
+          <span>Unlicensed SAP user groups</span>
+          <input
+            className="settings-review-groups"
+            value={groupText}
+            onChange={(e) => {
+              setGroupText(e.target.value)
+              onChange({
+                ...draft,
+                unlicensed_user_groups: e.target.value
+                  .split(',')
+                  .map((v) => v.trim())
+                  .filter(Boolean),
+              })
+            }}
+          />
+          <span className="text-xs text-[var(--muted)]">
+            Comma-separated group values. This classification does not prove
+            license entitlement and never suppresses account security findings.
+          </span>
+        </label>
+      </section>
       <p className="text-sm text-[var(--muted)]">
         Apply settings to save changes. Disabling preserves source configuration
         and imported data. Employee identity enrichment requires enabled

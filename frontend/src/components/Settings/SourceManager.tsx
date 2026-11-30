@@ -1,12 +1,13 @@
 import {useEffect,useRef,useState,type Ref,type RefObject} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {RefreshCw,Eye,FileDiff,Info,Loader2,Trash2} from 'lucide-react'
+import {RefreshCw,Eye,FileDiff,Info,Loader2,Trash2,FileSpreadsheet,Activity,Wrench,Settings2} from 'lucide-react'
 import {apiRequest} from '@/api/client'
 import type {Configuration,ImportProfile} from '@/api/configuration'
 import {heldImport,type CSVSource,type HeldImport,type SourceActivation} from '@/api/sources'
 import {useApplicationData} from '@/state/ApplicationData'
 import {Button} from '@/components/Shared/Button'
 import {Dialog} from '@/components/Shared/Dialog'
+import {InfoTip} from '@/components/Shared/InfoTip'
 import {DataTable} from '@/components/Shared/Presentation'
 import {RefreshReportDialog,type RefreshSummary} from '@/components/Shared/RefreshReport'
 import {Pagination} from '@/components/Access/Shared'
@@ -66,7 +67,7 @@ export function SourceManager({source,draft,onMode,onActivated,onClear,onFeature
    if(uploadInput.current)uploadInput.current.click()
    else{(inputRef as RefObject<HTMLInputElement>|undefined)?.current?.focus();setHint('Enter the absolute path of a CSV file this application can read and press Enter; the current file stays active until it validates.')}
   }
- return <section className="settings-card space-y-3" aria-label={`${names[source]} source management`}>
+ return <section className="space-y-4" aria-label={`${names[source]} source management`}>
   {held&&<Dialog title="Confirm a much smaller import" onClose={()=>setHeld(null)} footer={<><Button onClick={()=>setHeld(null)}>Keep current data</Button><Button variant="primary" loading={pending} onClick={()=>void activate(held.path,held.mode,held.file,true,held.hash).catch(()=>undefined)}>Import anyway</Button></>}>
    <div className="grid gap-3">
     <p>The new file is valid but differs sharply from the active {names[source]} data, which stays active until you confirm. If the export is incomplete, keep the current data and export again.</p>
@@ -75,33 +76,62 @@ export function SourceManager({source,draft,onMode,onActivated,onClear,onFeature
     <p className="ui-description">Confirming records who confirmed and the checks that triggered. Review decisions are not changed; assignments that disappear leave current views.</p>
    </div>
   </Dialog>}
-  <h2 className="settings-subheading">Source file</h2>
-  <p className="ui-description">Choose where the file comes from, validate it and import it; then choose how the source is kept up to date. Invalid or empty files never replace active data. An import is complete when it succeeds: Cancel in Settings does not undo it.</p>
-  {server&&<fieldset className="source-location" disabled={busy}><legend>File location</legend>
-   <label data-checked={sourceKind==='upload'||undefined}><input type="radio" name={`${source}-location`} checked={sourceKind==='upload'} onChange={()=>setSourceKind('upload')}/><span><strong>Upload from this device</strong><small>A copy of a file from the device running your browser.</small></span></label>
-   <label data-checked={sourceKind==='host'||undefined}><input type="radio" name={`${source}-location`} checked={sourceKind==='host'} onChange={()=>setSourceKind('host')}/><span><strong>File on the AuthLens host</strong><small>A local or network file the AuthLens server reads directly{runtime.data?' and can refresh':''}.</small></span></label>
-  </fieldset>}
-  {browser&&(!server||sourceKind==='upload')&&<BrowserSourceUpload source={source} disabled={busy} fileInput={uploadInput} onUpload={file=>activate(file.name,'static',file)}/>}
-  {server&&sourceKind==='host'&&<ServerFileSource source={source} revision={draft.revision} profile={profile} disabled={busy} onActivate={(chosen,hash)=>activate(chosen,mode,undefined,false,hash)}/>}
-  {browser&&<p className="ui-description">Configured source: {savedPath.split(/[\\/]/).pop()?.replace(/^[a-f0-9]{32}-/,'')||(evidence.source?.configured?'Configured (location redacted)':'Not configured')}. Loaded snapshot and last source check are shown below.</p>}
-  {!server&&<section className="space-y-2" aria-label="File on this computer">{browser&&<p className="ui-description">Or use a file on this computer (local or network path): it stays configured, so Dynamic mode can refresh it.</p>}
-  {runtime.data?.deployment_mode==='server'&&<p className="ui-description">Only operator-approved CSV directories are allowed. The Windows Service account needs file and network-share read access. Refresh uses the configured source when its location is redacted.</p>}
-  <SourceFileField label={source==='roles'?'CSV file location':source==='users'?'User CSV file location':source==='sod'?'SoD Matrix CSV location':'Employee Directory CSV location'} value={path} onChange={value=>{setPath(value);onCandidate(value)}} inputRef={inputRef} disabled={busy} browseDisabled={pending} browseLabel="Browse CSV" placeholder="Absolute local or server-visible CSV path" onCommit={force=>{if(force||path.trim()!==lastAttempt.current)void activate(path)}} onBrowse={browse} hideBrowse/>
-  </section>}
-  {hint&&<p role="status" className="ui-description">{hint}</p>}
-  <SourceMode value={mode} disabled={busy} onChange={onMode} location={!server?'desktop':sourceKind==='host'?'host':'upload'} saved={savedMode}/>
-  {evidence.source?<SourceHealthSummary source={evidence.source}/>:<p role="status">Checking current source status…</p>}
-  {(pending||loading)&&<p role="status" className="ui-toolbar"><Loader2 size={16} className="animate-spin" aria-hidden="true"/>{importPhase||'Reading and validating sources…'}</p>}
-  {feedback&&<p role="status">{feedback}</p>}
-  {error&&<p role="alert">Failed — {error} No source data was replaced.{savedPath?` The active file is unchanged: ${savedPath.split(/[\\/]/).pop()}.`:''}</p>}
-  {source!=='roles'&&evidence.source?.enabled===false&&evidence.source.loaded&&<p className="ui-description">Imported data is retained while this feature is disabled. <Button variant="ghost" onClick={onFeatures}>Open Feature Settings</Button></p>}
-  <div className="ui-toolbar">
-   <Button disabled={busy||(!path.trim()&&!evidence.source?.configured)} onClick={()=>void activate(path)} title="Explicitly revalidate the selected file, including Static sources; only a valid non-empty replacement is activated."><RefreshCw size={16} aria-hidden="true"/>Refresh source</Button>
-   <Button disabled={!evidence.source?.loaded} onClick={()=>setPreview(true)}><Eye size={16} aria-hidden="true"/>Preview data</Button>
-   <Button disabled={!latest?.id} onClick={()=>setChanges(true)} title="View the latest retained source change report."><FileDiff size={16} aria-hidden="true"/>View changes</Button>
-   <Button disabled={!evidence.source} onClick={()=>setTechnical(true)}><Info size={16} aria-hidden="true"/>Technical source details</Button>
-   <Button disabled={busy||!savedPath} onClick={()=>{if(window.confirm('Clear this source and its loaded data? The original CSV is not deleted.')){setError('');setPending(true);void onClear().then(()=>{if(mounted.current){setPath('');setFeedback('Source data cleared.')}}).catch(cause=>{if(mounted.current)setError(cause instanceof Error?cause.message:'Source could not be cleared.')}).finally(()=>{if(mounted.current)setPending(false)})}}}><Trash2 size={16} aria-hidden="true"/>Clear source data</Button>
-  </div>
+
+  <section className="settings-card space-y-3" aria-label="Source configuration">
+   <h2 className="settings-subheading">
+    <FileSpreadsheet size={18} aria-hidden="true" />
+    Source configuration
+    <InfoTip label="Source import behavior">Choose where the file comes from, validate it and import it. Invalid or empty files never replace active data. Completed imports take effect immediately and are not undone by Cancel in Settings.</InfoTip>
+   </h2>
+   {server&&<fieldset className="source-location" disabled={busy}><legend>File location</legend>
+    <label data-checked={sourceKind==='upload'||undefined}><input type="radio" name={`${source}-location`} checked={sourceKind==='upload'} onChange={()=>setSourceKind('upload')}/><span><strong>Upload from this device</strong><small>A copy of a file from the device running your browser.</small></span></label>
+    <label data-checked={sourceKind==='host'||undefined}><input type="radio" name={`${source}-location`} checked={sourceKind==='host'} onChange={()=>setSourceKind('host')}/><span><strong>File on the AuthLens host</strong><small>A local or network file the AuthLens server reads directly{runtime.data?' and can refresh':''}.</small></span></label>
+   </fieldset>}
+   {browser&&(!server||sourceKind==='upload')&&<BrowserSourceUpload source={source} disabled={busy} fileInput={uploadInput} onUpload={file=>activate(file.name,'static',file)}/>}
+   {server&&sourceKind==='host'&&<ServerFileSource source={source} revision={draft.revision} profile={profile} disabled={busy} onActivate={(chosen,hash)=>activate(chosen,mode,undefined,false,hash)}/>}
+   {browser&&<p className="ui-description">Configured file: <strong>{savedPath.split(/[\\/]/).pop()?.replace(/^[a-f0-9]{32}-/,'')||(evidence.source?.configured?'Configured (location redacted)':'Not configured')}</strong></p>}
+   {!server&&<section className="space-y-2" aria-label="File on this computer">{browser&&<p className="ui-description">Or select a local or network path on this computer so Dynamic mode can refresh it.</p>}
+   <SourceFileField label={source==='roles'?'CSV file location':source==='users'?'User CSV file location':source==='sod'?'SoD Matrix CSV location':'Employee Directory CSV location'} value={path} onChange={value=>{setPath(value);onCandidate(value)}} inputRef={inputRef} disabled={busy} browseDisabled={pending} browseLabel="Browse CSV" placeholder="Absolute local or server-visible CSV path" onCommit={force=>{if(force||path.trim()!==lastAttempt.current)void activate(path)}} onBrowse={browse} hideBrowse/>
+   </section>}
+   {hint&&<p role="status" className="ui-description">{hint}</p>}
+  </section>
+
+  <section className="settings-card space-y-2" aria-label="Update behavior">
+   <h3 className="settings-subheading">
+    <RefreshCw size={17} aria-hidden="true" />
+    Update behavior
+   </h3>
+   <SourceMode value={mode} disabled={busy} onChange={onMode} location={!server?'desktop':sourceKind==='host'?'host':'upload'} saved={savedMode}/>
+  </section>
+
+  <section className="settings-card space-y-3" aria-label="Source status">
+   <h3 className="settings-subheading">
+    <Activity size={17} aria-hidden="true" />
+    Source status
+   </h3>
+   {evidence.source?<SourceHealthSummary source={evidence.source}/>:<p role="status" className="text-sm text-[var(--muted)]">Checking current source status…</p>}
+   {(pending||loading)&&<p role="status" className="ui-toolbar"><Loader2 size={16} className="animate-spin" aria-hidden="true"/>{importPhase||'Reading and validating sources…'}</p>}
+   {feedback&&<p role="status" className="text-sm">{feedback}</p>}
+   {error&&<p role="alert" className="text-sm text-[var(--error)]">Failed — {error} No source data was replaced.{savedPath?` The active file is unchanged: ${savedPath.split(/[\\/]/).pop()}.`:''}</p>}
+   {source!=='roles'&&evidence.source?.enabled===false&&evidence.source.loaded&&<div className="flex flex-wrap items-center gap-2 text-sm text-[var(--muted)]"><span>Imported data is retained while this feature is disabled.</span><Button size="compact" variant="ghost" onClick={onFeatures}><Settings2 size={14} aria-hidden="true"/>Open Feature Settings</Button></div>}
+  </section>
+
+  <section className="settings-card space-y-3" aria-label="Source actions">
+   <h3 className="settings-subheading">
+    <Wrench size={17} aria-hidden="true" />
+    Source actions
+   </h3>
+   <div className="source-actions-bar">
+    <div className="ui-actions">
+     <Button disabled={busy||(!path.trim()&&!evidence.source?.configured)} onClick={()=>void activate(path)} title="Explicitly revalidate the selected file, including Static sources; only a valid non-empty replacement is activated."><RefreshCw size={16} aria-hidden="true"/>Refresh source</Button>
+     <Button disabled={!evidence.source?.loaded} onClick={()=>setPreview(true)}><Eye size={16} aria-hidden="true"/>Preview data</Button>
+     <Button disabled={!latest?.id} onClick={()=>setChanges(true)} title="View the latest retained source change report."><FileDiff size={16} aria-hidden="true"/>View changes</Button>
+     <Button disabled={!evidence.source} onClick={()=>setTechnical(true)}><Info size={16} aria-hidden="true"/>Technical source details</Button>
+    </div>
+    <Button variant="destructive" disabled={busy||!savedPath} onClick={()=>{if(window.confirm('Clear this source and its loaded data? The original CSV is not deleted.')){setError('');setPending(true);void onClear().then(()=>{if(mounted.current){setPath('');setFeedback('Source data cleared.')}}).catch(cause=>{if(mounted.current)setError(cause instanceof Error?cause.message:'Source could not be cleared.')}).finally(()=>{if(mounted.current)setPending(false)})}}}><Trash2 size={16} aria-hidden="true"/>Clear source data</Button>
+   </div>
+  </section>
+
   {technical&&evidence.source&&<SourceDetailsDialog source={evidence.source} onClose={()=>setTechnical(false)}/>}
   {changes&&latest&&<RefreshReportDialog report={latest} mode="changes" onClose={()=>setChanges(false)}/>}
   {preview&&source==='sod'&&<SodSourceInspection onClose={()=>setPreview(false)}><section aria-label="Imported SoD records" className="space-y-2"><h3 className="text-base font-semibold">Imported records</h3><SnapshotRows source={source}/></section></SodSourceInspection>}

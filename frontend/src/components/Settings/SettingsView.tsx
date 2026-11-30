@@ -16,6 +16,7 @@ import {SodRiskSettings} from './SodRiskSettings'
 import {FunctionalGroupSettings} from './FunctionalGroupSettings'
 import {ImportChecksSettings} from './ImportChecksSettings'
 import {SourceManager} from './SourceManager'
+import {ApprovedFoldersAdmin} from './ApprovedFoldersAdmin'
 import {SodImportEditor} from './SodImportEditor'
 import {rebaseSourceDraft,type CSVSource,type SourceActivation} from '@/api/sources'
 import { MappingField, ImportPreview } from './ImportControls'
@@ -43,7 +44,8 @@ import {
   ShieldCheck,
   Info,
   Clock,
-  Archive
+  Archive,
+  FolderCheck
 } from 'lucide-react'
 import { ModuleEditor } from './ModuleEditor'
 import { UserSourceEditor, PresetActions } from './ImportPresets'
@@ -140,7 +142,14 @@ export function SettingsView({
   const navigationOrder=[...groups.flatMap(group=>group.sections),footerSection]
   const applicationData=useApplicationData()
   const [section, setSection] = useState(0)
-  const [importSource, setImportSource] = useState<CSVSource>('roles')
+  const [importSource, setImportSource] = useState<CSVSource | 'approved-folders'>('roles')
+  const runtimeCapabilities = useQuery({
+    queryKey: ['runtime-capabilities'],
+    queryFn: () => apiRequest<{ deployment_mode: string; browser_upload: boolean }>('/api/runtime'),
+    staleTime: Infinity,
+  })
+  const isServerHost = runtimeCapabilities.data?.deployment_mode === 'server'
+  const canManageFolders = isServerHost && (auth.canAdmin || !auth.session)
   const [advancedSource,setAdvancedSource]=useState(false)
   const [candidatePaths,setCandidatePaths]=useState<Partial<Record<CSVSource,string>>>({})
   const scrollPane = useRef<HTMLDivElement>(null)
@@ -744,14 +753,34 @@ export function SettingsView({
                     <>
                       <DataHealth onSource={key=>{setImportSource(key);requestAnimationFrame(()=>document.getElementById(`source-tab-${key}`)?.focus())}}/>
                       <details className="settings-advanced"><summary>Recent refresh reports</summary><RefreshHistory/></details>
-                      <div className="flex flex-wrap gap-3">
-                        <button className="settings-secondary-button" onClick={() => setSection(4)}>View data source diagnostics</button>
-
+                      <div className="ui-actions">
+                        <Button size="compact" onClick={() => setSection(4)}><Activity size={15} aria-hidden="true" />View data source diagnostics</Button>
                       </div>
-                      <ContentTabList label="Import source" value={importSource} onChange={value=>setImportSource(value as CSVSource)} idPrefix="source-tab" panelId={value=>`source-panel-${value}`} className="source-navigation" items={([['roles','Role Catalogue',LibraryBig],['users','User Access',UsersRound],['employees','Employee Directory',BookUser],['sod','SoD Matrix',ShieldCheck]] as const).map(([value,label,Icon])=>({value,label,icon:<Icon size={16} aria-hidden="true"/>}))}/>
+                      <ContentTabList
+                        label="Import source"
+                        value={importSource}
+                        onChange={value=>setImportSource(value as CSVSource | 'approved-folders')}
+                        idPrefix="source-tab"
+                        panelId={value=>`source-panel-${value}`}
+                        className="source-navigation"
+                        items={[
+                          ...([['roles','Role Catalogue',LibraryBig],['users','User Access',UsersRound],['employees','Employee Directory',BookUser],['sod','SoD Matrix',ShieldCheck]] as const).map(([value,label,Icon])=>({value,label,icon:<Icon size={16} aria-hidden="true"/>})),
+                          ...(canManageFolders ? [{value:'approved-folders',label:'Approved Folders',icon:<FolderCheck size={16} aria-hidden="true"/>}] : []),
+                        ]}
+                      />
 
                       {config.data?.error&&!applicationData.importPhase&&<p role="alert">{config.data.error}</p>}
-                      <div id={`source-panel-${importSource}`} role="tabpanel" aria-labelledby={`source-tab-${importSource}`}>
+                      <div id={`source-panel-${importSource}`} role="tabpanel" aria-labelledby={`source-tab-${importSource}`} className="space-y-4">
+                        {importSource === 'approved-folders' ? (
+                          <ApprovedFoldersAdmin
+                            canAdmin={auth.canAdmin || !auth.session}
+                            onSelectSource={(source) => {
+                              setImportSource(source)
+                              requestAnimationFrame(() => document.getElementById(`source-tab-${source}`)?.focus())
+                            }}
+                          />
+                        ) : (
+                        <>
                         <SourceManager key={importSource} source={importSource} draft={draft} candidatePath={candidatePaths[importSource]} inputRef={csvPathInput}
                           onMode={mode=>setDraft(previous=>previous?{...previous,source_modes:{roles:'dynamic',users:'dynamic',employees:'static',sod:'static',...previous.source_modes,[importSource]:mode}}:previous)}
                           onCandidate={path=>setCandidatePaths(previous=>({...previous,[importSource]:path}))} onActivated={sourceActivated} onClear={()=>clearSource(importSource)} onFeatures={()=>setSection(5)}/>
@@ -878,6 +907,8 @@ export function SettingsView({
                       </ImportSection>
                       </div>}
                       </details>}
+                        </>
+                        )}
                       </div>
                     </>
                   )}
