@@ -1,4 +1,4 @@
-import { AlertTriangle, BarChart3, Building2, CalendarRange, CheckCircle2, ClipboardCheck, ClipboardList, Clock, ListChecks, ShieldCheck, Table2, UserCheck, UsersRound, Wrench } from 'lucide-react'
+import { AlertTriangle, BarChart3, Building2, CalendarRange, CheckCircle2, ClipboardCheck, ClipboardList, Clock, ExternalLink, ListChecks, Settings2, ShieldCheck, Table2, UserCheck, UsersRound, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { fetchConfiguration } from '@/api/configuration'
@@ -62,7 +62,7 @@ function SodReviewsOff() {
       <p>SoD access reviews use SoD evidence, which is turned off in Features. Review decisions, periods, frozen snapshots and reports are kept and return when it is turned on. Account Review is not affected.</p>
       <Toolbar>
         <AccountReviewLink />
-        {canAdmin && <Button onClick={() => change({ settings: true, settingsTarget: 'features' })}>Open Features</Button>}
+        {canAdmin && <Button onClick={() => change({ settings: true, settingsTarget: 'features' })}><Settings2 size={15} aria-hidden="true" />Open Features</Button>}
       </Toolbar>
     </Card>
   )
@@ -84,9 +84,9 @@ function AccountReviewPage({ positions }: { positions: boolean }) {
 }
 
 /** Link to Account Review in Reviews (its filters and decisions are unchanged). */
-function AccountReviewLink({ primary = false }: { primary?: boolean }) {
+function AccountReviewLink({ primary = false, compact = false }: { primary?: boolean; compact?: boolean }) {
   const { change } = useViewHistory()
-  return <a className={`ui-button ${primary ? 'ui-button-primary' : 'ui-button-secondary'} ui-button-default`} href={reviewsHref('account-review')} onClick={event => { if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); change({ page: 'reviews', reviewsView: 'account-review', user: '' }) }}><UserCheck size={16} aria-hidden="true" />Open Account Review</a>
+  return <a className={`ui-button ${primary ? 'ui-button-primary' : 'ui-button-secondary'} ${compact ? 'ui-button-compact' : 'ui-button-default'}`} href={reviewsHref('account-review')} onClick={event => { if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); change({ page: 'reviews', reviewsView: 'account-review', user: '' }) }}><UserCheck size={compact ? 14 : 16} aria-hidden="true" />Open Account Review</a>
 }
 
 type ReviewKind = 'assignment' | 'activity' | 'acceptance'
@@ -113,12 +113,16 @@ const GROUPINGS = [{ value: 'sap_user_group', label: 'SAP user group' }, { value
 const GROUP_SORTS = [{ value: 'name', label: 'Group name' }, { value: 'completion', label: 'Completion' }, { value: 'outstanding', label: 'Users requiring review' }, { value: 'users', label: 'Total users' }]
 const percent = (value: number, max: number) => (max ? `${Math.floor((value / max) * 100)}%` : 'No applicable items')
 
-/** Landing page: the SoD access-review dashboard (WP37) and the separate Account Review counters. */
+/** Landing page: the SoD access-review dashboard (WP37 / DSH-03) and the separate Account Review card. */
 function ReviewsOverview({ sodEnabled }: { sodEnabled: boolean }) {
   return (
     <section className="grid min-w-0 gap-4" aria-label="Reviews overview">
-      {sodEnabled ? <AccessReviewsOverview /> : <SodReviewsOff />}
-      <AccountReviewsOverview />
+      {sodEnabled ? <AccessReviewsOverview /> : (
+        <>
+          <SodReviewsOff />
+          <AccountReviewsOverview />
+        </>
+      )}
     </section>
   )
 }
@@ -165,7 +169,7 @@ function AccessReviewsOverview() {
     <section className="grid min-w-0 gap-3" aria-label="SoD access reviews">
       <SodFilters view="sod_queue" workspace="reviews-overview" filters={filters} setFilters={setFilters} storageKey="authlens-reviews-overview-filter-sidebar" defaultOpen={false}
         fields={['group', 'username', 'risk', 'activity', 'role', 'role_suffix', 'tcode', 'category', 'validity']}
-        actions={<Button variant="primary" onClick={() => openQueue('')}>Open Work Queue</Button>}>
+        actions={<Button variant="primary" onClick={() => openQueue('')}><ExternalLink size={15} aria-hidden="true" />Open Work Queue</Button>}>
         <CoverageNotice info={data} />
         <div className="flex flex-wrap items-center gap-2" data-testid="access-review-scope">
           <ScopeBadge kind={scopeKind} />
@@ -176,7 +180,7 @@ function AccessReviewsOverview() {
         </div>
         {result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} title="The Reviews Overview could not be loaded" /> : !data || !p || !r || !periods ? <LoadingState /> : (
           <div className="dashboard-workspace grid min-w-0 gap-4">
-            {/* B. Primary KPI cards */}
+            {/* Primary KPI cards */}
             <DashboardKpiRow label="Review key figures">
               <Kpi layout="expanded" icon={<UsersRound size={16} />} label="Users in scope" value={p.users.toLocaleString()}
                 note={data.filtered ? 'Filtered population' : 'All users in review context'}
@@ -192,9 +196,9 @@ function AccessReviewsOverview() {
                 onClick={() => openQueue('outstanding')} navigates data={{ metric: 'outstanding_items' }} />
             </DashboardKpiRow>
 
-            {/* C. Access Review Progress + D. Review Coverage */}
-            <DashboardGrid columns={2}>
-              <DashboardSection title="Access Review Progress" icon={<UsersRound size={18} aria-hidden="true" />} scope={scopeKind}
+            {/* Row 1 (3 columns on desktop, DSH-03): Access Review Progress + Review Coverage + Requires Attention */}
+            <DashboardGrid columns={3}>
+              <DashboardSection title="Access Review Progress" icon={<UsersRound size={18} aria-hidden="true" />}
                 tip="Each user in scope is in exactly one mutually exclusive state: Completed, Partly reviewed or Not started. Removal recommendations and outdated decisions overlap with these states and are shown under Requires Attention.">
                 <DonutChart
                   label="Access Review Progress"
@@ -210,7 +214,7 @@ function AccessReviewsOverview() {
                 />
               </DashboardSection>
 
-              <DashboardSection title="Review Coverage" icon={<ShieldCheck size={18} aria-hidden="true" />} scope={scopeKind}
+              <DashboardSection title="Review Coverage" icon={<ShieldCheck size={18} aria-hidden="true" />}
                 tip="Covered means decided by a recorded decision or derived from other decisions (each item counted once). Derived risk coverage is not formal risk acceptance, and coverage is not verified remediation. Review types are never combined into one percentage.">
                 <div className="grid gap-3">
                   {KINDS.map(({ kind, label }) => {
@@ -241,33 +245,32 @@ function AccessReviewsOverview() {
                   })}
                 </div>
               </DashboardSection>
+
+              <DashboardSection title="Requires Attention" icon={<ListChecks size={18} aria-hidden="true" />}
+                tip={`Actionable follow-up categories in the current scope. Categories can overlap (for example, an outdated decision or a user with removal recommendations), so do not sum them; the authoritative deduplicated total is ${outstandingTotal.toLocaleString()} outstanding review items.`}>
+                <InfoList>
+                  {KINDS.map(({ kind, label }) => {
+                    const c = data.review_coverage[kind]
+                    const pendingAndInvestigate = c.pending + c.investigate
+                    return (
+                      <InfoRow key={kind} label={`Pending ${label.toLowerCase()}`} value={pendingAndInvestigate.toLocaleString()}
+                        tone={pendingAndInvestigate ? 'warning' : 'neutral'} onClick={() => openQueue('outstanding')} navigates
+                        note={c.investigate ? `${c.investigate.toLocaleString()} under investigation` : undefined} />
+                    )
+                  })}
+                  <InfoRow label="Outdated decisions" value={outdatedTotal.toLocaleString()} tone={outdatedTotal ? 'warning' : 'neutral'}
+                    onClick={() => openQueue('outstanding')} navigates
+                    note={p.with_outdated ? `${p.with_outdated.toLocaleString()} users affected · evidence changed` : undefined} />
+                  <InfoRow label="Items under investigation" value={investigateTotal.toLocaleString()} tone={investigateTotal ? 'warning' : 'neutral'}
+                    onClick={() => openQueue('outstanding')} navigates />
+                  <InfoRow label="Users with removal recommendations" value={p.with_removal.toLocaleString()} tone={p.with_removal ? 'error' : 'neutral'}
+                    onClick={() => openQueue('removal')} navigates />
+                </InfoList>
+              </DashboardSection>
             </DashboardGrid>
 
-            {/* E. Requires Attention */}
-            <DashboardSection title="Requires Attention" icon={<ListChecks size={18} aria-hidden="true" />} scope={scopeKind}
-              tip={`Actionable follow-up categories in the current scope. Categories can overlap (for example, an outdated decision or a user with removal recommendations), so do not sum them; the authoritative deduplicated total is ${outstandingTotal.toLocaleString()} outstanding review items.`}>
-              <InfoList>
-                {KINDS.map(({ kind, label }) => {
-                  const c = data.review_coverage[kind]
-                  const pendingAndInvestigate = c.pending + c.investigate
-                  return (
-                    <InfoRow key={kind} label={`Pending ${label.toLowerCase()}`} value={pendingAndInvestigate.toLocaleString()}
-                      tone={pendingAndInvestigate ? 'warning' : 'neutral'} onClick={() => openQueue('outstanding')} navigates
-                      note={c.investigate ? `${c.investigate.toLocaleString()} under investigation` : undefined} />
-                  )
-                })}
-                <InfoRow label="Outdated decisions" value={outdatedTotal.toLocaleString()} tone={outdatedTotal ? 'warning' : 'neutral'}
-                  onClick={() => openQueue('outstanding')} navigates
-                  note={p.with_outdated ? `${p.with_outdated.toLocaleString()} users affected · evidence changed after the decision` : 'Evidence changed after the decision; review again.'} />
-                <InfoRow label="Items under investigation" value={investigateTotal.toLocaleString()} tone={investigateTotal ? 'warning' : 'neutral'}
-                  onClick={() => openQueue('outstanding')} navigates note="Open investigations across role and activity reviews." />
-                <InfoRow label="Users with removal recommendations" value={p.with_removal.toLocaleString()} tone={p.with_removal ? 'error' : 'neutral'}
-                  onClick={() => openQueue('removal')} navigates note="Overlaps with completed and pending users." />
-              </InfoList>
-            </DashboardSection>
-
-            {/* F. Organizational review progress */}
-            <DashboardSection title="Organizational review progress" icon={<Building2 size={18} aria-hidden="true" />} scope={scopeKind}
+            {/* Row 2: Organizational review progress (full-width for table legibility) */}
+            <DashboardSection title="Organizational review progress" icon={<Building2 size={18} aria-hidden="true" />}
               actions={data.groups.available && rows.length > 0 ? (
                 <ButtonGroup label="Organizational progress display" value={groupView} onChange={value => setGroupView(value as 'table' | 'visual')}
                   options={[{ value: 'table', label: 'Table', icon: <Table2 size={14} aria-hidden="true" /> }, { value: 'visual', label: 'Visual', icon: <BarChart3 size={14} aria-hidden="true" /> }]} />
@@ -334,10 +337,9 @@ function AccessReviewsOverview() {
               )}
             </DashboardSection>
 
-            {/* G. Review Decision Details (collapsed by default) */}
+            {/* Row 3: Review Decision Details (collapsed by default) */}
             <CollapsibleDashboardSection title="Review Decision Details" icon={<ClipboardCheck size={18} aria-hidden="true" />}
               summary={`${recordedTotal.toLocaleString()} recorded · ${derivedTotal.toLocaleString()} derived · ${outdatedTotal.toLocaleString()} outdated`}
-              scope={scopeKind}
               tip="Recorded decision states separated by review type (roles, activities and risks), alongside derived coverage and outdated items.">
               <DashboardGrid columns={3}>
                 {KINDS.map(({ kind, label }) => (
@@ -355,9 +357,9 @@ function AccessReviewsOverview() {
               </DashboardGrid>
             </CollapsibleDashboardSection>
 
-            {/* H. Remediation & Review Periods */}
-            <DashboardGrid columns={2}>
-              <DashboardSection title="Remediation" icon={<Wrench size={18} aria-hidden="true" />} scope={scopeKind}
+            {/* Row 4 (3 columns on desktop, DSH-03): Remediation + Review Periods + Account Reviews */}
+            <DashboardGrid columns={3}>
+              <DashboardSection title="Remediation" icon={<Wrench size={18} aria-hidden="true" />}
                 tip="Removal recommendations are decisions, not proof of removal. Verified removals confirm newer imported SAP data no longer contains the assignment.">
                 <InfoList>
                   <InfoRow primary label="Assignments recommended for removal" value={r.removal_recommended.toLocaleString()} tone={r.removal_recommended ? 'error' : 'neutral'} onClick={() => openRemediation('')} navigates note="Recommendation, not proof of removal." />
@@ -379,6 +381,7 @@ function AccessReviewsOverview() {
                   {periods.rejected > 0 && <InfoRow label="Rejected (returned for review)" value={periods.rejected.toLocaleString()} tone="warning" />}
                 </InfoList>
               </DashboardSection>
+              <AccountReviewsOverview compact />
             </DashboardGrid>
           </div>
         )}
@@ -393,22 +396,30 @@ interface AccountReviewSummary { loaded: boolean; summary: Record<string, number
  * Account Review counters for the whole SAP account population (Account Review page filters do not apply here). Account Review records account
  * and license findings; its decisions are separate from SoD access-review decisions and are counted separately.
  */
-function AccountReviewsOverview() {
+function AccountReviewsOverview({ compact = false }: { compact?: boolean }) {
   const result = useQuery({ queryKey: ['account-review', 'reviews-overview'], queryFn: () => apiRequest<AccountReviewSummary>('/api/account-review?limit=1') })
   const data = result.data, value = (key: string) => (data?.summary[key] ?? 0).toLocaleString()
   return (
     <DashboardSection title="Account reviews" icon={<UserCheck size={18} aria-hidden="true" />} scope="independent"
-      actions={<AccountReviewLink primary />}
+      actions={<AccountReviewLink primary={!compact} compact={compact} />}
       tip="Account Review checks SAP accounts against Employee Directory and license evidence (validity, locks, technical users, position changes). Its decisions are separate from SoD access-review decisions and are not included in access-review counters.">
-      <p className="ui-description" data-testid="account-review-scope">Scope: every SAP account you can access. Separate from SoD access reviews; Account Review page filters do not apply here.</p>
+      <p className="ui-description" data-testid="account-review-scope">Separate from SoD access reviews; Account Review page filters do not apply here.</p>
       {result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} title="Account Review progress could not be loaded" />
         : !data ? <LoadingState />
         : !data.loaded ? <p className="ui-description" role="status">No SAP user data is loaded yet.</p>
-        : <section className="sod-tiles" aria-label="Account review progress">
-          <Kpi layout="expanded" label="SAP accounts" value={value('total')} />
-          <Kpi layout="expanded" label="Requiring review" value={value('requiring_review')} tone={stateTone('Needs review', data.summary.requiring_review ?? 0)} />
-          <Kpi layout="expanded" label="Completed" value={value('completed')} tone={stateTone('Complete', data.summary.completed ?? 0)} />
-        </section>}
+        : compact ? (
+          <InfoList label="Account review progress">
+            <InfoRow label="SAP accounts" value={value('total')} />
+            <InfoRow label="Requiring review" value={value('requiring_review')} tone={stateTone('Needs review', data.summary.requiring_review ?? 0)} />
+            <InfoRow label="Completed" value={value('completed')} tone={stateTone('Complete', data.summary.completed ?? 0)} />
+          </InfoList>
+        ) : (
+          <section className="sod-tiles" aria-label="Account review progress">
+            <Kpi layout="expanded" label="SAP accounts" value={value('total')} />
+            <Kpi layout="expanded" label="Requiring review" value={value('requiring_review')} tone={stateTone('Needs review', data.summary.requiring_review ?? 0)} />
+            <Kpi layout="expanded" label="Completed" value={value('completed')} tone={stateTone('Complete', data.summary.completed ?? 0)} />
+          </section>
+        )}
     </DashboardSection>
   )
 }

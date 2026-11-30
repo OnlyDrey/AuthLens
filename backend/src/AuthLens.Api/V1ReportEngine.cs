@@ -585,11 +585,15 @@ public static class V1ReportEngine
             var totalRisks = (int)(totals["risks"] ?? 0);
             var totalActivities = (int)(totals["activities"] ?? 0);
 
-            var headers = new List<string> { "SAP user group", "Users", "Risks", "Activities" };
+            var isRiskMode = mode == "risk";
+            var modeHeader = isRiskMode ? "Risks" : "Activities";
+            var modeTotal = isRiskMode ? totalRisks : totalActivities;
+
+            var headers = new List<string> { "SAP user group", "Users", modeHeader };
             headers.AddRange(dynamicCols.Select(c => c.Id));
             var maxCell = Math.Max(1, groupRows.SelectMany(r => r["cells"]!.AsObject().Select(c => (int)(c.Value!["users"] ?? 0))).DefaultIfEmpty(1).Max());
 
-            var csvCols = headers.Select((h, i) => new CsvColumn(i < 4 ? h.ToLowerInvariant().Replace(' ', '_') : h, h)).ToList();
+            var csvCols = headers.Select((h, i) => new CsvColumn(i < 3 ? h.ToLowerInvariant().Replace(' ', '_') : h, h)).ToList();
             var selected = Enumerable.Range(0, csvCols.Count).ToArray();
             var stringRows = groupRows.Select(r =>
             {
@@ -597,10 +601,9 @@ public static class V1ReportEngine
                 var arr = new string?[headers.Count];
                 arr[0] = (string?)r["user"];
                 arr[1] = ((int)(r["users"] ?? 0)).ToString(CultureInfo.InvariantCulture);
-                arr[2] = ((int)(r["risks"] ?? 0)).ToString(CultureInfo.InvariantCulture);
-                arr[3] = ((int)(r["activities"] ?? 0)).ToString(CultureInfo.InvariantCulture);
+                arr[2] = ((int)(r[isRiskMode ? "risks" : "activities"] ?? 0)).ToString(CultureInfo.InvariantCulture);
                 for (var i = 0; i < dynamicCols.Count; i++)
-                    arr[4 + i] = cells.TryGetPropertyValue(dynamicCols[i].Id, out var c) && c is not null ? ((int)(c["users"] ?? 0)).ToString(CultureInfo.InvariantCulture) : "0";
+                    arr[3 + i] = cells.TryGetPropertyValue(dynamicCols[i].Id, out var c) && c is not null ? ((int)(c["users"] ?? 0)).ToString(CultureInfo.InvariantCulture) : "0";
                 return arr;
             }).ToList();
 
@@ -608,22 +611,21 @@ public static class V1ReportEngine
                 return PreviewJson(csvCols, selected, stringRows, new()
                 {
                     ["totals"] = new { users = totalUsers, risks = totalRisks, activities = totalActivities },
-                    ["scope_note"] = $"SAP User Group Heatmap ({mode} mode · {req.Context}). Distinct totals: {totalUsers} users, {totalRisks} risks, {totalActivities} activities (never summed across groups).",
+                    ["scope_note"] = $"SAP User Group Heatmap ({mode} mode · {req.Context}). Totals: {totalUsers} users, {modeTotal} {modeHeader.ToLowerInvariant()} (deduplicated across complete scope).",
                 });
 
             var fileBase = $"authlens-sod-group-{mode}-heatmap-{TodayIso()}";
             if (req.Format == "csv")
             {
                 var totalsRow = new string?[headers.Count];
-                totalsRow[0] = "Distinct totals";
+                totalsRow[0] = "Totals";
                 totalsRow[1] = totalUsers.ToString(CultureInfo.InvariantCulture);
-                totalsRow[2] = totalRisks.ToString(CultureInfo.InvariantCulture);
-                totalsRow[3] = totalActivities.ToString(CultureInfo.InvariantCulture);
-                for (var i = 0; i < dynamicCols.Count; i++) totalsRow[4 + i] = dynamicCols[i].Users.ToString(CultureInfo.InvariantCulture);
+                totalsRow[2] = modeTotal.ToString(CultureInfo.InvariantCulture);
+                for (var i = 0; i < dynamicCols.Count; i++) totalsRow[3 + i] = dynamicCols[i].Users.ToString(CultureInfo.InvariantCulture);
                 return CsvDownload(http, $"{fileBase}.csv", csvCols, selected, [.. stringRows, totalsRow], req.Delimiter);
             }
 
-            // XLSX: preserve numeric matrix cells, restrained heatmap fills, frozen header & SAP user group column, and Distinct totals footer!
+            // XLSX: preserve numeric matrix cells, restrained heatmap fills, frozen header & SAP user group column, and deduplicated Totals footer (SOD-02).
             var xlsxRows = new List<IReadOnlyList<XlsxCell>>();
             foreach (var r in groupRows)
             {
@@ -632,8 +634,7 @@ public static class V1ReportEngine
                 {
                     XlsxCell.Text((string?)r["user"]),
                     XlsxCell.Int((int)(r["users"] ?? 0)),
-                    XlsxCell.Int((int)(r["risks"] ?? 0)),
-                    XlsxCell.Int((int)(r["activities"] ?? 0)),
+                    XlsxCell.Int((int)(r[isRiskMode ? "risks" : "activities"] ?? 0)),
                 };
                 foreach (var col in dynamicCols)
                 {
@@ -644,10 +645,9 @@ public static class V1ReportEngine
             }
             var footer = new List<XlsxCell>
             {
-                XlsxCell.Text("Distinct totals"),
+                XlsxCell.Text("Totals"),
                 XlsxCell.Int(totalUsers),
-                XlsxCell.Int(totalRisks),
-                XlsxCell.Int(totalActivities),
+                XlsxCell.Int(modeTotal),
             };
             footer.AddRange(dynamicCols.Select(c => XlsxCell.Int(c.Users)));
 
@@ -656,9 +656,8 @@ public static class V1ReportEngine
                 ("Context", req.Context == "current" ? "Current evidence" : req.Context),
                 ("Evaluation date", scope.Bundle.AsOf),
                 ("Distinct users", totalUsers.ToString(CultureInfo.InvariantCulture)),
-                ("Distinct detected risks", totalRisks.ToString(CultureInfo.InvariantCulture)),
-                ("Distinct detected activities", totalActivities.ToString(CultureInfo.InvariantCulture)),
-                ("Note", "Distinct totals are calculated across the complete applicable population, never by summing group counts. " + SodLimitation),
+                (isRiskMode ? "Distinct detected risks" : "Distinct detected activities", modeTotal.ToString(CultureInfo.InvariantCulture)),
+                ("Note", "Totals are calculated across the complete applicable population, never by summing group counts. " + SodLimitation),
             ]);
             var heatSheet = new XlsxSheet("Group Heatmap", headers, xlsxRows, FreezeRows: 1, FreezeColumns: 1, AutoFilter: true, FooterRow: footer);
             return XlsxDownload(http, $"{fileBase}.xlsx", XlsxReportRenderer.Render("SoD SAP User Group Heatmap", [scopeSheet, heatSheet], Actors.Name(http)), xlsxRows.Count);

@@ -8,7 +8,7 @@ import {ModuleBadge} from '@/components/Modules/ModuleBadge'
 import {useSourceEvidence} from '@/components/Settings/SourceStatus'
 import { PageHeader, SectionHeader, StatusBadge, Toolbar } from '@/components/Shared/Presentation'
 import { ModeBadge } from '@/components/Shared/StatusBadges'
-import { RefreshCw, AlertTriangle, Loader2, CircleDashed, LayoutDashboard, ShieldAlert, ShieldCheck, HeartPulse, BarChart3, SlidersHorizontal, UsersRound as ConflictUsers, Layers } from 'lucide-react'
+import { RefreshCw, AlertTriangle, Loader2, CircleDashed, LayoutDashboard, ShieldAlert, ShieldCheck, HeartPulse, BarChart3, SlidersHorizontal, UsersRound as ConflictUsers, Layers, ExternalLink, Eraser } from 'lucide-react'
 import { formatTimestamp } from '@/lib/dateFormat'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -257,7 +257,6 @@ export function Dashboard() {
   /** C. Access Landscape: catalogue, release, mapping and account-access source counts. */
   const renderAccessLandscape = (d: DashboardData) => (
     <DashboardSection key="access-landscape" title="Access Landscape" icon={<Database size={18} aria-hidden="true" />}
-      scope={filtered ? 'filtered' : 'global'}
       footnote="Counts describe source evidence, not effective SAP authorization.">
       <InfoList label="Access Landscape">
         {list(d, ['roles', 'releases', 'mappings', 'ad_disabled_open', ...(filtered ? ['assigned_roles', 'assigned_tcodes'] : [])]).map(m =>
@@ -275,7 +274,6 @@ export function Dashboard() {
     const percent = matched?.value != null && total ? (matched.value / total) * 100 : null
     return (
       <DashboardSection key="directory-health" title="Directory & Data Health" icon={<HeartPulse size={18} aria-hidden="true" />}
-        scope={filtered ? 'filtered' : 'global'}
         tip={<><p>The percentage is the share of SAP users matched to the Employee Directory. It describes directory matching quality only, not the health of other data sources or any SAP authorization.</p><p>{MATCH_HEALTH_LEGEND} The percentage is always shown as text.</p><p>Position changes are independent of matching and never change the percentage.</p></>}>
         {percent !== null && matched?.value != null && missing?.value != null && ambiguous?.value != null ? (
           <div data-metric="directory_match_quality">
@@ -296,7 +294,7 @@ export function Dashboard() {
           <p className="ui-description">{matched?.unavailable_reason ?? 'Directory matching is unavailable.'}</p>
         )}
         {positions && (
-          <div className="border-t border-[var(--border)] pt-2">
+          <div className="mt-auto border-t border-[var(--border)] pt-2">
             <InfoList label="Position changes">
               {row(positions, { label: 'Position changes' })}
             </InfoList>
@@ -306,26 +304,26 @@ export function Dashboard() {
     )
   }
 
-  /** E. Role Distribution: catalogue roles by canonical SAP area. */
+  /** E. Role Distribution: catalogue roles by canonical SAP area (percentage-accurate bar scale, DSH-01). */
   const renderRoleDistribution = (d: DashboardData) => {
     const entries = d.role_distribution ? Object.entries(d.role_distribution).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) : []
-    const scale = Math.max(1, ...entries.map(([, count]) => count)), roleTotal = entries.reduce((sum, [, count]) => sum + count, 0)
+    const roleTotal = entries.reduce((sum, [, count]) => sum + count, 0)
     const datum = ([area, count]: [string, number]) => ({
       key: area, label: <ModuleBadge moduleId={area} variant="compact" showUnclassified/>, value: count, note: roleTotal ? `${Math.round((count / roleTotal) * 100)}%` : undefined,
       title: `${modules.data?.find(module => module.function_key === area)?.module_name || area}: ${count} catalogue roles${roleTotal ? ` (${((count / roleTotal) * 100).toFixed(1)}% of ${roleTotal})` : ''}`,
       ariaLabel: `Investigate ${area} catalogue roles`, onOpen: () => { setAllAreas(false); const metric = metricOf(d, 'roles'); if (metric) open(metric, area) } })
     return (
       <DashboardSection key="role-distribution" title="Role Distribution" icon={<BarChart3 size={18} aria-hidden="true" />}
-        scope={d.scope?.role_distribution === 'population' ? 'filtered' : 'global'}
+        scope={filtered && d.scope?.role_distribution !== 'population' ? 'global' : undefined}
+        actions={entries.length > 5 ? <Button size="compact" aria-haspopup="dialog" onClick={() => setAllAreas(true)}><BarChart3 size={14} aria-hidden="true" />All {entries.length} areas</Button> : undefined}
         footnote={d.scope?.role_distribution === 'population' ? 'Roles currently assigned to the filtered user population.' : undefined}
-        tip={<p>Distinct catalogue roles by canonical SAP area. Single-role relationships and release assignments are separate evidence. With dashboard filters, only roles currently assigned to the selected users are counted.</p>}>
+        tip={<p>Distinct catalogue roles by canonical SAP area. Bar lengths represent percentage of total roles shown. With dashboard filters, only roles currently assigned to the selected users are counted.</p>}>
         {d.role_distribution == null ? <p className="ui-description">Role catalogue unavailable.</p> : (
           <>
-            <BarChart label="Catalogue roles by SAP area" max={scale} data={entries.slice(0, 5).map(datum)} />
-            {entries.length > 5 && <Button size="compact" aria-haspopup="dialog" onClick={() => setAllAreas(true)}>Show all {entries.length} areas</Button>}
+            <BarChart label="Catalogue roles by SAP area" max={Math.max(1, roleTotal)} data={entries.slice(0, 5).map(datum)} />
             {allAreas && <Dialog title="Role Distribution by SAP area" onClose={() => setAllAreas(false)}>
-              <p className="ui-description">Distinct catalogue roles by canonical SAP area. Select an area to investigate its roles.</p>
-              <BarChart label="Catalogue roles by SAP area (all areas)" max={scale} data={entries.map(datum)} />
+              <p className="ui-description">Distinct catalogue roles by canonical SAP area (bar lengths scaled to total roles). Select an area to investigate its roles.</p>
+              <BarChart label="Catalogue roles by SAP area (all areas)" max={Math.max(1, roleTotal)} data={entries.map(datum)} />
             </Dialog>}
           </>
         )}
@@ -333,15 +331,14 @@ export function Dashboard() {
     )
   }
 
-  /** F. Assignment Distribution: five non-overlapping ranges covering every applicable SAP user. */
+  /** F. Assignment Distribution: five non-overlapping ranges covering every applicable SAP user (percentage-accurate bar scale, DSH-01). */
   const renderAssignmentDistribution = (d: DashboardData) => {
     const counts = ASSIGNMENT_BANDS.map(band => d.assignment_distribution?.[band] || 0), total = counts.reduce((sum, count) => sum + count, 0)
     return (
       <DashboardSection key="assignment-distribution" title="Assignment Distribution" icon={<UsersRound size={18} aria-hidden="true" />}
-        scope={filtered ? 'filtered' : 'global'}
-        tip={<><p>SAP users by the number of distinct currently valid assigned roles. Users without any valid role are in the first range; every user is counted once.</p><p>Historical and unknown intervals are excluded. High counts are not security findings.</p></>}>
+        tip={<><p>SAP users by the number of distinct currently valid assigned roles. Bar lengths represent percentage of all users in scope. Users without any valid role are in the first range; every user is counted once.</p><p>Historical and unknown intervals are excluded. High counts are not security findings.</p></>}>
         {d.assignment_distribution ? (
-          <BarChart label="Users by currently valid role count" data={ASSIGNMENT_BANDS.map((band, index) => ({
+          <BarChart label="Users by currently valid role count" max={Math.max(1, total)} data={ASSIGNMENT_BANDS.map((band, index) => ({
             key: band, label: `${band} roles`, value: counts[index], note: total ? `${Math.round((counts[index] / total) * 100)}%` : undefined,
             title: `${counts[index]} users with ${band} currently valid roles${total ? ` (${((counts[index] / total) * 100).toFixed(1)}% of ${total} SAP users)` : ''}`,
             ariaLabel: `Investigate users with ${band} currently valid roles`, onOpen: () => change({ page: 'users', accessMode: 'directory', user: '', userContext: {}, assignmentBand: band, settings: false, detailRole: null }) }))} />
@@ -402,9 +399,9 @@ export function Dashboard() {
           <InfoRow icon={<ShieldCheck size={16} aria-hidden="true"/>} label="Open remediation actions" value={(g.remediation?.open_actions ?? 0).toLocaleString()} tone={kpiTone('open_actions', g.remediation?.open_actions ?? 0)} onClick={() => openReviews('remediation')} navigates />
           <InfoRow icon={<AlertTriangle size={16} aria-hidden="true"/>} label="Overdue remediation actions" value={(g.remediation?.overdue ?? 0).toLocaleString()} tone={kpiTone('overdue_actions', g.remediation?.overdue ?? 0)} onClick={() => openReviews('remediation')} navigates />
         </InfoList>
-        <Toolbar aria-label="SoD and Reviews shortcuts">
-          <Button size="compact" onClick={() => openSod('overview')}>Open SoD Overview</Button>
-          <Button size="compact" onClick={() => openReviews('overview')}>Open Reviews Overview</Button>
+        <Toolbar aria-label="SoD and Reviews shortcuts" className="dashboard-card-footer">
+          <Button size="compact" onClick={() => openSod('overview')}><ExternalLink size={14} aria-hidden="true" />Open SoD Overview</Button>
+          <Button size="compact" onClick={() => openReviews('overview')}><ExternalLink size={14} aria-hidden="true" />Open Reviews Overview</Button>
         </Toolbar>
       </DashboardSection>
     )
@@ -433,7 +430,7 @@ export function Dashboard() {
         : source.id === 'sod' ? count(source.records, 'matrix records') : count(source.records, 'directory records')
     }
     return (
-      <section key="sources" aria-label="Data Sources & Configuration" className="dashboard-section dashboard-sources-section">
+      <section key="sources" aria-label="Data Sources & Configuration" className="dashboard-section dashboard-card dashboard-sources-section">
         <SectionHeader title="Data Sources & Configuration" icon={<SlidersHorizontal size={18}/>}>
           <span className="text-xs text-[var(--muted)]">Last successful refresh: {formatTimestamp(d.last_successful_refresh)}</span>
         </SectionHeader>
@@ -489,7 +486,7 @@ export function Dashboard() {
         onClear={()=>setFilters(emptyDashboardFilters())} clearDisabled={!filtered} clearLabel="Reset dashboard filters"
         toolbar={<PageToolbar lead={<div className="flex flex-wrap items-center gap-2"><ScopeBadge kind={filtered ? 'filtered' : 'global'} /><p className="ui-description dashboard-scope" role="status" aria-label="Dashboard scope">{filtered
           ? `Filtered overview: user metrics count the selected user population${dashboardOnly&&query.data&&!population?'; drill-down opens with the organization filters only because the population has more than 500 users':''}. Global totals are marked.`
-          : 'Global overview: all users in the validated SAP data.'}</p></div>}>{filtered&&<Button size="compact" variant="ghost" onClick={()=>setFilters(emptyDashboardFilters())}>Reset filters</Button>}</PageToolbar>}
+          : 'Global overview: all users in the validated SAP data.'}</p></div>}>{filtered&&<Button size="compact" variant="ghost" onClick={()=>setFilters(emptyDashboardFilters())}><Eraser size={14} aria-hidden="true"/>Reset filters</Button>}</PageToolbar>}
         sidebar={<DashboardFilterControls value={filters} onApply={setFilters}/>}>
       <DashboardFilterSummary value={filters} onChange={setFilters}/>
       <DataLifecycleStatus state={lifecycle} validatedAt={query.data?.last_successful_refresh} warning={query.data?.source_warning} onConfigure={()=>change({settings:true,settingsTarget:'roles'})}/>
