@@ -9,9 +9,9 @@ export type SodView = 'overview'|'risk-matrix'|'activity-matrix'|'explorer'|'rev
  *  from User Access (NAV-3); 'reports' is a legacy value kept for old bookmarks and callers and is normalized to the Reports module (NAV-1). */
 export type ReviewsView = 'overview'|'queue'|'position-changes'|'account-review'|'bulk'|'remediation'|'periods'|'reports'
 const REVIEWS_VIEWS: ReviewsView[] = ['overview','queue','position-changes','account-review','bulk','remediation','periods','reports']
-/** Pages of the Reports module (RPT-01 / NAV-4). Without a page, the module opens its first report page the account may use. */
-export type ReportsView = 'review'|'access'|'sod'|'evidence'|'templates'
-export const REPORTS_VIEWS: ReportsView[] = ['review','access','sod','evidence','templates']
+/** Pages of the Reports module (RPT-01 / NAV-4). Legacy category routes ('review', 'access', 'sod') normalize to the consolidated 'catalog' view. */
+export type ReportsView = 'catalog'|'evidence'|'templates'|'review'|'access'|'sod'
+export const REPORTS_VIEWS: ReportsView[] = ['catalog','evidence','templates','review','access','sod']
 /** Users pages (NAV-2). The view-history values 'review' and 'positions' are legacy (those pages moved to Reviews) and are normalized. */
 export type UsersMode = 'directory'|'compare'
 type Page = 'dashboard' | 'roles' | 'users' | 'releases' | 'sod' | 'reviews' | 'reports'
@@ -30,9 +30,9 @@ export function userAccessHref(mode:'directory'|'review'|'positions'|'compare') 
 export function userHref(username:string){return '#/users/user/'+encodeURIComponent(username)}
 export function pageHref(page:Page){return page==='users'?usersHref('directory'):page==='sod'?sodHref('overview'):page==='reviews'?reviewsHref('overview'):page==='reports'?'#/reports':`#/${paths[page]}`}
 /** Legacy SoD review pages resolve to their Reviews or Reports route, so existing links keep working. */
-export function sodHref(view:SodView){return view==='reviews'?reviewsHref('queue'):view==='periods'?reviewsHref(view):view==='reports'?reportsHref('review'):'#/sod'+(view==='overview'?'':`/${view}`)}
-export function reviewsHref(view:ReviewsView){return view==='reports'?reportsHref('review'):'#/reviews'+(view==='overview'?'':`/${view}`)}
-export function reportsHref(view:ReportsView){return `#/reports/${view}`}
+export function sodHref(view:SodView){return view==='reviews'?reviewsHref('queue'):view==='periods'?reviewsHref(view):view==='reports'?reportsHref('catalog'):'#/sod'+(view==='overview'?'':`/${view}`)}
+export function reviewsHref(view:ReviewsView){return view==='reports'?reportsHref('catalog'):'#/reviews'+(view==='overview'?'':`/${view}`)}
+export function reportsHref(view:ReportsView){return view==='catalog'||view==='review'||view==='access'||view==='sod'?'#/reports':`#/reports/${view}`}
 /**
  * Moves legacy SoD review destinations into the Reviews workspace and keeps the work-queue tab (`sodReviews`) and `reviewsView` in step.
  * Review context, filters and the selected subject are shared state and are never changed here, so the scope is preserved exactly.
@@ -46,13 +46,14 @@ function normalize(view:View, patch:Partial<View>={}):View {
  // NAV-3: Account Review and Position Changes are Reviews pages; earlier User Access destinations (links, history entries, callers) move there.
  if(next.page==='users'&&(next.accessMode==='review'||next.accessMode==='positions')){next.page='reviews';next.reviewsView=next.accessMode==='review'?'account-review':'position-changes';next.accessMode='directory'}
  // NAV-1: SoD reports and the former Reviews "Reports and Evidence" page open Review Reports.
- if(next.page==='sod'&&next.sodView==='reports'){next.page='reports';next.reportsView='review';next.sodView='overview'}
+ if(next.page==='sod'&&next.sodView==='reports'){next.page='reports';next.reportsView='catalog';next.sodView='overview'}
  if(next.page==='sod'&&(next.sodView==='reviews'||next.sodView==='periods')){
   // An explicit "reviews" destination without a tab is the Work Queue; a URL such as #/sod/reviews/bulk carries its tab in sodReviews.
   const tab=patch.sodView==='reviews'?(patch.sodReviews||'queue'):(next.sodReviews||'queue')
   next.page='reviews';next.reviewsView=next.sodView==='reviews'?tab:next.sodView;next.sodView='overview'
  }
- if(next.page==='reviews'&&next.reviewsView==='reports'){next.page='reports';next.reportsView='review';next.reviewsView='overview'}
+ if(next.page==='reviews'&&next.reviewsView==='reports'){next.page='reports';next.reportsView='catalog';next.reviewsView='overview'}
+ if(next.page==='reports'&&next.reportsView&&['review','access','sod'].includes(next.reportsView))next.reportsView='catalog'
  if(next.page==='reports'&&next.reportsView&&!REPORTS_VIEWS.includes(next.reportsView))next.reportsView=undefined
  if(next.page==='reviews'){
   if(patch.sodReviews&&!patch.reviewsView&&!patch.sodView)next.reviewsView=patch.sodReviews

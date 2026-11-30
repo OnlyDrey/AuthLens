@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bookmark, BookmarkPlus, Download, Eye, RotateCcw, Trash2 } from 'lucide-react'
+import { Bookmark, BookmarkPlus, Check, CheckSquare, Download, Eraser, Eye, RotateCcw, Square } from 'lucide-react'
 import {
   createReportTemplate,
   downloadReport,
@@ -17,8 +17,10 @@ import { useAuthentication } from '@/components/Auth/Authentication'
 import { Button, ButtonGroup } from '@/components/Shared/Button'
 import { Checkbox, FormField, Input } from '@/components/Shared/Controls'
 import { Dialog } from '@/components/Shared/Dialog'
+import { DisclosureChevron } from '@/components/Shared/DisclosureChevron'
+import { InfoTip } from '@/components/Shared/InfoTip'
 import { NorwegianDateInput, parseNorwegianDate } from '@/components/Shared/NorwegianDateInput'
-import { SubjectFilters, type SubjectFiltersValue } from '@/components/Shared/OrganizationFilter'
+import { OrganizationFilter } from '@/components/Shared/OrganizationFilter'
 import { DataTable, StatusBadge } from '@/components/Shared/Presentation'
 import { Select } from '@/components/Shared/Select'
 import { ScopeBadge } from '@/components/Shared/DashboardPrimitives'
@@ -27,6 +29,7 @@ import { useViewHistory } from '@/hooks/useViewHistory'
 import { announceExport } from '@/lib/exportNotice'
 import { reportColumnLabel } from '@/lib/fieldLabels'
 import { rememberedReviewer } from '@/lib/reviewer'
+import { parseUsernameList } from '@/lib/usernameList'
 
 const FROZEN = ['Approved', 'Closed', 'Approved / closed']
 const VALIDITY_OPTIONS: [string, string][] = [
@@ -296,6 +299,7 @@ export function ReportConfigDialog({
   const [preview, setPreview] = useState<ReportPreviewResponse | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [exactDraftDirty, setExactDraftDirty] = useState(false)
 
   const periodsQuery = useQuery({
     queryKey: ['sod-periods', false],
@@ -404,6 +408,7 @@ export function ReportConfigDialog({
   if (report.id === 'access_remediation' && datasetId === 'remediation_recommendations' && recommended.length === 0) missingRequirements.push('At least one handling group')
   if (activeDataset.columns && columns.length === 0) missingRequirements.push('At least one column')
   if ((format === 'pdf' || format === 'docx') && !parseNorwegianDate(reportDate)) missingRequirements.push('Valid report date (DD.MM.YYYY)')
+  if (exactDraftDirty) missingRequirements.push('Apply or clear edited exact usernames')
   const canSubmit = missingRequirements.length === 0 && !busy
 
   const handlePreview = async () => {
@@ -557,7 +562,7 @@ export function ReportConfigDialog({
 
         {/* Dataset & Export Format & Context */}
         <section className="report-config-section" aria-label="Dataset and format">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="report-config-meta-row">
             {datasets.length > 1 && (
               <FormField label="Report dataset" description={activeDataset.description}>
                 <Select value={datasetId} onChange={e => handleDatasetChange(e.target.value)}>
@@ -565,7 +570,7 @@ export function ReportConfigDialog({
                 </Select>
               </FormField>
             )}
-            <FormField label="Export format">
+            <FormField label="Export format" className="report-format-field">
               <ButtonGroup
                 label="Export format"
                 value={format}
@@ -600,29 +605,32 @@ export function ReportConfigDialog({
                 Report filters
                 {inheritedActive && <ScopeBadge kind="filtered" label="Inherited from workspace" />}
               </span>
-              <span className="flex flex-wrap gap-2">
+              <span className="ui-actions">
                 {hasAnyFilter(inherited) && (
-                  <Button size="compact" variant="ghost" onClick={() => { setFilters(inherited); setInheritedActive(true) }}>
+                  <Button size="compact" variant="ghost" onClick={() => { setFilters(inherited); setInheritedActive(true); setExactDraftDirty(false) }}>
                     <RotateCcw size={14} aria-hidden="true" />Restore inherited filters
                   </Button>
                 )}
                 {hasAnyFilter(filters) && (
-                  <Button size="compact" variant="ghost" onClick={() => { setFilters({ ...EMPTY_FILTERS }); setInheritedActive(false) }}>
-                    <Trash2 size={14} aria-hidden="true" />Clear report filters
+                  <Button size="compact" variant="ghost" onClick={() => { setFilters({ ...EMPTY_FILTERS }); setInheritedActive(false); setExactDraftDirty(false) }}>
+                    <Eraser size={14} aria-hidden="true" />Clear report filters
                   </Button>
                 )}
               </span>
             </h3>
             <p className="ui-description">Filters edited here apply only to this report and never change your operational workspace or saved filters.</p>
-            <SubjectFilters
-              value={{ functional_groups: filters.functional_groups, managers: filters.managers, usernames: filters.usernames }}
-              onChange={(next: SubjectFiltersValue) => { setFilters(prev => ({ ...prev, ...next })); setInheritedActive(false) }}
-              maxUsernames={100}
-            />
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="report-filter-grid" aria-label="Primary population filters">
               <FormField label="SAP user group">
                 <Input value={filters.group} onChange={e => { setFilters(p => ({ ...p, group: e.target.value })); setInheritedActive(false) }} placeholder="Exact SAP user group" />
               </FormField>
+              <FormField label="Functional Group">
+                <OrganizationFilter kind="functional_group" values={filters.functional_groups} onChange={values => { setFilters(prev => ({ ...prev, functional_groups: values })); setInheritedActive(false) }} />
+              </FormField>
+              <FormField label="Manager">
+                <OrganizationFilter kind="manager" hideEmptyNote values={filters.managers} onChange={values => { setFilters(prev => ({ ...prev, managers: values })); setInheritedActive(false) }} />
+              </FormField>
+            </div>
+            <div className="report-filter-grid" aria-label="Report-specific filters">
               {(report.id === 'user_access_profile' || report.id === 'release_access' || report.id === 'sod_analysis' || report.id === 'sod_matrix') && (
                 <FormField label="Role name">
                   <Input value={filters.role} onChange={e => { setFilters(p => ({ ...p, role: e.target.value })); setInheritedActive(false) }} placeholder="Role name or pattern" />
@@ -687,6 +695,12 @@ export function ReportConfigDialog({
                 </Select>
               </FormField>
             </div>
+            <ReportExactUsernames
+              values={filters.usernames}
+              max={100}
+              onDirtyChange={setExactDraftDirty}
+              onChange={usernames => { setFilters(prev => ({ ...prev, usernames })); setInheritedActive(false) }}
+            />
             {report.id === 'access_remediation' && datasetId === 'remediation_recommendations' && (
               <fieldset className="min-w-0">
                 <legend className="mb-1 text-sm font-semibold">Included handling</legend>
@@ -705,9 +719,13 @@ export function ReportConfigDialog({
           <section className="report-config-section" aria-label="Export columns">
             <h3>
               <span>Export columns ({columns.length} selected)</span>
-              <span className="flex flex-wrap gap-2">
-                <Button size="compact" variant="ghost" onClick={() => setColumns(activeDataset.columns!.map(c => c.key))}>Select all</Button>
-                <Button size="compact" variant="ghost" onClick={() => setColumns(activeDataset.columns!.filter(c => c.required).map(c => c.key))}>Clear optional</Button>
+              <span className="ui-actions">
+                <Button size="compact" variant="ghost" onClick={() => setColumns(activeDataset.columns!.map(c => c.key))}>
+                  <CheckSquare size={14} aria-hidden="true" />Select all
+                </Button>
+                <Button size="compact" variant="ghost" onClick={() => setColumns(activeDataset.columns!.filter(c => c.required).map(c => c.key))}>
+                  <Square size={14} aria-hidden="true" />Clear optional
+                </Button>
               </span>
             </h3>
             <div className="report-columns-grid">
@@ -729,49 +747,66 @@ export function ReportConfigDialog({
         {showDocumentOptions && (
           <section className="report-config-section" aria-label="Document options">
             <h3>Document options</h3>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <FormField label="Report title"><Input value={docTitle} maxLength={160} onChange={e => setDocTitle(e.target.value)} /></FormField>
-              <FormField label="Prepared by"><Input value={preparedBy} maxLength={120} onChange={e => setPreparedBy(e.target.value)} /></FormField>
-              <FormField label="Document version"><Input value={docVersion} maxLength={80} onChange={e => setDocVersion(e.target.value)} /></FormField>
-              <NorwegianDateInput label="Report date" value={reportDate} onChange={setReportDate} />
-              {report.id === 'formal_access_review' && (
-                <>
-                  <FormField label="Report status">
-                    <Select value={formalStatus} onChange={e => setFormalStatus(e.target.value)}>
-                      <option value="Draft">Draft</option>
-                      <option value="Reviewed">Reviewed</option>
-                      {isPeriodFrozen && <option value="Approved">Approved</option>}
-                      {isPeriodFrozen && <option value="Externally signed">Externally signed</option>}
-                    </Select>
-                  </FormField>
-                  <FormField label="Report reviewer"><Input value={reviewer} maxLength={120} onChange={e => setReviewer(e.target.value)} /></FormField>
-                  <FormField label="Reviewer role"><Input value={reviewerRole} maxLength={120} onChange={e => setReviewerRole(e.target.value)} /></FormField>
-                  <FormField label="Report approver"><Input value={approver} maxLength={120} onChange={e => setApprover(e.target.value)} /></FormField>
-                  <FormField label="Approver role"><Input value={approverRole} maxLength={120} onChange={e => setApproverRole(e.target.value)} /></FormField>
-                  <FormField label="Previous approved period">
-                    <Select value={previousPeriod} onChange={e => setPreviousPeriod(e.target.value)}>
-                      <option value="">No comparison</option>
-                      {periods.filter(p => FROZEN.includes(p.state) && p.id !== context).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </Select>
-                  </FormField>
-                </>
-              )}
-            </div>
-            {report.id === 'formal_access_review' && (
-              <>
-                <FormField label="Management comments">
-                  <textarea className="ui-control min-h-20" value={comments} maxLength={12000} onChange={e => setComments(e.target.value)} />
-                </FormField>
-                <details>
-                  <summary>Included report sections ({formalSections.length})</summary>
-                  <div className="report-columns-grid py-2">
-                    {Object.entries(FORMAL_SECTIONS).map(([k, lbl]) => (
-                      <Checkbox key={k} checked={formalSections.includes(k)} onChange={e => setFormalSections(prev => e.target.checked ? [...prev, k] : prev.filter(x => x !== k))}>{lbl}</Checkbox>
-                    ))}
+            {report.id === 'formal_access_review' ? (
+              <div className="grid gap-3">
+                <div className="report-formal-group">
+                  <h4>Document identity</h4>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <FormField label="Report title"><Input value={docTitle} maxLength={160} onChange={e => setDocTitle(e.target.value)} /></FormField>
+                    <FormField label="Prepared by"><Input value={preparedBy} maxLength={120} onChange={e => setPreparedBy(e.target.value)} /></FormField>
+                    <FormField label="Document version"><Input value={docVersion} maxLength={80} onChange={e => setDocVersion(e.target.value)} /></FormField>
+                    <NorwegianDateInput label="Report date" value={reportDate} onChange={setReportDate} />
                   </div>
-                </details>
-                <Checkbox checked={includeAppendices} onChange={e => setIncludeAppendices(e.target.checked)}>Include detailed appendices</Checkbox>
-              </>
+                </div>
+                <div className="report-formal-group">
+                  <h4>Review and approval</h4>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <FormField label="Report status">
+                      <Select value={formalStatus} onChange={e => setFormalStatus(e.target.value)}>
+                        <option value="Draft">Draft</option>
+                        <option value="Reviewed">Reviewed</option>
+                        {isPeriodFrozen && <option value="Approved">Approved</option>}
+                        {isPeriodFrozen && <option value="Externally signed">Externally signed</option>}
+                      </Select>
+                    </FormField>
+                    <FormField label="Report reviewer"><Input value={reviewer} maxLength={120} onChange={e => setReviewer(e.target.value)} /></FormField>
+                    <FormField label="Reviewer role"><Input value={reviewerRole} maxLength={120} onChange={e => setReviewerRole(e.target.value)} /></FormField>
+                    <FormField label="Report approver"><Input value={approver} maxLength={120} onChange={e => setApprover(e.target.value)} /></FormField>
+                    <FormField label="Approver role"><Input value={approverRole} maxLength={120} onChange={e => setApproverRole(e.target.value)} /></FormField>
+                    <FormField label="Previous approved period">
+                      <Select value={previousPeriod} onChange={e => setPreviousPeriod(e.target.value)}>
+                        <option value="">No comparison</option>
+                        {periods.filter(p => FROZEN.includes(p.state) && p.id !== context).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </Select>
+                    </FormField>
+                  </div>
+                </div>
+                <div className="report-formal-group">
+                  <h4>Management comments</h4>
+                  <FormField label="Management comments">
+                    <textarea className="ui-control min-h-20" value={comments} maxLength={12000} onChange={e => setComments(e.target.value)} />
+                  </FormField>
+                </div>
+                <div className="report-formal-group">
+                  <h4>Included sections &amp; appendices</h4>
+                  <details>
+                    <summary>Included report sections ({formalSections.length} of {Object.keys(FORMAL_SECTIONS).length})</summary>
+                    <div className="report-columns-grid py-2">
+                      {Object.entries(FORMAL_SECTIONS).map(([k, lbl]) => (
+                        <Checkbox key={k} checked={formalSections.includes(k)} onChange={e => setFormalSections(prev => e.target.checked ? [...prev, k] : prev.filter(x => x !== k))}>{lbl}</Checkbox>
+                      ))}
+                    </div>
+                  </details>
+                  <Checkbox checked={includeAppendices} onChange={e => setIncludeAppendices(e.target.checked)}>Include detailed appendices</Checkbox>
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <FormField label="Report title"><Input value={docTitle} maxLength={160} onChange={e => setDocTitle(e.target.value)} /></FormField>
+                <FormField label="Prepared by"><Input value={preparedBy} maxLength={120} onChange={e => setPreparedBy(e.target.value)} /></FormField>
+                <FormField label="Document version"><Input value={docVersion} maxLength={80} onChange={e => setDocVersion(e.target.value)} /></FormField>
+                <NorwegianDateInput label="Report date" value={reportDate} onChange={setReportDate} />
+              </div>
             )}
           </section>
         )}
@@ -822,5 +857,113 @@ export function ReportConfigDialog({
         )}
       </div>
     </Dialog>
+  )
+}
+
+/**
+ * Dedicated full-width collapsible Exact usernames section for report configuration (RPT-03).
+ * Never placed inside a 3-column filter grid; guards against accidental export with unapplied input.
+ */
+function ReportExactUsernames({
+  values,
+  max = 100,
+  onChange,
+  onDirtyChange,
+}: {
+  values: string[]
+  max?: number
+  onChange: (values: string[]) => void
+  onDirtyChange: (dirty: boolean) => void
+}) {
+  const contentId = useId()
+  const [open, setOpen] = useState(values.length > 0)
+  const [draft, setDraft] = useState(() => values.join('\n'))
+  const [error, setError] = useState('')
+  const selectedKey = values.join('\n')
+
+  useEffect(() => {
+    setDraft(selectedKey)
+    setError('')
+    onDirtyChange(false)
+    if (values.length > 0) setOpen(true)
+  }, [selectedKey, values.length, onDirtyChange])
+
+  const parsedDraft = useMemo(() => parseUsernameList(draft), [draft])
+  const isDirty = parsedDraft.join('\n') !== selectedKey
+
+  useEffect(() => {
+    onDirtyChange(isDirty)
+  }, [isDirty, onDirtyChange])
+
+  const apply = () => {
+    if (parsedDraft.length > max) {
+      setError(`Select at most ${max} exact usernames.`)
+      return
+    }
+    setError('')
+    onChange(parsedDraft)
+  }
+
+  const clear = () => {
+    setDraft('')
+    setError('')
+    onChange([])
+  }
+
+  return (
+    <div className="report-exact-usernames" data-exact-usernames-report>
+      <div className="report-exact-head">
+        <button
+          type="button"
+          className="report-exact-toggle"
+          aria-expanded={open}
+          aria-controls={contentId}
+          onClick={() => setOpen(v => !v)}
+        >
+          <DisclosureChevron open={open} />
+          <span>Exact usernames</span>
+          {values.length > 0 && (
+            <StatusBadge tone="info">{values.length} applied</StatusBadge>
+          )}
+          {isDirty && (
+            <StatusBadge tone="warning">Unapplied changes</StatusBadge>
+          )}
+        </button>
+        <InfoTip label="About exact usernames">
+          <p>Paste exact SAP account names separated by new lines, commas, semicolons or whitespace (up to {max}). Matching is exact and separate from general search.</p>
+        </InfoTip>
+      </div>
+      {open && (
+        <div id={contentId} className="report-exact-body">
+          <textarea
+            className="ui-control min-h-20"
+            aria-label="Exact usernames"
+            placeholder="Paste exact SAP usernames (one per line, or separated by commas or semicolons)"
+            value={draft}
+            maxLength={50000}
+            onChange={event => { setDraft(event.target.value); setError('') }}
+          />
+          <div className="ui-actions">
+            <Button size="compact" variant={isDirty ? 'primary' : 'secondary'} onClick={apply}>
+              <Check size={14} aria-hidden="true" />
+              Apply exact usernames
+            </Button>
+            <Button size="compact" variant="ghost" disabled={!draft && !values.length} onClick={clear}>
+              <Eraser size={14} aria-hidden="true" />
+              Clear exact usernames
+            </Button>
+            {values.length > 0 && !isDirty && (
+              <span role="status" className="ui-description">{values.length} exact {values.length === 1 ? 'username' : 'usernames'} applied</span>
+            )}
+          </div>
+          {isDirty && (
+            <p role="status" className="text-xs text-[var(--warning)]">
+              You have unapplied exact usernames. Apply them to include in the report, or clear to discard.
+            </p>
+          )}
+          {error && <p role="alert" className="text-xs text-[var(--error)]">{error}</p>}
+        </div>
+      )}
+    </div>
   )
 }

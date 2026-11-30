@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Activity, Archive, ArrowRightLeft, Bookmark, CalendarRange, ClipboardCheck, FileCheck2, FileSpreadsheet, FileText, GitCompare, Grid3x3, LayoutDashboard, ListChecks, Search, ShieldCheck, Users, Wrench } from 'lucide-react'
+import { Activity, Archive, ArrowRightLeft, Bookmark, CalendarRange, ClipboardCheck, FileCheck2, FileText, GitCompare, Grid3x3, LayoutDashboard, ListChecks, Search, Users, Wrench } from 'lucide-react'
 import type { ReportsView, ReviewsView, SodView } from '@/hooks/useViewHistory'
 
 /** One definition of the pages inside a module, shared by the main-navigation submenu and the secondary navigation, so labels, icons and order never diverge. */
@@ -29,11 +29,16 @@ export const REVIEWS_VIEWS: { value: Exclude<ReviewsView, 'reports'>; label: str
 ]
 /** The Reviews pages available with the current feature switches: SoD access-review pages only while SoD is enabled. */
 export const availableReviewsViews = (sodEnabled: boolean) => REVIEWS_VIEWS.filter(view => sodEnabled || !view.sod)
-/** Reports pages (RPT-01 / NAV-4), in the approved order. Which pages an account sees comes from the report availability endpoint. */
-export const REPORTS_NAVIGATION: { value: ReportsView; label: string; icon: ReactNode }[] = [
-  { value: 'review', label: 'Review Reports', icon: <FileText size={16} aria-hidden="true" /> },
-  { value: 'access', label: 'Access Reports', icon: <FileSpreadsheet size={16} aria-hidden="true" /> },
-  { value: 'sod', label: 'SoD Reports', icon: <ShieldCheck size={16} aria-hidden="true" /> },
+/** Reports workspace tabs (RPT-01): consolidated report discovery alongside Evidence and Saved Templates. */
+export const REPORTS_NAVIGATION: { value: 'catalog' | 'evidence' | 'templates'; label: string; icon: ReactNode }[] = [
+  { value: 'catalog', label: 'Reports', icon: <FileText size={16} aria-hidden="true" /> },
   { value: 'evidence', label: 'Evidence', icon: <Archive size={16} aria-hidden="true" /> },
   { value: 'templates', label: 'Saved Templates', icon: <Bookmark size={16} aria-hidden="true" /> },
 ]
+/** Maps backend availability pages ('review'|'access'|'sod'|'evidence'|'templates') to the consolidated Reports tabs. */
+export const availableReportsNavigation = (pages: ReportsView[]) => {
+  const hasCatalog = pages.some(page => page === 'review' || page === 'access' || page === 'sod' || page === 'catalog')
+  return REPORTS_NAVIGATION.filter(item =>
+    item.value === 'catalog' ? hasCatalog : pages.includes(item.value),
+  )
+}
