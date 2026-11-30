@@ -5,6 +5,7 @@ import { FormField } from './Controls'
 export function SAPUserSelector({
   label,
   value,
+  selectedUser,
   options,
   onChange,
   onSearch,
@@ -13,6 +14,8 @@ export function SAPUserSelector({
 }: {
   label: string
   value: string
+  /** Retains the selected user's display details even when excluded from the currently filtered selection options. */
+  selectedUser?: UserRow
   options: UserRow[]
   onChange: (s: string) => void
   onSearch?: (s: string) => void
@@ -20,7 +23,7 @@ export function SAPUserSelector({
   hasMore?: boolean
 }) {
   const describe = (key: string) => {
-    const user = options.find((u) => u.username === key)
+    const user = options.find((u) => u.username === key) ?? (selectedUser?.username === key ? selectedUser : undefined)
     return user
       ? `${user.username} · ${[user.first_name, user.last_name].filter(Boolean).join(' ') || 'Name unavailable'} · ${user.email || 'Email unavailable'}`
       : key

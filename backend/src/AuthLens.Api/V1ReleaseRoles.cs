@@ -175,6 +175,37 @@ public static class V1ReleaseRoles
         http.Response.Headers.CacheControl = "no-store";
     }
 
+    /// <summary>RPT-01D: shared release role / assignment row builder for consolidated CSV and XLSX exports.</summary>
+    internal static async Task<(List<string?[]>? Rows, IResult? Error)> BuildReportRowsAsync(HttpContext http, IQueryCollection q, string dataset, CancellationToken ct)
+    {
+        var (f, error) = await ParseAsync(http, ct);
+        if (error is not null) return (null, error);
+        var snapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+        if (snapshot.Ids.Users is null) return (null, Detail(409, "No validated User Access dataset is loaded."));
+        var today = V1Access.Today();
+        if (dataset == "release_roles")
+        {
+            var distinct = DistinctRoles(snapshot, f!, today);
+            return ([.. distinct.Select(r => new string?[]
+            {
+                (string?)r["role_name"], (string?)r["description"], (string?)r["release_area"], (string?)r["release_group"], (string?)r["release_strategy"], (string?)r["document_type"],
+            })], null);
+        }
+        static string Local(string? value) => SapDates.Parse(value) is { } d ? $"{d.Day:00}.{d.Month:00}.{d.Year:0000}" : "";
+        var rows = Filtered(snapshot.Users, f!, today).Select(a =>
+        {
+            var identity = snapshot.Users.Users.TryGetValue(SubjectSelection.Key(a.Username), out var u) ? UserLookup.Summary(u, [a], today) : null;
+            var interval = SapDates.IntervalStatus(a.ValidFrom, a.ValidTo, today);
+            return new string?[]
+            {
+                a.Username, identity?.FirstName, identity?.LastName, identity?.Email, a.UserGroup, a.RoleName,
+                Local(a.ValidFrom), Local(a.ValidTo), char.ToUpperInvariant(interval[0]) + interval[1..],
+                a.Release?.DocumentType, a.Release?.ReleaseGroup, a.Release?.ReleaseStrategy, "Yes",
+            };
+        }).ToList();
+        return (rows, null);
+    }
+
     public static void Map(RouteGroupBuilder api)
     {
         api.MapGet("/access/release-options", async (HttpContext http, SnapshotService snapshots, CancellationToken ct) =>
@@ -186,7 +217,7 @@ public static class V1ReleaseRoles
             if (error is not null) return error;
             var status = q["status"].FirstOrDefault() ?? "active";
             if (rank < 0 || !Statuses.Contains(status)) return Detail(422, "Unsupported option field or status.");
-            if (!V1Access.Paging(q, 50, out _, out var limit)) return Detail(422, "limit must be between 1 and 100.");
+            if (!V1Access.Paging(q, 50, out _, out var limit)) return Detail(422, "limit must be between 1 and 250.");
             if (q["user_groups"].Count > 100 || q["release_areas"].Count > 50 || q["release_groups"].Count > 200 || q["strategies"].Count > 100
                 || TooLong(q, "search", 512) || TooLong(q, "selected", 512) || TooLong(q, "group", 100) || TooLong(q, "document_type", 20) || TooLong(q, "release_group", 100) || TooLong(q, "strategy", 100))
                 return Detail(422, "Too many or too long filter values.");
@@ -313,7 +344,7 @@ public static class V1ReleaseRoles
             if (error is not null) return error;
             if (!V1Access.Paging(q, 50, out var offset, out var limit) || !int.TryParse(q["matrix_offset"].FirstOrDefault() ?? "0", out var matrixOffset) || matrixOffset < 0
                 || TooLong(q, "anchor", 512))
-                return Detail(422, "Offsets must be ≥ 0 and limit between 1 and 100.");
+                return Detail(422, "Offsets must be ≥ 0 and limit between 1 and 250.");
             var byUserGroup = V1Access.Flag(q, "group_by_user_group");
             var snapshot = await snapshots.GetAsync(ct);
             var today = V1Access.Today();
@@ -416,7 +447,7 @@ public static class V1ReleaseRoles
             var documentType = q["document_type"].FirstOrDefault() ?? "";
             var status = q["status"].FirstOrDefault() ?? "active";
             if (documentType is not ("" or "PR" or "PO") || !Statuses.Contains(status)) return Detail(422, "Unsupported filter value.");
-            if (!V1Access.Paging(q, 50, out var offset, out var limit)) return Detail(422, "offset must be ≥ 0 and limit between 1 and 100.");
+            if (!V1Access.Paging(q, 50, out var offset, out var limit)) return Detail(422, "offset must be ≥ 0 and limit between 1 and 250.");
             if (q["user_groups"].Count > 100 || q["strategies"].Count > 100 || q["release_areas"].Count > 50 || q["release_groups"].Count > 200 || TooLong(q, "role", 512) || TooLong(q, "group", 512) || TooLong(q, "username", 512)
                 || TooLong(q, "role_search", 512) || TooLong(q, "release_group", 100) || TooLong(q, "strategy", 100))
                 return Detail(422, "Too many or too long filter values.");

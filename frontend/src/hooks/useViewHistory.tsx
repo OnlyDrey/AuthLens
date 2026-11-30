@@ -9,9 +9,9 @@ export type SodView = 'overview'|'risk-matrix'|'activity-matrix'|'explorer'|'rev
  *  from User Access (NAV-3); 'reports' is a legacy value kept for old bookmarks and callers and is normalized to the Reports module (NAV-1). */
 export type ReviewsView = 'overview'|'queue'|'position-changes'|'account-review'|'bulk'|'remediation'|'periods'|'reports'
 const REVIEWS_VIEWS: ReviewsView[] = ['overview','queue','position-changes','account-review','bulk','remediation','periods','reports']
-/** Pages of the Reports module (NAV-4). Without a page, the module opens its first report page the account may use. */
-export type ReportsView = 'review'|'access'|'sod'|'evidence'
-export const REPORTS_VIEWS: ReportsView[] = ['review','access','sod','evidence']
+/** Pages of the Reports module (RPT-01 / NAV-4). Without a page, the module opens its first report page the account may use. */
+export type ReportsView = 'review'|'access'|'sod'|'evidence'|'templates'
+export const REPORTS_VIEWS: ReportsView[] = ['review','access','sod','evidence','templates']
 /** Users pages (NAV-2). The view-history values 'review' and 'positions' are legacy (those pages moved to Reviews) and are normalized. */
 export type UsersMode = 'directory'|'compare'
 type Page = 'dashboard' | 'roles' | 'users' | 'releases' | 'sod' | 'reviews' | 'reports'

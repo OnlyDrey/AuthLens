@@ -243,4 +243,184 @@ public sealed class MaintenanceCommandsTests : IAsyncLifetime
         File.WriteAllBytes(damaged, bytes);
         Assert.Throws<BackupException>(() => MaintenanceCommands.BackupVerify(Data, damaged));
     }
+
+    [Fact]
+    public async Task MigrateDatabase_applies_pending_ReportTemplates_and_multiple_migrations_preserving_data_and_review_evidence()
+    {
+        await _app.StopAsync();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        var dbPath = Path.Combine(Data, ApplicationBackups.DatabaseEntry);
+
+        // Seed real application settings, saved filter and an immutable review decision row, then roll back
+        // the ReportTemplates migration so the database reproduces a pre-RPT-01 installation.
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO Settings (Id,Revision,Json,UpdatedUtc,UpdatedBy) VALUES (1,1,'{"organization":"Example Co"}','2026-11-28T00:00:00Z','test');
+                INSERT INTO Datasets (Source,Revision,Status,ContentHash,RecordCount,ReportJson,EvaluationJson,CreatedUtc) VALUES ('users',1,'Active','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,'{}','{}','2026-11-28T00:00:00Z');
+                INSERT INTO ReviewDecisions (DatasetId,SubjectType,SubjectKey,Decision,Reviewer,Comment,DecidedUtc,PreviousHash,Hash) VALUES (last_insert_rowid(),'assignment','U1|R1','Keep','reviewer1','evidence preserved','2026-11-28T00:00:00Z','0000000000000000000000000000000000000000000000000000000000000000','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+                DROP TABLE ReportTemplates;
+                DELETE FROM __EFMigrationsHistory WHERE MigrationId = '20261129110000_ReportTemplates';
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        var before = MaintenanceCommands.SchemaInfo(Data);
+        Assert.True((bool)before["compatible"]!);
+        Assert.Equal(["20261129110000_ReportTemplates"], before["pending"]!.AsArray().Select(n => (string)n!).ToArray());
+
+        var migrated = MaintenanceCommands.MigrateDatabase(Data);
+        Assert.True((bool)migrated["migrated"]!);
+        Assert.False((bool)migrated["already_current"]!);
+        Assert.True((bool)migrated["integrity_ok"]!);
+        Assert.Empty(migrated["pending"]!.AsArray());
+        Assert.Equal(["20261129110000_ReportTemplates"], migrated["applied_migrations"]!.AsArray().Select(n => (string)n!).ToArray());
+
+        // Re-running is idempotent
+        var again = MaintenanceCommands.MigrateDatabase(Data);
+        Assert.False((bool)again["migrated"]!);
+        Assert.True((bool)again["already_current"]!);
+        Assert.True((bool)again["integrity_ok"]!);
+
+        // Verify ReportTemplates exists AND prior data & immutable review evidence survived untouched
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ReportTemplates'";
+            Assert.Equal(1L, Convert.ToInt64(cmd.ExecuteScalar()));
+            cmd.CommandText = "SELECT Decision || '|' || Comment FROM ReviewDecisions WHERE SubjectKey='U1|R1'";
+            Assert.Equal("Keep|evidence preserved", (string)cmd.ExecuteScalar()!);
+            cmd.CommandText = "SELECT Json FROM Settings WHERE Id=1";
+            Assert.Contains("Example Co", (string)cmd.ExecuteScalar()!);
+        }
+
+        // Multiple pending migrations (drop last two migrations + tables)
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = """
+                DROP TABLE ReportTemplates;
+                DROP TABLE SodDecisionEvents;
+                DROP TABLE SodEvidenceSnapshots;
+                DELETE FROM __EFMigrationsHistory WHERE MigrationId IN ('20261129110000_ReportTemplates','20261116122120_SodDecisionEvents');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        var multi = MaintenanceCommands.MigrateDatabase(Data);
+        Assert.True((bool)multi["migrated"]!);
+        Assert.True((bool)multi["integrity_ok"]!);
+        Assert.Equal(2, multi["applied_migrations"]!.AsArray().Count);
+        Assert.Empty(multi["pending"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task MigrateDatabase_refuses_unknown_newer_migrations_and_locked_database()
+    {
+        await _app.StopAsync();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        var dbPath = Path.Combine(Data, ApplicationBackups.DatabaseEntry);
+
+        // Exclusive lock held by another connection -> refused (exit 3)
+        using (var lockConn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            lockConn.Open();
+            using var tx = lockConn.BeginTransaction(deferred: false);
+            using var writeCmd = lockConn.CreateCommand();
+            writeCmd.Transaction = tx;
+            writeCmd.CommandText = "INSERT OR REPLACE INTO Settings (Id,Revision,Json,UpdatedUtc,UpdatedBy) VALUES (1,2,'{}','2026-11-29T00:00:00Z','lock')";
+            writeCmd.ExecuteNonQuery();
+            Assert.Equal(3, MaintenanceCommands.Run(["--migrate-database", "--data-dir", Data]));
+            tx.Rollback();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        // Unknown future migration -> refused (exit 3)
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "INSERT INTO __EFMigrationsHistory (MigrationId, ProductVersion) VALUES ('20991231235959_Future', '9.0.0')";
+            cmd.ExecuteNonQuery();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        Assert.Equal(3, MaintenanceCommands.Run(["--migrate-database", "--data-dir", Data]));
+    }
+
+    [Fact]
+    public async Task RestoreLocal_restores_verified_pre_migration_backup_cleaning_wal_shm_and_refuses_tampering()
+    {
+        await _app.StopAsync();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        var dbPath = Path.Combine(Data, ApplicationBackups.DatabaseEntry);
+        var backupFolder = Path.Combine(_root, "predeploy");
+        Directory.CreateDirectory(Path.Combine(_root, "keys"));
+        BackupKeys.Create(Path.Combine(_root, "keys", "host.key"), Data);
+
+        // Prepare pre-RPT-01 database with preserved evidence
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO Settings (Id,Revision,Json,UpdatedUtc,UpdatedBy) VALUES (1,1,'{"sentinel":"pre-migration"}','2026-11-28T00:00:00Z','test');
+                DROP TABLE ReportTemplates;
+                DELETE FROM __EFMigrationsHistory WHERE MigrationId = '20261129110000_ReportTemplates';
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        var backup = MaintenanceCommands.BackupLocal(Data, backupFolder, DateTimeOffset.UtcNow);
+        var archiveFile = (string)backup["file"]!;
+        var archiveSha = (string)backup["sha256"]!;
+        Assert.True((bool)MaintenanceCommands.BackupVerify(Data, archiveFile)["verified"]!);
+
+        // Migrate forward and create WAL/SHM sidecars + new data
+        Assert.True((bool)MaintenanceCommands.MigrateDatabase(Data)["migrated"]!);
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = """
+                PRAGMA journal_mode = WAL;
+                INSERT INTO ReportTemplates (Id,Scope,OwnerId,ReportId,Dataset,Name,NameKey,Description,SchemaVersion,ConfigJson,CreatedUtc,ModifiedUtc,CreatedBy,ModifiedBy)
+                VALUES ('t1','personal','local','sod_risk_summary','risk_summary','Temp','temp','',1,'{}','2026-11-29T00:00:00Z','2026-11-29T00:00:00Z','local','local');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        // Leave synthetic WAL/SHM files to prove RestoreLocal cleans all SQLite sidecars
+        if (!File.Exists(dbPath + "-wal")) File.WriteAllBytes(dbPath + "-wal", [1, 2, 3]);
+        if (!File.Exists(dbPath + "-shm")) File.WriteAllBytes(dbPath + "-shm", [4, 5, 6]);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+        // Refuses wrong expected SHA-256 without touching database
+        Assert.Equal(3, MaintenanceCommands.Run(["--restore-local", archiveFile, "--expected-sha256", new string('0', 64), "--data-dir", Data]));
+        Assert.Empty(MaintenanceCommands.SchemaInfo(Data)["pending"]!.AsArray());
+
+        // Restore verified pre-migration backup
+        var restored = MaintenanceCommands.RestoreLocal(Data, archiveFile, archiveSha, DateTimeOffset.UtcNow);
+        Assert.True((bool)restored["restored"]!);
+        Assert.True((bool)restored["integrity_ok"]!);
+        Assert.False(File.Exists(dbPath + "-wal"));
+        Assert.False(File.Exists(dbPath + "-shm"));
+        Assert.True(Directory.Exists((string)restored["preserved_failed_data"]!));
+        Assert.True(File.Exists(Path.Combine((string)restored["preserved_failed_data"]!, ApplicationBackups.DatabaseEntry)));
+
+        // Restored database is back at pre-RPT-01 schema with original sentinel intact
+        var afterSchema = MaintenanceCommands.SchemaInfo(Data);
+        Assert.Equal(["20261129110000_ReportTemplates"], afterSchema["pending"]!.AsArray().Select(n => (string)n!).ToArray());
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "SELECT Json FROM Settings WHERE Id=1";
+            Assert.Contains("pre-migration", (string)cmd.ExecuteScalar()!);
+        }
+    }
 }

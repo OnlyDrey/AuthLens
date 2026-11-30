@@ -13,7 +13,8 @@ test('wide screens show a collapsible filter sidebar that keeps filter state and
   await openSod(page, 'Risk Matrix')
   const sidebar = page.getByRole('complementary', { name: 'Filters', exact: true })
   await expect(sidebar).toBeVisible()
-  await expect(sidebar.locator('legend').first()).toHaveText('Saved Filters')
+  await expect(sidebar.locator('[data-filter-utility]').getByRole('button', { name: /Saved filters/ })).toBeVisible()
+  await expect(sidebar.locator('.filter-section-title').first()).toHaveText('Search') // FLT-04: Saved Filters is utility above Search
   await pickMulti(sidebar, 'Risk ID', 'R1', page)
   await page.getByRole('button', { name: /^Hide filters/ }).click()
   await expect(sidebar).toBeHidden()
@@ -22,6 +23,25 @@ test('wide screens show a collapsible filter sidebar that keeps filter state and
   await expect(page.getByRole('button', { name: /^Hide filters/ })).toContainText('1')
   await sidebar.getByRole('button', { name: 'Clear page filters', exact: true }).click()
   await expect(sidebar.getByRole('button', { name: 'Remove Risk ID R1', exact: true })).toHaveCount(0)
+})
+
+test('FLT-04 Reviews pages persist filter section expansion independently while keeping shared filter values', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await openSod(page, 'Reviews')
+  const sidebar = page.getByRole('complementary', { name: 'Filters', exact: true })
+  const org = sidebar.getByRole('button', { name: /^Organization( \d+ active)?$/ })
+  await expect(org).toHaveAttribute('aria-expanded', 'true')
+  await org.click()
+  await expect(org).toHaveAttribute('aria-expanded', 'false')
+  // Remediation and Bulk Review have distinct workspace keys even though they share Saved Filters view "sod_queue"
+  await page.getByRole('navigation', { name: 'Review views', exact: true }).getByRole('link', { name: 'Remediation', exact: true }).click()
+  await expect(sidebar.getByRole('button', { name: /^Organization( \d+ active)?$/ })).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('navigation', { name: 'Review views', exact: true }).getByRole('link', { name: 'Bulk Review', exact: true }).click()
+  await expect(sidebar.getByRole('button', { name: /^Organization( \d+ active)?$/ })).toHaveAttribute('aria-expanded', 'true')
+  await expect(sidebar.getByRole('button', { name: /^Advanced role matching( \d+ active)?$/ })).toHaveAttribute('aria-expanded', 'false')
+  // Returning to Work Queue preserves the collapsed Organization section
+  await page.getByRole('navigation', { name: 'Review views', exact: true }).getByRole('link', { name: 'Work Queue', exact: true }).click()
+  await expect(sidebar.getByRole('button', { name: /^Organization( \d+ active)?$/ })).toHaveAttribute('aria-expanded', 'false')
 })
 
 test('every SoD page has the same toolbar and only the filters it needs', async ({ page }) => {
@@ -147,7 +167,7 @@ test('Activity Review and Role Assignment Review rows are single-line with icon 
   await panel.getByRole('tab', {name:/^Roles/}).click()
   const assignments = panel.getByRole('region', { name: 'Role Assignment Review', exact: true })
   await expect(assignments.getByRole('listitem').first().locator('.sod-assignment-description')).toContainText('Synt')
-  await expect(assignments.getByText('SAP User Group')).toHaveCount(0)
+  await expect(assignments.getByText('SAP user group')).toHaveCount(0)
 })
 
 test('an expanded Role Assignment Review row keeps its status and decision icons inside the panel at 375px', async ({ page }) => {
@@ -165,15 +185,13 @@ test('an expanded Role Assignment Review row keeps its status and decision icons
   }
 })
 
-test('the Overview sections fill the row at 800px: two columns with the third section spanning both', async ({ page }) => {
+test('the Overview Reviews and Remediation sections share a two-column row at 800px', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 900 })
   await openSod(page)
   const sections = page.locator('.sod-overview-cards > .dashboard-section')
-  await expect(sections).toHaveCount(3)
-  const [a, b, c] = await Promise.all([0, 1, 2].map(async index => (await sections.nth(index).boundingBox())!))
-  expect(Math.abs(a.y - b.y)).toBeLessThan(2) // first two share a row
-  expect(c.y).toBeGreaterThan(a.y + 50)
-  expect(c.width).toBeGreaterThan((a.width + b.width) * 0.95) // the third spans the row
+  await expect(sections).toHaveCount(2)
+  const [a, b] = await Promise.all([0, 1].map(async index => (await sections.nth(index).boundingBox())!))
+  expect(Math.abs(a.y - b.y)).toBeLessThan(2) // Reviews and Remediation share one balanced row
 })
 
 test('one review context bar sits beneath the module navigation on every SoD, Reviews and Reports page', async ({ page }) => {

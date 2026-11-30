@@ -1,3 +1,5 @@
+import { usePageSize } from '@/lib/pageSize'
+import { TableRegion } from '@/components/Shared/TableRegion'
 import { OpenInReviewsButton } from '@/components/Reviews/OpenInReviewsButton'
 import {FunctionalGroupPills} from '@/components/Shared/FunctionalGroupPills'
 import {parseUsernameList,looksLikeUsernameList} from '@/lib/usernameList'
@@ -50,12 +52,13 @@ import {
   EvidenceNote,
   Filter,
   inputClass,
+  PageSizeControl,
   Pagination,
   QueryState,
 } from "./Shared";
 
 const USER_SORTS = [
-  { value: 'username', label: 'Username' }, { value: 'group', label: 'User group' }, { value: 'first_name', label: 'First name' },
+  { value: 'username', label: 'SAP username' }, { value: 'group', label: 'SAP user group' }, { value: 'first_name', label: 'First name' },
   { value: 'last_name', label: 'Last name' }, { value: 'email', label: 'Email' }, { value: 'account_status', label: 'Account status' },
   { value: 'relevant_roles', label: 'Relevant role count' }, { value: 'job_title', label: 'Job title' }, { value: 'department', label: 'Department' },
 ]
@@ -128,6 +131,8 @@ export function UserAccess({
   const [exportUserScope,setExportUserScope] = useState<'matching'|'selected'>('matching');
   // #35: which assignments of the exported users the CSV contains. It never changes the listed population; it is sent only when it is not the default.
   const [assignmentScope,setAssignmentScope] = useState<'matching'|'all_assignments'>('matching');
+  const [pageSize, storePageSize] = usePageSize('user-directory'); // TBL-03
+  const setPageSize = (size: number) => { storePageSize(size); setOffset(0) }
   const scopeParams: Record<string,string> = assignmentScope==='all_assignments'?{export_scope:'all_assignments'}:{};
   useEffect(() => {
     const t = setTimeout(() => setTerm(search), 250);
@@ -158,9 +163,10 @@ export function UserAccess({
       missingMode,
       offset,
       expired,
+      pageSize,
     ],
     queryFn: () =>
-      accessQuery<Page<UserRow>>("users", { ...filters, offset }),
+      accessQuery<Page<UserRow>>("users", { ...filters, offset, limit: pageSize }),
   });
   const pageNames = (result.data?.items ?? []).map((u) => u.username);
   const pageAll = pageNames.length > 0 && pageNames.every((u) => picked.has(u));
@@ -209,15 +215,13 @@ export function UserAccess({
       {modeButtons}<PageHeader title="Users" icon={<PageIcon size={22} aria-hidden="true"/>}/>
       <EvidenceNote />
 
-      <FilterLayout label="Filters" activeCount={activeFilterCount} onClear={clearAll} clearDisabled={clearDisabled}
+      <FilterLayout workspace="user-directory" label="Filters" activeCount={activeFilterCount} onClear={clearAll} clearDisabled={clearDisabled}
+        utility={<SavedFilters showClear={false} view="users" state={{usernames,assignmentBand,search,groups,sort,descending,roles,tcodes:directoryTransaction.codes,transactionMode,excludeTcodes:excludeTransaction.codes,excludeMode,missingRoles,missingMode,expired}} apply={s=>{if(typeof s.usernames==='string'){setUsernames(s.usernames.slice(0,12000));setUsernameDraft(s.usernames.slice(0,12000))};setMissingRoles(Array.isArray(s.missingRoles)?s.missingRoles.filter((name:unknown):name is string=>typeof name==='string').slice(0,20):[]);setMissingMode(s.missingMode==='all'?'all':'any');setAssignmentBand(typeof s.assignmentBand==='string'?s.assignmentBand:'');if(typeof s.search==='string')setSearch(s.search);if(Array.isArray(s.groups))setGroups(s.groups.filter((v:unknown):v is string=>typeof v==='string').slice(0,50));else if(typeof s.group==='string'&&s.group)setGroups([s.group]);if(typeof s.sort==='string'&&['username','group','first_name','last_name','email','account_status','relevant_roles'].includes(s.sort))setSort(s.sort);if(typeof s.descending==='boolean')setDescending(s.descending);if(Array.isArray(s.roles))setRoles(s.roles.filter((v:unknown):v is string=>typeof v==='string').slice(0,50));else if(typeof s.role==='string'&&s.role)setRoles([s.role]);if(Array.isArray(s.tcodes)){directoryTransaction.setInput('');directoryTransaction.setChips(s.tcodes)};if(s.transactionMode==='and'||s.transactionMode==='or')setTransactionMode(s.transactionMode);if(Array.isArray(s.excludeTcodes)){excludeTransaction.setInput('');excludeTransaction.setChips(s.excludeTcodes)}else excludeTransaction.clear();setExcludeMode(s.excludeMode==='all'?'all':'any');if(typeof s.expired==='boolean')setExpired(s.expired)}} clear={clearAll}/>}
         toolbar={<PageToolbar>
           <SortControl label="Sort users" value={sort} options={USER_SORTS} descending={descending} onChange={setSort} onDescending={setDescending} />
         </PageToolbar>}
         sidebar={<div className="grid min-w-0 gap-3" role="search" aria-label="User filters">
-          <FilterSection title="Saved Filters">
-            <SavedFilters showClear={false} view="users" state={{usernames,assignmentBand,search,groups,sort,descending,roles,tcodes:directoryTransaction.codes,transactionMode,excludeTcodes:excludeTransaction.codes,excludeMode,missingRoles,missingMode,expired}} apply={s=>{if(typeof s.usernames==='string'){setUsernames(s.usernames.slice(0,12000));setUsernameDraft(s.usernames.slice(0,12000))};setMissingRoles(Array.isArray(s.missingRoles)?s.missingRoles.filter((name:unknown):name is string=>typeof name==='string').slice(0,20):[]);setMissingMode(s.missingMode==='all'?'all':'any');setAssignmentBand(typeof s.assignmentBand==='string'?s.assignmentBand:'');if(typeof s.search==='string')setSearch(s.search);if(Array.isArray(s.groups))setGroups(s.groups.filter((v:unknown):v is string=>typeof v==='string').slice(0,50));else if(typeof s.group==='string'&&s.group)setGroups([s.group]);if(typeof s.sort==='string'&&['username','group','first_name','last_name','email','account_status','relevant_roles'].includes(s.sort))setSort(s.sort);if(typeof s.descending==='boolean')setDescending(s.descending);if(Array.isArray(s.roles))setRoles(s.roles.filter((v:unknown):v is string=>typeof v==='string').slice(0,50));else if(typeof s.role==='string'&&s.role)setRoles([s.role]);if(Array.isArray(s.tcodes)){directoryTransaction.setInput('');directoryTransaction.setChips(s.tcodes)};if(s.transactionMode==='and'||s.transactionMode==='or')setTransactionMode(s.transactionMode);if(Array.isArray(s.excludeTcodes)){excludeTransaction.setInput('');excludeTransaction.setChips(s.excludeTcodes)}else excludeTransaction.clear();setExcludeMode(s.excludeMode==='all'?'all':'any');if(typeof s.expired==='boolean')setExpired(s.expired)}} clear={clearAll}/>
-          </FilterSection>
-          <FilterSection title="Users">
+          <FilterSection title="Search">
         <Filter label="Search users">
           <input
             className={inputClass}
@@ -232,6 +236,8 @@ export function UserAccess({
             placeholder="Username, name, email or group"
           />
         </Filter>
+          </FilterSection>
+          <FilterSection title="Population">
         <Filter label="Exact usernames">
           <textarea className={inputClass} rows={3} value={usernameDraft} maxLength={16000} aria-label="Exact usernames" aria-describedby="exact-usernames-help"
             onChange={(e) => setUsernameDraft(e.target.value)} placeholder="Paste usernames from Excel or a list" />
@@ -242,16 +248,18 @@ export function UserAccess({
           </div>
         </Filter>
 
-        <Filter label="SAP User Group">
-          <MultiSelectFilter label="SAP User Group" values={groups} options={result.data?.groups || []} onChange={setGroups} placeholder="All groups · type to search"/>
+        <Filter label="SAP user group">
+          <MultiSelectFilter label="SAP user group" values={groups} options={result.data?.groups || []} onChange={setGroups} placeholder="All groups · type to search"/>
         </Filter>
+          </FilterSection>
+          <FilterSection title="Organization">
         <Filter label="Functional Group"><OrganizationFilter kind="functional_group" values={functionalGroups} onChange={setFunctionalGroups}/></Filter>
         <Filter label="Manager"><OrganizationFilter kind="manager" values={managers} onChange={setManagers}/></Filter>
+          </FilterSection>
+          <FilterSection title="Access">
         <Filter label="Filter users by role">
           <MultiSelectFilter label="Filter users by role" values={roles} options={(roleOptions.data || []).slice(0,100).map(item=>item.agr_name)} onChange={setRoles} onSearch={setRoleSearch} loading={roleOptions.isFetching} hasMore={(roleOptions.data?.length||0)>100} optionDescription={value=>roleOptions.data?.find(item=>item.agr_name===value)?.text ?? ''} placeholder="Role name or description" scope="in the role catalogue"/>
         </Filter>
-          </FilterSection>
-          <FilterSection title="Missing roles">
       <section className="directory-missing grid min-w-0 gap-2" aria-label="Users lacking roles">
         <Filter label="Roles the user must lack">
           <MultiSelectFilter label="Roles the user must lack" values={missingRoles} options={(missingOptions.data || []).slice(0,100).map(item=>item.agr_name)} optionDescription={value=>missingOptions.data?.find(item=>item.agr_name===value)?.text ?? ''} onChange={values=>setMissingRoles(values.slice(0,20))} onSearch={setMissingSearch} loading={missingOptions.isFetching} hasMore={(missingOptions.data?.length||0)>100} maxSelected={20} placeholder="Add catalogue roles to find users lacking them" scope="in the role catalogue"/>
@@ -263,11 +271,9 @@ export function UserAccess({
           <p className="transaction-help text-xs text-[var(--muted)]" role="status">{missingMode==='all'?'Missing ALL: users lacking every selected role.':'Missing ANY: users lacking at least one selected role.'} Only users whose current assignments are all mapped to catalogue roles are listed; missing or unmapped evidence is never read as missing access.</p>
         </>}
       </section>
-          </FilterSection>
-          <FilterSection title="Transactions">
             <TransactionFilterGroups subject="users" groups={transactionGroups} includeLabel="Filter users by transaction" excludeLabel="Exclude users by transaction" />
           </FilterSection>
-          <FilterSection title="Assignments">
+          <FilterSection title="Assignments" defaultOpen={false}>
             <Filter label="Currently valid roles">
               <Select aria-label="Currently valid roles" className={inputClass} value={assignmentBand} onChange={event => setAssignmentBand(event.target.value)}>
                 <option value="">Any number of roles</option>
@@ -275,7 +281,7 @@ export function UserAccess({
                 {(LEGACY_ASSIGNMENT_BANDS as readonly string[]).includes(assignmentBand) && <option value={assignmentBand}>{assignmentBand} roles (saved range)</option>}
               </Select>
             </Filter>
-            <label className="filter-toggle"><input type="checkbox" checked={expired} onChange={(e) => setExpired(e.target.checked)} />Show expired assignments</label>
+            <label className="filter-toggle" data-filter-active={expired || undefined}><input type="checkbox" checked={expired} onChange={(e) => setExpired(e.target.checked)} />Show expired assignments</label>
           </FilterSection>
         </div>}>
       <div className="grid min-w-0 gap-4">
@@ -333,13 +339,13 @@ export function UserAccess({
             <p className="ui-description">{!roles.length?'No role filter is active: exports all imported assignments for the chosen users.':assignmentScope==='matching'?'Exports only assignments matching the selected role filters.':'Exports every assignment of the chosen users, including roles outside the role filters; MATCHED_FILTER marks the matching ones.'} {exportRows===undefined?'Counting assignment rows…':`${exportRows.toLocaleString()} assignment rows for all matching users.`} {expired?'Expired assignments are included.':'Expired assignments are excluded while Show expired assignments is off.'} All active user filters still apply, including when exporting selected users. All matching users covers every page. MATCHED_FILTER identifies contributing evidence; it does not expand the exported role scope. Role-derived transactions do not prove effective SAP authorization.</p>
           </div></details>
 
-          <div className="access-table user-directory-table" tabIndex={0} role="region" aria-label="User directory table">
+          <TableRegion className="access-table user-directory-table" tabIndex={0} role="region" aria-label="User directory table" toolbar={<PageSizeControl label="User pages" limit={pageSize} onPageSize={setPageSize} />}>
             <ConfigurableTable aria-label="User directory">
               <thead>
                 <tr>
                   <th className="col-select ud-sticky-1"><input type="checkbox" aria-label="Select all users on this page" checked={pageAll} ref={el=>{if(el)el.indeterminate=pageSome&&!pageAll}} onChange={()=>setPicked(prev=>{const n=new Set(prev);if(pageAll)pageNames.forEach(u=>n.delete(u));else pageNames.forEach(u=>n.add(u));return n})}/></th>
-                  <th className="ud-sticky-2">Username</th>
-                  {<th>Full name</th>}
+                  <th className="ud-sticky-2" data-column-key="Username">SAP username</th>
+                  {<th data-column-key="Full name">Employee</th>}
                   {<th>Job title</th>}
                   {<th>Department</th>}
                   {<th>Functional Group</th>}
@@ -375,7 +381,7 @@ export function UserAccess({
                 })}
               </tbody>
             </ConfigurableTable>
-          </div>
+          </TableRegion>
           {result.data.total === 0 && result.data.loaded && (
             <p>No users match these filters.</p>
           )}
@@ -383,6 +389,8 @@ export function UserAccess({
             offset={offset}
             total={result.data.total}
             onChange={setOffset}
+            limit={pageSize}
+            alwaysShow
             label="User pages"
           />
         </>
@@ -469,9 +477,9 @@ export function UserDetails({
           <UserProfile user={user}/>
           {user.account_total > 1 && <details className="settings-advanced"><summary>User validity and account evidence · {user.account_total} source records</summary>
             <p className="text-sm text-[var(--muted)]">Distinct source records are retained below; a summary does not override conflicting validity or lock evidence.</p>
-            <div className="access-table"><ConfigurableTable aria-label="Account source observations"><thead><tr><th>User group</th><th>User validity</th><th>Account status</th><th>Lock status</th><th>User type</th></tr></thead><tbody>
+            <TableRegion className="access-table"><ConfigurableTable aria-label="Account source observations"><thead><tr><th data-column-key="User group">SAP user group</th><th>User validity</th><th>Account status</th><th>Lock status</th><th>User type</th></tr></thead><tbody>
               {user.accounts.map((a, i) => <tr key={i}><td>{a.user_group || 'Unknown'}</td><td>{dates(a.valid_from, a.valid_to)}</td><td><AccountStatus value={a.status}/></td><td><LockStatus value={a.locked == null ? 'Unknown' : a.locked ? 'Locked' : 'Unlocked'}/></td><td>{a.user_type || 'Unknown'}</td></tr>)}
-            </tbody></ConfigurableTable></div>
+            </tbody></ConfigurableTable></TableRegion>
             <Pagination offset={accountOffset} total={user.account_total} onChange={setAccountOffset} label="Account evidence pages"/>
           </details>}
           {user.names_total > 100 && (
@@ -535,11 +543,11 @@ export function UserDetails({
           </form>
           <div className="assignment-results-summary"><strong>{user.total.toLocaleString()} matching assignments</strong><span className="ui-description">Validity evaluated on {formatDate(user.as_of)}.</span></div>
           {transactionCodes.length > 0 && (!user.mapping_available || Boolean(user.unmapped_assignments)) && <details className="compact-evidence-warning"><summary>Catalogue coverage may be incomplete</summary><p>{user.mapping_available ? `${user.unmapped_assignments} assignment records have unresolved or unavailable catalogue mappings.` : 'No role catalogue is loaded.'} Transaction coverage is role-derived evidence, not effective SAP authorization.</p></details>}
-          <div className="access-table user-assignment-table" role="region" aria-label="User role assignments" tabIndex={0}>
+          <TableRegion className="access-table user-assignment-table" role="region" aria-label="User role assignments" tabIndex={0}>
             <ConfigurableTable aria-label="User assignments">
               <thead>
                 <tr>
-                  <th>Exact assigned role</th>
+                  <th data-column-key="Exact assigned role">Role name</th>
                   {scope === 'release' && <><th>Type</th><th>Release group</th><th>Release strategy</th></>}
                   <th>Valid from</th><th>Valid to</th>
                   <th>Assignment status</th>
@@ -560,7 +568,7 @@ export function UserDetails({
                 ))}
               </tbody>
             </ConfigurableTable>
-          </div>
+          </TableRegion>
           {!user.items.length && (
             <p>
               {transactionCodes.length ? "No matching roles for this transaction in the selected role view and validity filters." : "No assignments in this section for the selected validity filters."}

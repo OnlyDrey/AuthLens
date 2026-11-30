@@ -1,3 +1,5 @@
+import { usePageSize } from '@/lib/pageSize'
+import { TableRegion } from '@/components/Shared/TableRegion'
 import { OpenInReviewsButton } from '@/components/Reviews/OpenInReviewsButton'
 import {FunctionalGroupPills} from '@/components/Shared/FunctionalGroupPills'
 import {ExactUsernameFilter} from '@/components/Shared/ExactUsernameFilter'
@@ -30,7 +32,7 @@ import { MultiSelectFilter } from '@/components/Shared/MultiSelectFilter'
 import { ClassificationPill, FunctionalGroupReview } from './FunctionalGroupPanel'
 import type { ClassificationStatus } from '@/api/functionalGroups'
 import { formatTimestamp } from '@/lib/dateFormat'
-import { Filter, Pagination, QueryState, inputClass } from './Shared'
+import { Filter, PageSizeControl, Pagination, QueryState, inputClass } from './Shared'
 import { downloadFile } from '@/api/sod'
 interface Decision {
   state: string
@@ -93,7 +95,7 @@ interface Results {
   functional_group_options: { value: string; label: string }[]
   manager_options: { value: string; label: string; count: number }[]
 }
-const SORTS = [{ value: 'username', label: 'Username' }, { value: 'name', label: 'Name' }, { value: 'sap_validity', label: 'SAP validity' }, { value: 'lock_status', label: 'SAP lock status' }, { value: 'ad_status', label: 'AD status' }, { value: 'review_state', label: 'Review state' }, { value: 'priority', label: 'Priority' }]
+const SORTS = [{ value: 'username', label: 'SAP username' }, { value: 'name', label: 'Employee' }, { value: 'sap_validity', label: 'SAP validity' }, { value: 'lock_status', label: 'SAP lock status' }, { value: 'ad_status', label: 'AD status' }, { value: 'review_state', label: 'Review state' }, { value: 'priority', label: 'Priority' }]
 const matchLabel = (status: string) => ({matched:'Matched',duplicate_email:'Duplicate Email',missing_email:'Missing Email',ambiguous:'Ambiguous Match',unmatched:'Unmatched',disabled:'Disabled',unavailable:'Unavailable'} as Record<string,string>)[status] || status.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())
 const changeText = (change: PositionChange) => [
   change.fields.includes('department') && `Department ${change.previous_department} → ${change.current_department}`,
@@ -114,7 +116,7 @@ const FINDING_NAMES: Record<string, string> = { manager_change: 'Manager changes
 /** Department and job title together, labelled so the two are never confused. Changed values are emphasized; unchanged ones are muted. */
 function PositionCell({ department, title, changed }: { department?: string | null; title?: string | null; changed?: string[] }) {
   const line = (label: string, value: string | null | undefined, field: string) => (
-    <p className="position-line" data-changed={changed?.includes(field) || undefined}><span className="position-label">{label}</span><span className="position-value" title={value || undefined}>{value || '—'}</span></p>
+    <p className="position-line" data-changed={changed?.includes(field) || undefined}><span className="position-label">{label}</span><span className="position-value">{value || '—'}</span></p>
   )
   return <div className="position-cell">{line('Department', department, 'department')}{line('Job title', title, 'title')}</div>
 }
@@ -190,11 +192,13 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
     }
   }, [params.toString()])
   const qc = useQueryClient()
+  const [pageSize, storePageSize] = usePageSize(positions ? 'position-changes' : 'account-review') // TBL-03
+  const setPageSize = (size: number) => { storePageSize(size); setOffset(0) }
   const result = useQuery({
-    queryKey: ['account-review', params.toString(), offset],
+    queryKey: ['account-review', params.toString(), offset, pageSize],
     queryFn: () =>
       apiRequest<Results>(
-        `/api/account-review?${params}&offset=${offset}&limit=25`,
+        `/api/account-review?${params}&offset=${offset}&limit=${pageSize}`,
       ),
   })
   const data = result.data
@@ -306,8 +310,8 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
           <section aria-label="SAP identity" className="review-dialog-section"><h3>SAP identity</h3>
             <MetadataList items={[
               {label:'SAP username',value:<SAPUserLink reviewSupported={false} username={editing.username} copyLabel="username"/>},
-              {label:'Name',value:editing.name||'Name unavailable'},
-              {label:'SAP User Group',value:editing.groups.join(', ')||'Group unavailable'},
+              {label:'Employee',value:editing.name||'Name unavailable'},
+              {label:'SAP user group',value:editing.groups.join(', ')||'Group unavailable'},
               {label:'Directory match',value:matchLabel(editing.match_status)},
             ]}/>
             <div className="ui-toolbar"><Button onClick={()=>{if(rationale!==(editing.decision?.rationale||'')||decision!==editing.review_state){if(!window.confirm('Discard unsaved review changes and investigate this user?'))return}setEditing(null);onUser(editing.username)}}><ArrowUpRight size={16} aria-hidden="true"/>Investigate SAP user</Button></div>
@@ -318,7 +322,7 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
             manager={editing.manager_change ? { previous: editing.manager_change.previous_manager, current: editing.manager_change.current_manager } : null}
             detectedAt={editing.position_change?.detected_at ?? editing.manager_change?.detected_at} />}
           {editing.position_change&&<section aria-label="Position change that triggered this review" className="review-dialog-section review-dialog-trigger"><h3>Organizational position changes</h3>
-            <ConfigurableTable aria-label="Position change comparison" className="review-change-table"><thead><tr><th scope="col"><span className="sr-only">Field</span></th><th scope="col">Previous (last known)</th><th scope="col">Current</th></tr></thead><tbody>
+            <ConfigurableTable aria-label="Position change comparison" className="review-change-table"><thead><tr><th scope="col"><span className="sr-only">Field</span></th><th scope="col" data-wrap="text">Previous (last known)</th><th scope="col" data-wrap="text">Current</th></tr></thead><tbody>
               <tr><th scope="row">Department</th><td>{editing.position_change.previous_department||'—'}</td><td data-changed={editing.position_change.fields.includes('department')||undefined}>{editing.position_change.current_department||'—'}</td></tr>
               <tr><th scope="row">Job title</th><td>{editing.position_change.previous_title||'—'}</td><td data-changed={editing.position_change.fields.includes('title')||undefined}>{editing.position_change.current_title||'—'}</td></tr>
               <tr><th scope="row">Employee Directory snapshot</th><td>{editing.position_change.previous_imported_at?`Imported ${formatTimestamp(editing.position_change.previous_imported_at)}`:'Import time not recorded'}</td><td>First detected {formatTimestamp(editing.position_change.detected_at)}</td></tr>
@@ -428,12 +432,24 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
           <Kpi label="Pending review" value={value('position_changes')?.toLocaleString() ?? 'Unavailable'} tone={kpiTone('position_changes', value('position_changes'))} active={positionStatus === 'pending' && !positionType} onClick={() => show('pending', '')} />
         </section>}
         {summary && <p className="ui-description">Department and job title changes overlap: {(value('position_both') ?? 0).toLocaleString()} changed both. Figures cover the selected population; status and change type narrow the table.</p>}
-        <FilterLayout label="Filters" activeCount={active} onClear={clearPositions} clearDisabled={!active}
+        <FilterLayout workspace="position-changes" label="Filters" activeCount={active} onClear={clearPositions} clearDisabled={!active}
           toolbar={<PageToolbar><SortControl label="Sort position changes" value={sort} options={SORTS} descending={descending} onChange={setSort} onDescending={setDescending} />
             <Button className="settings-secondary-button" disabled={busy || !data?.loaded || !data?.directory_available} onClick={() => void exportCSV()}><Download size={16} />Export position changes CSV</Button></PageToolbar>}
           sidebar={<div className="grid min-w-0 gap-3" role="search" aria-label="Position change filters">
             <FilterSection title="Search">
               <SearchInput className={inputClass} aria-label="Search position changes" placeholder="SAP username or employee" value={search} onChange={(e) => setSearch(e.target.value)} onClear={() => setSearch('')} />
+            </FilterSection>
+            
+            <FilterSection title="Population">
+              <ExactUsernameFilter values={usernames} onChange={setUsernames} max={500} />
+            </FilterSection>
+            <FilterSection title="Organization">
+              <FormField label="Functional Group">
+                <MultiSelectFilter label="Functional Group" values={groupFilter} options={(data?.functional_group_options || []).map(o => o.value)} optionLabel={item => data?.functional_group_options.find(o => o.value === item)?.label ?? item} onChange={setGroupFilter} placeholder="All Functional Groups" />
+              </FormField>
+              <FormField label="Manager">
+                <MultiSelectFilter label="Manager" values={managerFilter} options={(data?.manager_options || []).map(o => o.value)} optionLabel={item => { const o = data?.manager_options.find(entry => entry.value === item); return o ? `${o.label} (${o.count})` : item }} onChange={setManagerFilter} placeholder="All managers" />
+              </FormField>
             </FilterSection>
             <FilterSection title="Change">
               <FormField label="Change type">
@@ -447,22 +463,13 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
                 </Select>
               </FormField>
             </FilterSection>
-            <FilterSection title="Organization">
-              <ExactUsernameFilter values={usernames} onChange={setUsernames} max={500} />
-              <FormField label="Functional Group">
-                <MultiSelectFilter label="Functional Group" values={groupFilter} options={(data?.functional_group_options || []).map(o => o.value)} optionLabel={item => data?.functional_group_options.find(o => o.value === item)?.label ?? item} onChange={setGroupFilter} placeholder="All Functional Groups" />
-              </FormField>
-              <FormField label="Manager">
-                <MultiSelectFilter label="Manager" values={managerFilter} options={(data?.manager_options || []).map(o => o.value)} optionLabel={item => { const o = data?.manager_options.find(entry => entry.value === item); return o ? `${o.label} (${o.count})` : item }} onChange={setManagerFilter} placeholder="All managers" />
-              </FormField>
-            </FilterSection>
           </div>}>
           {result.isError ? <p role="alert">Position changes could not be loaded.</p> : !data ? <p role="status">Loading position changes…</p> : !data.items.length
             ? <p role="status" className="ui-description">{positionStatus === 'pending' && !positionType && !active ? 'No position change is waiting for review.' : 'No position changes match the selected filters.'}</p>
             : <>
-              <div className="access-table" role="region" aria-label="Position change review queue" tabIndex={0}>
+              <TableRegion className="access-table" role="region" aria-label="Position change review queue" tabIndex={0} toolbar={<PageSizeControl label="Position change pages" limit={pageSize} onPageSize={setPageSize} />}>
                 <ConfigurableTable aria-label="Position changes">
-                  <thead><tr><th>SAP username</th><th>Employee</th><th>Change type</th><th>Previous position</th><th>Current position</th><th>Priority</th><th>Review status</th><th><span className="sr-only">Review action</span></th></tr></thead>
+                  <thead><tr><th>SAP username</th><th>Employee</th><th>Change type</th><th data-wrap="text">Previous position</th><th data-wrap="text">Current position</th><th>Priority</th><th>Review status</th><th className="col-actions"><span className="sr-only">Review action</span></th></tr></thead>
                   <tbody>
                     {data.items.map((row) => {
                       const change = row.position_change as PositionChange
@@ -475,14 +482,14 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
                           <td><PositionCell department={change.current_department} title={change.current_title} changed={change.fields} /></td>
                           <td><span className={`evidence-badge ${row.priority === 'High' ? 'evidence-warning' : ''}`.trim()}>{row.priority}</span></td>
                           <td>{change.open ? 'Pending review' : 'Reviewed'}</td>
-                          <td><Button size="compact" className="settings-secondary-button" disabled={busy} onClick={() => startReview(row)} aria-label={`Review position change for ${row.username}`}><ClipboardCheck size={14} aria-hidden="true" />Review</Button></td>
+                          <td className="col-actions"><Button size="compact" className="settings-secondary-button" disabled={busy} onClick={() => startReview(row)} aria-label={`Review position change for ${row.username}`}><ClipboardCheck size={14} aria-hidden="true" />Review</Button></td>
                         </tr>
                       )
                     })}
                   </tbody>
                 </ConfigurableTable>
-              </div>
-              <Pagination offset={offset} total={data.total} limit={25} onChange={setOffset} label="Position change pages" />
+              </TableRegion>
+              <Pagination offset={offset} total={data.total} limit={pageSize} alwaysShow onChange={setOffset} label="Position change pages" />
             </>}
         </FilterLayout>
         {editor}
@@ -504,7 +511,8 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
           )}
         </>
       )}
-      <FilterLayout label="Filters" activeCount={(includeCompleted ? 1 : 0) + findings.length + licenses.length + states.length + groupFilter.length + managerFilter.length + (search ? 1 : 0)} onClear={clearAll} clearDisabled={!(includeCompleted || findings.length || licenses.length || states.length || groupFilter.length || managerFilter.length || search) && sort === 'username' && !descending}
+      <FilterLayout workspace="account-review" label="Filters" activeCount={(includeCompleted ? 1 : 0) + findings.length + licenses.length + states.length + groupFilter.length + managerFilter.length + (search ? 1 : 0)} onClear={clearAll} clearDisabled={!(includeCompleted || findings.length || licenses.length || states.length || groupFilter.length || managerFilter.length || search) && sort === 'username' && !descending}
+        utility={<SavedFilters showClear={false} view="review" state={{search,findings,licenses,states,groups:groupFilter,managers:managerFilter,usernames,includeCompleted,sort,descending}} apply={s=>{if(Array.isArray(s.usernames))setUsernames(s.usernames);setIncludeCompleted(s.includeCompleted===true);if(Array.isArray(s.groups))setGroupFilter(s.groups.filter((item:string)=>typeof item==='string'));if(Array.isArray(s.managers))setManagerFilter(s.managers.filter((item:string)=>typeof item==='string'));if(typeof s.search==='string')setSearch(s.search);if(Array.isArray(s.findings))setFindings(s.findings.filter(item=>findingOptions.includes(item)));if(Array.isArray(s.licenses))setLicenses(s.licenses.filter(item=>['classified','exclude'].includes(item)));if(Array.isArray(s.states))setStates(s.states.filter(item=>(data?.review_states||[]).includes(item)));if(['username','name','sap_validity','lock_status','ad_status','review_state'].includes(String(s.sort)))setSort(String(s.sort));if(typeof s.descending==='boolean')setDescending(s.descending)}} clear={()=>{setSearch('');setFindings([]);setLicenses([]);setStates([]);setSort('username');setDescending(false)}}/>}
         toolbar={<PageToolbar>
           <SortControl label="Sort account reviews" value={sort} options={SORTS} descending={descending} onChange={setSort} onDescending={setDescending} />
           <Button className="settings-secondary-button" disabled={busy || !data?.loaded} onClick={() => void exportCSV()}>
@@ -514,11 +522,21 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
           <OpenInReviewsButton scope={{ functional_groups: groupFilter, managers: managerFilter, usernames }} label="Open access reviews" />
         </PageToolbar>}
         sidebar={<div className="grid min-w-0 gap-3" role="search" aria-label="Review filters">
-          <FilterSection title="Saved Filters">
-            <SavedFilters showClear={false} view="review" state={{search,findings,licenses,states,groups:groupFilter,managers:managerFilter,usernames,includeCompleted,sort,descending}} apply={s=>{if(Array.isArray(s.usernames))setUsernames(s.usernames);setIncludeCompleted(s.includeCompleted===true);if(Array.isArray(s.groups))setGroupFilter(s.groups.filter((item:string)=>typeof item==='string'));if(Array.isArray(s.managers))setManagerFilter(s.managers.filter((item:string)=>typeof item==='string'));if(typeof s.search==='string')setSearch(s.search);if(Array.isArray(s.findings))setFindings(s.findings.filter(item=>findingOptions.includes(item)));if(Array.isArray(s.licenses))setLicenses(s.licenses.filter(item=>['classified','exclude'].includes(item)));if(Array.isArray(s.states))setStates(s.states.filter(item=>(data?.review_states||[]).includes(item)));if(['username','name','sap_validity','lock_status','ad_status','review_state'].includes(String(s.sort)))setSort(String(s.sort));if(typeof s.descending==='boolean')setDescending(s.descending)}} clear={()=>{setSearch('');setFindings([]);setLicenses([]);setStates([]);setSort('username');setDescending(false)}}/>
-          </FilterSection>
           <FilterSection title="Search">
             <SearchInput className={inputClass} aria-label="Search account reviews" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} onClear={() => setSearch('')} />
+          </FilterSection>
+          
+          <FilterSection title="Population">
+            <p className="ui-description">Progress and tiles cover the selected population, including completed reviews. Finding, classification, decision and completion filters narrow the work table.</p>
+            <ExactUsernameFilter values={usernames} onChange={setUsernames} max={500}/>
+          </FilterSection>
+          <FilterSection title="Organization">
+            <FormField label="Functional Group">
+              <MultiSelectFilter label="Functional Group" values={groupFilter} options={(data?.functional_group_options || []).map(o => o.value)} optionLabel={value => data?.functional_group_options.find(o => o.value === value)?.label ?? value} onChange={setGroupFilter} placeholder="All Functional Groups" />
+            </FormField>
+            <FormField label="Manager">
+              <MultiSelectFilter label="Manager" values={managerFilter} options={(data?.manager_options || []).map(o => o.value)} optionLabel={value => { const o = data?.manager_options.find(item => item.value === value); return o ? `${o.label} (${o.count})` : value }} onChange={setManagerFilter} placeholder="All managers" />
+            </FormField>
           </FilterSection>
           <FilterSection title="Review">
             <FormField label="Review finding">
@@ -530,17 +548,9 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
             <FormField label="Review decision">
               <MultiSelectFilter label="Review decision" values={states} options={data?.review_states || []} onChange={setStates} placeholder="All decisions" />
             </FormField>
-            <Checkbox checked={includeCompleted} onChange={event => setIncludeCompleted(event.target.checked)}>Include completed reviews</Checkbox>
-          </FilterSection>
-          <FilterSection title="Organization">
-            <p className="ui-description">Progress and tiles cover the selected population, including completed reviews. Finding, classification, decision and completion filters narrow the work table.</p>
-            <ExactUsernameFilter values={usernames} onChange={setUsernames} max={500}/>
-            <FormField label="Functional Group">
-              <MultiSelectFilter label="Functional Group" values={groupFilter} options={(data?.functional_group_options || []).map(o => o.value)} optionLabel={value => data?.functional_group_options.find(o => o.value === value)?.label ?? value} onChange={setGroupFilter} placeholder="All Functional Groups" />
-            </FormField>
-            <FormField label="Manager">
-              <MultiSelectFilter label="Manager" values={managerFilter} options={(data?.manager_options || []).map(o => o.value)} optionLabel={value => { const o = data?.manager_options.find(item => item.value === value); return o ? `${o.label} (${o.count})` : value }} onChange={setManagerFilter} placeholder="All managers" />
-            </FormField>
+            <div data-filter-active={includeCompleted ? 'true' : undefined}>
+              <Checkbox checked={includeCompleted} onChange={event => setIncludeCompleted(event.target.checked)}>Include completed reviews</Checkbox>
+            </div>
           </FilterSection>
         </div>}>
       {(findings.length > 0 || licenses.length > 0 || states.length > 0 || groupFilter.length > 0 || managerFilter.length > 0 || usernames.length > 0 || search) && <div className="active-filter-row" aria-label="Active review filters">
@@ -570,19 +580,20 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
       )}
       {data?.loaded && (
         <>
-          <div
+          <TableRegion
             className="access-table review-table"
             tabIndex={0}
             role="region"
+            toolbar={<PageSizeControl label="Account review pages" limit={pageSize} onPageSize={setPageSize} />}
             aria-label="Account review results"
           >
             <ConfigurableTable aria-label="Account Review results">
               <thead>
                 <tr>
-                  {[
+                  {([
                     'SAP username',
-                    'Name',
-                    'SAP User Group',
+                    ['Employee', 'Name'],
+                    ['SAP user group', 'SAP User Group'],
                     'Functional Group',
                     'Manager',
                     'SAP validity',
@@ -591,9 +602,10 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
                     'Directory match',
                     'Review classification & evidence',
                     'Decision',
-                  ].map((h) => (
-                    <th key={h}>{h}</th>
-                  ))}
+                  ] as (string | [string, string])[]).map((h) => {
+                    const [label, key] = typeof h === 'string' ? [h, h] : h // TBL-04 label; the earlier header stays the column key
+                    return <th key={key} data-column-key={key === label ? undefined : key} data-wrap={key === 'Review classification & evidence' ? 'text' : undefined}>{label}</th>
+                  })}
                 </tr>
               </thead>
               <tbody>
@@ -670,12 +682,13 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
                 ))}
               </tbody>
             </ConfigurableTable>
-          </div>
+          </TableRegion>
           {!data.items.length && <p>No accounts match these review filters.</p>}
           <Pagination
             offset={offset}
             total={data.total}
-            limit={25}
+            limit={pageSize}
+            alwaysShow
             onChange={setOffset}
             label="Account review pages"
           />

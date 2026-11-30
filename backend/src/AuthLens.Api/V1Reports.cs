@@ -108,59 +108,222 @@ public static class V1Reports
         new("document_type", "PR_PO"), new("release_group", "RELEASE_GROUP"), new("release_strategy", "RELEASE_STRATEGY"), new("matched", "MATCHED_FILTER"),
     ];
 
-    private sealed record Report(string Id, string Page, string Title, string Description, string[] Formats, bool Sod, string Data, CsvColumn[]? Columns, string[] Contexts);
-
-    /// <summary>The report catalogue, in page order. Data: "users" needs the User–Role Mapping, "directory" the Employee Directory, "sod" the SoD evidence.</summary>
-    private static readonly Report[] Catalogue =
+    public static readonly CsvColumn[] RoleRemovalColumns =
     [
-        new("formal_review", "review", "Formal review report", "The access review of one review period, frozen at approval: scope, decisions, exceptions and sign-off.", ["docx", "pdf"], true, "sod", null, ["period"]),
-        new("access_removal", "review", "Access removal report", "Recommended role removals with their decisions and follow-up, from the current evidence or a frozen review period.", ["docx", "pdf", "csv"], true, "sod", null, ["current", "period"]),
-        new("work_queue", "review", "Work Queue export", "Role removals (exact user and role, all assignments decided Remove) or review items of the Work Queue population.", ["csv"], true, "sod", null, ["current", "period"]),
-        new("follow_up_actions", "review", "Follow-up actions", "Tracked remediation and investigation actions with owner, due date and status.", ["csv"], true, "sod", null, ["current", "period"]),
-        new("account_review", "review", "Account Review", "Account and license review findings and decisions per SAP account (current data).", ["csv"], false, "users", AccountReviewColumns, ["current"]),
-        new("position_changes", "review", "Position Changes", "Department and job title changes between Employee Directory imports with their review decisions (current data).", ["csv"], false, "directory", PositionColumns, ["current"]),
-        new("user_directory", "access", "User Directory", "Role assignments of the matching SAP users: only the assignments matching the role filter (default) or every assignment of those users, with the evidence flag of the applied role and transaction filters (current data).", ["csv"], false, "users", AssignmentColumns, ["current"]),
-        new("compare_users", "access", "Compare Users", "Role or transaction coverage of two SAP users with every assignment interval as evidence (current data).", ["csv"], false, "users", ComparisonColumns, ["current"]),
-        new("release_roles", "access", "Release role list", "Distinct PR/PO release roles of the filtered population (current data).", ["csv"], false, "users", ReleaseRoleColumns, ["current"]),
-        new("release_assignments", "access", "Release assignments", "Every user–release-role assignment of the filtered population (current data).", ["csv"], false, "users", AssignmentColumns, ["current"]),
-        new("risk_matrix", "sod", "Risk Matrix", "Users against SoD risks for the filtered population.", ["csv"], true, "sod", null, ["current", "period"]),
-        new("activity_matrix", "sod", "Activity Matrix", "Users against SoD activities for the filtered population.", ["csv"], true, "sod", null, ["current", "period"]),
-        new("heatmap", "sod", "SAP User Group heatmap", "Distinct users per SAP User Group and risk or activity (the heatmap's data, not the chart).", ["csv"], true, "sod", null, ["current", "period"]),
-        new("explorer", "sod", "Access Explorer", "Findings, assignments, roles or role conflicts of the Access Explorer views.", ["csv"], true, "sod", null, ["current", "period"]),
-        new("analysis", "sod", "SoD analysis", "The SoD analysis findings with their supporting evidence.", ["csv"], true, "sod", null, ["current"]),
-        new("remediation", "sod", "Remediation", "Remediation recommendations derived from review decisions.", ["csv"], true, "sod", null, ["current", "period"]),
-        new("ruleset", "sod", "SoD ruleset", "The configured SoD risks, functions and transactions.", ["csv"], true, "sod", null, ["current"]),
-        new("evidence_periods", "evidence", "Review periods and frozen evidence", "Review periods with their lifecycle state and the integrity checksum of the frozen evidence; reports regenerated from it.", [], true, "sod", null, ["period"]),
+        new("username", "SAP username", Required: true), new("role", "Role name", Required: true),
+        new("role_description", "Role description"), new("employee", "Employee name"), new("user_group", "SAP user group"),
+        new("functional_group", "Functional group"), new("department", "Department"), new("manager", "Manager"),
+        new("review_status", "Review status"), new("review_comment", "Review comment"), new("reviewed_by", "Reviewed by"), new("review_date", "Review date"),
+    ];
+
+    public static readonly CsvColumn[] RemediationRecommendationColumns =
+    [
+        new("user", "SAP username", Required: true), new("user_group", "SAP user group"), new("role", "Role name", Required: true),
+        new("recommended", "Recommended handling"), new("activity", "Activity"), new("risks", "Risks"),
+        new("activity_decision", "Activity decision"), new("assignment_decision", "Assignment decision"), new("risk_acceptance", "Risk acceptance"),
+        new("owner", "Action owner"), new("due_date", "Due date"), new("action_status", "Action status"),
+        new("verification", "Verification"), new("controls", "Compensating controls"), new("reason", "Reason"),
+    ];
+
+    public static readonly CsvColumn[] UserProfileColumns =
+    [
+        new("username", "SAP username", Required: true), new("full_name", "Full name"), new("email", "Email"),
+        new("user_group", "SAP user group"), new("account_status", "SAP account status"), new("lock_status", "SAP lock status"),
+        new("department", "Department"), new("job_title", "Job title"), new("site", "Site"), new("manager", "Manager"),
+        new("functional_groups", "Functional Group"), new("directory_status", "AD status"), new("active_roles", "Active roles"),
+    ];
+
+    public static readonly CsvColumn[] TransactionMappingColumns =
+    [
+        new("username", "SAP username", Required: true), new("user_group", "SAP user group"), new("role_name", "Role name", Required: true),
+        new("single_role", "Single role"), new("tcode", "Transaction code", Required: true), new("tcode_text", "Transaction description"),
+        new("assignment_status", "Assignment status"), new("valid_from", "Valid from"), new("valid_to", "Valid to"),
+    ];
+
+    public static readonly CsvColumn[] SodExplorerUserColumns =
+    [
+        new("user", "SAP username", Required: true), new("groups", "SAP user group"), new("risk_id", "Risk ID", Required: true),
+        new("criticality", "Criticality"), new("display_name", "Risk name"), new("category", "Business category"),
+        new("activities", "Activities"), new("roles", "Roles"), new("acceptance", "Risk acceptance"),
+    ];
+
+    public static readonly CsvColumn[] SodExplorerAssignmentColumns =
+    [
+        new("user", "SAP username", Required: true), new("user_group", "SAP user group"), new("role", "Role name", Required: true),
+        new("suffix", "Role suffix"), new("valid_from", "Valid from"), new("valid_to", "Valid to"),
+        new("interval_status", "Assignment status"), new("activities", "Activities"), new("risks", "Risks"), new("decision", "Review decision"),
+    ];
+
+    public static readonly CsvColumn[] SodExplorerRoleColumns =
+    [
+        new("role", "Role name", Required: true), new("users", "Distinct users"), new("activities", "Activities"), new("risks", "Risks"),
+    ];
+
+    public static readonly CsvColumn[] SodDetailedFindingColumns =
+    [
+        new("subject", "Subject", Required: true), new("risk_id", "Risk ID", Required: true), new("criticality", "Criticality"),
+        new("display_name", "Risk name"), new("category", "Business category"), new("risk_type", "Risk type"),
+        new("current_potential", "Current potential"), new("activities", "Activities"), new("roles", "Roles"), new("tcodes", "Transaction codes"),
+    ];
+
+    public sealed record DatasetSpec(string Id, string Label, string Description, CsvColumn[]? Columns, string[]? Formats = null, string[]? Contexts = null, string? SourceWorkspace = null);
+
+    public sealed record CatalogEntry(
+        string Id, string Page, string Title, string Description, string[] Formats, bool Sod, string Data,
+        DatasetSpec[] Datasets, string[] Contexts, string SourceWorkspace, string Icon)
+    {
+        public string DefaultDataset => Datasets.Length > 0 ? Datasets[0].Id : Id;
+        public bool HasDataset(string dataset) => Datasets.Length == 0 || Datasets.Any(d => d.Id == dataset);
+        public CsvColumn[]? ColumnsFor(string dataset) => Datasets.FirstOrDefault(d => d.Id == dataset)?.Columns ?? Datasets.FirstOrDefault()?.Columns;
+    }
+
+    /// <summary>Schema version of the dedicated Reports catalog returned by GET /api/reports/availability (RPT-01 / RPT-02).</summary>
+    public const int CatalogVersion = 2;
+
+    public sealed record AvailabilityResult(
+        List<string> Pages, List<CatalogEntry> Reports, Dictionary<string, string?> Reasons,
+        bool SodEnabled, bool CanExport, bool UserRoleMappingEnabled, bool UsersLoaded, bool DirectoryLoaded);
+
+    /// <summary>RPT-01 approved dedicated report catalog and format matrix (per RPT-01 Format Strategy Amendment).
+    /// Contextual exports (Work Queue, Follow-up Actions, Account Review, Position Changes, Compare Users, SoD Ruleset) stay on their operational pages.</summary>
+    public static readonly CatalogEntry[] Catalogue =
+    [
+        // Review Reports
+        new("formal_access_review", "review", "Formal Access Review",
+            "Formal access review documentation for management approval and audit, built from frozen review period evidence.",
+            ["pdf", "docx"], true, "sod",
+            [new("formal_review", "Formal review document", "Complete formal access review report with executive summary, decisions, approval status and appendices.", null, ["pdf", "docx"], ["period"], "reviews")],
+            ["period"], "reviews", "file-check"),
+        new("access_remediation", "review", "Access Remediation",
+            "Consolidated access removal recommendations, remediation tracking and operational SAP role removal lists.",
+            ["csv", "xlsx", "pdf", "docx"], true, "sod",
+            [
+                new("remediation_recommendations", "Access removal recommendations & status", "Remediation handling per user, activity and assignment with tracking status and SAP verification.", RemediationRecommendationColumns, ["csv", "xlsx", "pdf", "docx"], ["current", "period"], "remediation"),
+                new("role_removal_list", "Operational SAP role removal list", "Deduplicated exact SAP username and role name combinations unambiguously decided for removal.", RoleRemovalColumns, ["csv", "xlsx", "pdf", "docx"], ["current", "period"], "queue"),
+            ],
+            ["current", "period"], "remediation", "wrench"),
+
+        // Access Reports
+        new("user_access_profile", "access", "User Access Profile",
+            "Complete SAP access profile for selected users covering profile metadata, role assignments and role-derived transaction mappings.",
+            ["csv", "xlsx", "pdf", "docx"], false, "users",
+            [
+                new("profile_full", "Complete user access profile", "User profile summary, role assignments and role-derived transaction mappings (multi-sheet XLSX and structured PDF/DOCX).", UserProfileColumns, ["csv", "xlsx", "pdf", "docx"], ["current"], "users"),
+                new("role_assignments", "Role assignments", "SAP role assignments with matching-assignments or all-assignments scope.", AssignmentColumns, ["csv", "xlsx", "pdf", "docx"], ["current"], "users"),
+                new("transaction_mappings", "Transaction mappings", "Role-derived SAP transaction code mappings (not verified effective SAP authorization).", TransactionMappingColumns, ["csv", "xlsx", "pdf", "docx"], ["current"], "users"),
+            ],
+            ["current"], "users", "user-check"),
+        new("release_access", "access", "Release Access",
+            "PR/PO release role catalog and user-to-release-role assignments for the filtered population.",
+            ["csv", "xlsx"], false, "users",
+            [
+                new("release_roles", "Distinct release roles", "Distinct PR/PO release roles matching the selected classification and population filters.", ReleaseRoleColumns, ["csv", "xlsx"], ["current"], "releases"),
+                new("release_assignments", "User-role assignments", "Every user-to-release-role assignment matching the selected filters.", AssignmentColumns, ["csv", "xlsx"], ["current"], "releases"),
+            ],
+            ["current"], "releases", "file-spreadsheet"),
+
+        // SoD Reports
+        new("sod_matrix", "sod", "SoD Matrix",
+            "Risk Matrix, Activity Matrix and SAP User Group Heatmap with distinct users, risks and activities totals.",
+            ["csv", "xlsx"], true, "sod",
+            [
+                new("risk_matrix", "Risk Matrix", "SAP users against detected SoD risks for the selected context and filters.", null, ["csv", "xlsx"], ["current", "period"], "riskMatrix"),
+                new("activity_matrix", "Activity Matrix", "SAP users against conflict-contributing activities for the selected context and filters.", null, ["csv", "xlsx"], ["current", "period"], "activityMatrix"),
+                new("group_heatmap", "SAP User Group Heatmap", "Distinct users, detected risks and detected activities per SAP user group with distinct overall totals.", null, ["csv", "xlsx"], ["current", "period"], "overview"),
+            ],
+            ["current", "period"], "riskMatrix", "grid"),
+        new("sod_analysis", "sod", "SoD Analysis",
+            "Consolidated Access Explorer views and detailed SoD conflict analysis datasets with supporting evidence.",
+            ["csv", "xlsx"], true, "sod",
+            [
+                new("users", "Users (user-risk findings)", "Detected user-risk findings with activities, roles and acceptance state.", SodExplorerUserColumns, ["csv", "xlsx"], ["current", "period"], "explorer"),
+                new("assignments", "Assignments", "Conflict-relevant role assignments with validity intervals and review decisions.", SodExplorerAssignmentColumns, ["csv", "xlsx"], ["current", "period"], "explorer"),
+                new("roles", "Roles", "Roles participating in detected conflicts with distinct user counts.", SodExplorerRoleColumns, ["csv", "xlsx"], ["current", "period"], "explorer"),
+                new("role_conflicts", "Role conflicts", "Intra-role potential conflicts detected within catalogue roles.", SodDetailedFindingColumns, ["csv", "xlsx"], ["current"], "explorer"),
+                new("detailed_findings", "Detailed analysis findings", "Detailed user-level SoD analysis findings with supporting roles and transaction codes.", SodDetailedFindingColumns, ["csv", "xlsx"], ["current"], "explorer"),
+            ],
+            ["current", "period"], "explorer", "search"),
+        new("sod_risk_summary", "sod", "SoD Risk Summary",
+            "Management and audit-oriented aggregated overview of detected risk exposure, organizational distribution, review progress and remediation.",
+            ["xlsx", "pdf", "docx"], true, "sod",
+            [new("risk_summary", "Management risk exposure summary", "Aggregated distinct users, risks, activities, prevalence, group exposure, review coverage and remediation summary.", null, ["xlsx", "pdf", "docx"], ["current", "period"], "overview")],
+            ["current", "period"], "overview", "shield-alert"),
+
+        // Evidence workspace (dedicated operational workspace, not an export tile)
+        new("evidence_periods", "evidence", "Review periods and frozen evidence",
+            "Review periods with their lifecycle state and integrity checksums of frozen evidence snapshots.",
+            [], true, "sod", [], ["period"], "periods", "archive"),
     ];
     private static readonly string[] Pages = ["review", "access", "sod", "evidence"];
 
     private static bool Can(HttpContext http, string permission) => AccountStore.Permissions[permission].Contains(Actors.Current(http).Role);
 
+    public static async Task<AvailabilityResult> EvaluateAvailabilityAsync(HttpContext http, SnapshotService snapshots, V1Settings store, CancellationToken ct)
+    {
+        var settings = await store.GetAsync(ct);
+        var snapshot = await snapshots.GetAsync(ct);
+        var sodEnabled = (bool?)settings["features"]?["sod"] == true;
+        var userRoleMappingEnabled = (bool?)settings["features"]?["user_role_mapping"] ?? true;
+        var usersLoaded = snapshot.Ids.Users is not null;
+        var mapping = userRoleMappingEnabled && usersLoaded;
+        var directory = snapshot.Directory is not null;
+        var read = Can(http, "read") && Can(http, "export");
+        if (!read)
+        {
+            // Never expose protected report metadata or definitions to unauthorized accounts (RPT-02 §4).
+            return new AvailabilityResult([], [], new Dictionary<string, string?>(StringComparer.Ordinal), sodEnabled, false, userRoleMappingEnabled, usersLoaded, directory);
+        }
+        string? Reason(CatalogEntry r) => r.Sod && !sodEnabled ? "SoD is turned off in Features."
+            : r.Data == "users" && !userRoleMappingEnabled ? "User–Role Mapping is turned off in Features."
+            : r.Data == "users" && !usersLoaded ? "No validated User Access data is loaded."
+            : r.Data == "directory" && (!mapping || !directory) ? "Needs User Access data and an Employee Directory import."
+            : null;
+        var offered = Catalogue.Where(r => !(r.Sod && !sodEnabled)).ToList();
+        var reasons = offered.ToDictionary(r => r.Id, Reason, StringComparer.Ordinal);
+        var pages = Pages.Where(p => offered.Any(r => r.Page == p && reasons[r.Id] is null)).ToList();
+        if (pages.Count > 0) pages.Add("templates");
+        return new AvailabilityResult(pages, offered, reasons, sodEnabled, true, userRoleMappingEnabled, usersLoaded, directory);
+    }
+
     public static void Map(RouteGroupBuilder api)
     {
         api.MapGet("/reports/availability", async (HttpContext http, SnapshotService snapshots, V1Settings store, CancellationToken ct) =>
         {
-            var settings = await store.GetAsync(ct);
-            var snapshot = await snapshots.GetAsync(ct);
-            var sodEnabled = (bool?)settings["features"]?["sod"] == true;
-            var mapping = ((bool?)settings["features"]?["user_role_mapping"] ?? true) && snapshot.Ids.Users is not null;
-            var directory = snapshot.Directory is not null;
-            var read = Can(http, "read") && Can(http, "export");
-            string? Reason(Report r) => !read ? "Your account cannot export reports."
-                : r.Sod && !sodEnabled ? "SoD is turned off in Features."
-                : r.Data == "users" && !mapping ? "No validated User Access data is loaded."
-                : r.Data == "directory" && (!mapping || !directory) ? "Position changes need the User Access data and an Employee Directory import."
-                : null;
-            // A report whose module is turned off is not offered at all; one that only lacks data is listed as unavailable with its reason.
-            var offered = Catalogue.Where(r => !(r.Sod && !sodEnabled)).ToList();
-            var reports = offered.Select(r => new
+            var eval = await EvaluateAvailabilityAsync(http, snapshots, store, ct);
+            var reports = eval.Reports.Select(r => new
             {
-                id = r.Id, page = r.Page, title = r.Title, description = r.Description, formats = r.Formats, contexts = r.Contexts,
-                available = Reason(r) is null, reason = Reason(r),
-                columns = r.Columns?.Select(c => new { key = c.Key, label = c.Label, required = c.Required, @default = c.Default }).ToList(),
+                id = r.Id,
+                page = r.Page,
+                title = r.Title,
+                description = r.Description,
+                formats = r.Formats,
+                contexts = r.Contexts,
+                icon = r.Icon,
+                source_workspace = r.SourceWorkspace,
+                available = eval.Reasons[r.Id] is null,
+                reason = eval.Reasons[r.Id],
+                datasets = r.Datasets.Select(d => new
+                {
+                    id = d.Id,
+                    label = d.Label,
+                    description = d.Description,
+                    formats = d.Formats ?? r.Formats,
+                    contexts = d.Contexts ?? r.Contexts,
+                    source_workspace = d.SourceWorkspace ?? r.SourceWorkspace,
+                    columns = d.Columns?.Select(c => new { key = c.Key, label = c.Label, required = c.Required, @default = c.Default }).ToList(),
+                }).ToList(),
+                columns = r.Datasets.FirstOrDefault()?.Columns?.Select(c => new { key = c.Key, label = c.Label, required = c.Required, @default = c.Default }).ToList(),
             }).ToList();
-            var pages = Pages.Where(p => reports.Any(r => r.page == p && r.available)).ToList();
-            return Results.Ok(new { pages, reports, sod_enabled = sodEnabled });
+            return Results.Ok(new
+            {
+                catalog_version = CatalogVersion,
+                pages = eval.Pages,
+                reports,
+                sod_enabled = eval.SodEnabled,
+                can_export = eval.CanExport,
+                features = new { sod = eval.SodEnabled, user_role_mapping = eval.UserRoleMappingEnabled },
+                data = new { users_loaded = eval.UsersLoaded, directory_loaded = eval.DirectoryLoaded },
+            });
         });
 
         api.MapGet("/account-review/export", async (HttpContext http, IServiceProvider services, CancellationToken ct) =>

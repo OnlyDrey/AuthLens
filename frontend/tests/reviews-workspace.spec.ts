@@ -14,10 +14,10 @@ test('Reviews is a top-level workspace whose overview leads directly to the revi
  const views=page.getByRole('navigation',{name:'Review views',exact:true})
  await expect(views.getByRole('link')).toHaveText(['Overview','Work Queue','Position Changes','Account Review','Bulk Review','Remediation','Review Periods'])
  // WP37: an analytical dashboard replaces the navigation cards; the destinations stay in the Review views navigation.
- for(const name of ['Access Review Progress','Review Coverage','Review Workload','Review Decisions','Remediation','Review Periods'])await expect(page.getByRole('region',{name,exact:true})).toBeVisible()
+ for(const name of ['Access Review Progress','Review Coverage','Requires Attention','Review Decision Details','Remediation','Review Periods'])await expect(page.getByRole('region',{name,exact:true})).toBeVisible()
  await expect(page.getByRole('region',{name:'Review workflows',exact:true})).toHaveCount(0)
- await expect(page.getByTestId('access-review-scope')).toContainText('Access Review Progress for SoD access reviews')
- await expect(page.getByTestId('account-review-scope')).toContainText('Filters on the Account Review page do not apply here')
+ await expect(page.getByRole('region',{name:'Access Review Progress',exact:true})).toContainText('Current evidence')
+ await expect(page.getByLabel('Account reviews',{exact:true})).toContainText('Account Review page filters do not apply here')
  // The analytical heatmap stays in SoD, so the queue entry point is not pushed below a large visualization.
  await expect(page.getByRole('region',{name:/heatmap/i})).toHaveCount(0)
  await page.getByRole('toolbar',{name:'Page actions',exact:true}).getByRole('button',{name:'Open Work Queue',exact:true}).click()
@@ -70,7 +70,7 @@ test('Reviews stays available with SoD turned off and leads to Account Review',a
   await expect(page.getByLabel('SoD access reviews are turned off',{exact:true})).toBeVisible()
   const accounts=page.getByLabel('Account reviews',{exact:true})
   await expect(accounts.getByRole('region',{name:'Account review progress',exact:true}).getByText('SAP accounts',{exact:true})).toBeVisible()
-  await expect(accounts).toContainText('separate from SoD access-review decisions')
+  await expect(accounts).toContainText('Separate from SoD access reviews')
   // A bookmarked SoD review page explains itself instead of showing access-review data.
   await page.goto('/#/reviews/queue');await page.reload()
   await expect(page.getByLabel('SoD access reviews are turned off',{exact:true})).toBeVisible()

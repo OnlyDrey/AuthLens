@@ -53,7 +53,7 @@ function Queue() {
     <section className="grid min-w-0 gap-4" aria-label="SoD review work queue">
       {exporting && <SodQueueExportDialog context={context} filters={filters} onClose={() => setExporting(false)} />}
       <CoverageNotice info={data} />
-      <SodFilters view="sod_queue" filters={filters} setFilters={(value) => { reset(); setFiltersState(value) }}
+      <SodFilters view="sod_queue" workspace="sod-work-queue" filters={filters} setFilters={(value) => { reset(); setFiltersState(value) }}
         fields={['group', 'username', 'risk', 'activity', 'role', 'role_suffix', 'tcode', 'category', 'validity']}
         actions={<><Button onClick={()=>setReviewTab('bulk')} disabled={!data?.reviewable||!data.total}>Bulk review</Button><ExportCSVButton disabled={!data?.total} onClick={() => setExporting(true)} title="Choose the export: full review export, role removal, pending review or custom columns." /></>}>
       {result.isError ? <ErrorState error={result.error} onRetry={() => void result.refetch()} /> : !data ? <LoadingState /> : <>
@@ -62,7 +62,7 @@ function Queue() {
         </section>
         <p className="ui-description">One row per SAP user. Completion covers unique role, activity and risk access-review items in the selected scope, across pages. Current role/activity decisions can provide derived coverage; formal acceptance remains explicit. Open Review shows the same scope and provenance.</p>
         {data.items.length ? <DataTable caption="SoD review work queue" tableClassName="sod-work-queue">
-          <thead><tr>{heading('username','SAP user')}{heading('group','SAP User Group')}{heading('progress','Progress')}{heading('activity','Activities')}{heading('assignment','Role assignments')}{heading('risk','Risk access review')}{heading('acceptance','Formal acceptance')}<th>Open</th></tr></thead>
+          <thead><tr>{heading('username','SAP username')}{heading('group','SAP user group')}{heading('progress','Progress')}{heading('activity','Activities')}{heading('assignment','Role assignments')}{heading('risk','Risk access review')}{heading('acceptance','Formal acceptance')}<th>Open</th></tr></thead>
           <tbody>{data.items.map((row) => (
             <tr key={row.user}>
               <td><SAPUserLink username={row.user} /></td>

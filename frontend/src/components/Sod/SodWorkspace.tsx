@@ -39,7 +39,7 @@ function SodWorkspaceContent() {
       <PageHeader title="Segregation of Duties" icon={<ShieldCheck size={22} aria-hidden="true" />} />
       <SecondaryNavigation label="SoD views" items={SOD_VIEWS.map(({ value, label, icon }) => ({ value, label, icon, href: sodHref(value), active: view === value, onSelect: () => change({ sodView: value }) }))} />
       <ContextBar />
-      <SodGroupHeatmap />
+      {view !== 'overview' && <SodGroupHeatmap />}
       {view === 'risk-matrix' ? <RiskMatrix /> : view === 'activity-matrix' ? <ActivityMatrix /> : view === 'explorer' ? <SodExplorer /> : <SodOverview />}
     </section>
   )

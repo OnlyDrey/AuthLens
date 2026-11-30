@@ -1,12 +1,13 @@
 # Report rendering and image processing
 
-AuthLens renders PDF and DOCX in `AuthLens.Documents`. The API constructs one frozen report model and supplies it with an already validated logo.
+AuthLens renders PDF, DOCX and XLSX in `AuthLens.Documents`. The API constructs one frozen or scoped report model and supplies it with an already validated logo.
 Renderers receive no database connection, mutable review context or HTTP request. Business evidence and decisions are computed before rendering.
 
 | Capability | Implementation |
 | --- | --- |
-| PDF | `PdfReportRenderer`, SkiaSharp PDF output and bundled fonts |
-| DOCX | Open XML document rendering |
+| PDF | `PdfReportRenderer`, SkiaSharp PDF output and bundled fonts (`Formal Access Review`, `Access Remediation`, `User Access Profile`, `SoD Risk Summary`) |
+| DOCX | `DocxReportRenderer`, native editable Open XML WordprocessingML (`DocumentFormat.OpenXml 3.3.0`, MIT; paired with every PDF-capable report) |
+| XLSX | `XlsxReportRenderer`, native Open XML SpreadsheetML (`DocumentFormat.OpenXml 3.3.0`, MIT; zero additional packages, typed cells, formula-injection guard, frozen panes, AutoFilter, multi-sheet workbooks, bounded row/size guards) |
 | Images | `ImageSanitizer`, bounded decoding and normalized image bytes |
 
 ## Evidence and layout

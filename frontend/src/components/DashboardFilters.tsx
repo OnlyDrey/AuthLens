@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { dashboardFilterOptionsKey, fetchDashboardFilterOptions, type DashboardFilterOptions } from '@/api/dashboard'
-import { SubjectFilters, subjectFilterParams, useOrganizationLabel, type SubjectFiltersValue } from '@/components/Shared/OrganizationFilter'
+import { OrganizationFilter, subjectFilterParams, useOrganizationLabel, type SubjectFiltersValue } from '@/components/Shared/OrganizationFilter'
+import { ExactUsernameFilter } from '@/components/Shared/ExactUsernameFilter'
 import { MultiSelectFilter } from '@/components/Shared/MultiSelectFilter'
 import { FormField } from '@/components/Shared/Controls'
 import { Button } from '@/components/Shared/Button'
@@ -12,15 +13,15 @@ import { FilterChip } from '@/components/Shared/FilterChip'
 
 /** Dashboard population dimensions sent to the shared server resolver (SubjectSelection): OR within a dimension, AND between dimensions. */
 export const DIMENSIONS = [
-  { key: 'user_groups', label: 'User group', area: 'sap' },
+  { key: 'user_groups', label: 'SAP user group', area: 'sap' },
   { key: 'user_types', label: 'User type', area: 'sap' },
   { key: 'account_states', label: 'Account validity', area: 'sap' },
   { key: 'lock_states', label: 'Account status', area: 'sap' },
   { key: 'departments', label: 'Department', area: 'organization' },
   { key: 'sites', label: 'Site', area: 'organization' },
-  { key: 'titles', label: 'Title', area: 'organization' },
+  { key: 'titles', label: 'Job title', area: 'organization' },
   { key: 'ad_states', label: 'Directory account status', area: 'organization' },
-  { key: 'roles', label: 'Assigned role', area: 'access' },
+  { key: 'roles', label: 'Role name', area: 'access' },
   { key: 'tcodes', label: 'Assigned transaction', area: 'access' },
   { key: 'role_types', label: 'Role type', area: 'access' },
   { key: 'org_suffixes', label: 'Organizational suffix', area: 'access' },
@@ -86,9 +87,13 @@ export function DashboardFilterControls({ value, onApply }: { value: DashboardFi
   const options = useQuery({ queryKey: dashboardFilterOptionsKey, queryFn: fetchDashboardFilterOptions, staleTime: 15_000 })
   const loading = options.isFetching && !options.data, directory = options.data?.directory_available ?? false
   const changed = JSON.stringify(draft) !== JSON.stringify(value)
-  const section = (area: string, title: string, note?: string) => <FilterSection title={title}>
+  const section = (area: string, title: string, note?: string, defaultOpen = true) => <FilterSection title={title} defaultOpen={defaultOpen}>
     {note && <p className="ui-description">{note}</p>}
-    {area === 'organization' && <SubjectFilters compact value={draft} onChange={subject => setDraft({ ...draft, ...subject })} />}
+    {area === 'sap' && <ExactUsernameFilter values={draft.usernames} onChange={usernames => setDraft({ ...draft, usernames })} max={500} />}
+    {area === 'organization' && <>
+      <FormField label="Functional Group"><OrganizationFilter kind="functional_group" values={draft.functional_groups} onChange={functional_groups => setDraft({ ...draft, functional_groups })} /></FormField>
+      <FormField label="Manager"><OrganizationFilter kind="manager" values={draft.managers} onChange={managers => setDraft({ ...draft, managers })} /></FormField>
+    </>}
     {DIMENSIONS.filter(d => d.area === area && (area !== 'organization' || directory || draft[d.key].length)).map(d => <Dimension key={d.key} dimension={d} value={draft} onChange={setDraft} options={options.data} loading={loading} />)}
   </FilterSection>
   const apply = <div className="dashboard-filter-apply"><Button variant="primary" disabled={!changed} onClick={() => onApply(draft)}><Check size={14} aria-hidden="true" />Apply filters</Button></div>
@@ -96,16 +101,16 @@ export function DashboardFilterControls({ value, onApply }: { value: DashboardFi
     <p className="ui-description">Values combine with OR inside a filter and AND between filters. Only values present in the validated data are listed. Changes take effect on Apply.</p>
     {apply}
     <SavedFilters showClear={false} view="dashboard" state={{ ...draft }} apply={state => { const next = sanitize(state); setDraft(next); onApply(next) }} clear={() => setDraft(emptyDashboardFilters())} />
+    {section('sap', 'Population')}
     {section('organization', 'Organization', directory ? `Department, site, title and directory status come from ${options.data?.matched_identities.toLocaleString()} matched Employee Directory identities.` : 'Department, site, title and directory status need an enabled Employee Directory with matched identities.')}
-    {section('sap', 'SAP account')}
     {section('access', 'Access', 'Only currently valid assignments are considered. Organizational suffixes are final role-name segments used under at least two business-role stems.')}
-    <FilterSection title="Access matching">
+    <FilterSection title="Access matching" defaultOpen={false}>
       <label className="flex items-start gap-2"><input type="radio" name="dashboard-access-scope" checked={draft.access_scope !== 'matching'} onChange={() => setDraft({ ...draft, access_scope: undefined })} />
         <span><strong>User population</strong> (default): users who hold the role or code through any current assignment; access metrics show their complete current access. Role and code may come from different assignments.</span></label>
       <label className="flex items-start gap-2"><input type="radio" name="dashboard-access-scope" checked={draft.access_scope === 'matching'} onChange={() => setDraft({ ...draft, access_scope: 'matching' })} />
         <span><strong>Matching access</strong>: one current assignment must match every access filter, and access metrics count only those assignments. SoD conflicts are still evaluated over the users' complete access.</span></label>
     </FilterSection>
-    {section('governance', 'Governance', options.data && !options.data.sod_available ? 'SoD risk values need enabled SoD with a loaded SoD matrix. Review status is the current Account Review state; outdated reviews are also pending.' : 'SoD risk selects users with a current finding for the risk. Review status is the current Account Review state; outdated reviews are also pending.')}
+    {section('governance', 'Governance', options.data && !options.data.sod_available ? 'SoD risk values need enabled SoD with a loaded SoD matrix. Review status is the current Account Review state; outdated reviews are also pending.' : 'SoD risk selects users with a current finding for the risk. Review status is the current Account Review state; outdated reviews are also pending.', false)}
     {apply}
   </div>
 }

@@ -60,7 +60,7 @@ export function useSodSubject(): [SodSubject | null, (value: SodSubject | null) 
 }
 
 /**
- * Shared SoD filter context. Dimensions with the same meaning on every SoD page that offers them (SAP User Group, SAP username, risk,
+ * Shared SoD filter context. Dimensions with the same meaning on every SoD page that offers them (SAP user group, SAP username, risk,
  * activity, transaction code, business area and assigned role) live once under `sodFilters.shared`; everything else (decision filters,
  * suffix, validity, search, sort, tiles) stays in the page's own slot. A page reads only the shared dimensions it supports and writes
  * only those, so an unsupported selection stays stored (and is restored on a page that supports it) without affecting results elsewhere.
@@ -181,14 +181,15 @@ const DECISION_OPTIONS: Record<string, string[]> = {
 export type FilterField = 'group' | 'risk' | 'activity' | 'username' | 'role' | 'role_suffix' | 'tcode' | 'category' | 'criticality' | 'validity' | 'activity_decision' | 'assignment_decision' | 'acceptance'
   | 'risk_type' | 'composite_role' | 'single_role' | 'account_status' | 'review_status' | 'multiple_risks' | 'functional_group' | 'manager'
 const FIELD_LABELS: Record<string, [string, number]> = {
-  group: ['SAP User Group', 256], risk: ['Risk ID', 512], activity: ['Activity', 512], username: ['SAP username', 512], role: ['Assigned role', 512], role_suffix: ['Role suffix', 128],
+  group: ['SAP user group', 256], risk: ['Risk ID', 512], activity: ['Activity', 512], username: ['SAP username', 512], role: ['Role name', 512], role_suffix: ['Role suffix', 128],
   tcode: ['Transaction code', 256], category: ['Business area', 120], criticality: ['Source criticality', 64], risk_type: ['Risk type', 64],
   composite_role: ['Catalogue role', 512], single_role: ['Single role', 512],
 }
 const FIELD_SECTIONS: { title: string; fields: FilterField[] }[] = [
-  { title: 'Subject', fields: ['functional_group', 'manager', 'group', 'username', 'account_status', 'multiple_risks'] },
+  { title: 'Population', fields: ['group', 'username', 'account_status', 'multiple_risks'] },
+  { title: 'Organization', fields: ['functional_group', 'manager'] },
+  { title: 'Access', fields: ['role', 'role_suffix', 'composite_role', 'single_role', 'validity'] },
   { title: 'Risk and activity', fields: ['risk', 'activity', 'tcode', 'category', 'criticality', 'risk_type'] },
-  { title: 'Roles and assignments', fields: ['role', 'role_suffix', 'composite_role', 'single_role', 'validity'] },
   { title: 'Review status', fields: ['review_status', 'activity_decision', 'assignment_decision', 'acceptance'] },
 ]
 const DECISION_LABELS: Record<string, string> = { activity_decision: 'Activity review', assignment_decision: 'Role assignment review', acceptance: 'Risk acceptance' }
@@ -237,8 +238,8 @@ function MultiOptionField({ field, listName, label, values, onChange, filters }:
 }
 
 /** Filters relevant to the page. The sidebar owns search and every filter; the toolbar keeps only sort, direction, actions and Reset. Hidden fields are cleared when a Saved Filter is applied so they cannot silently narrow results. */
-export function SodFilters({ view, filters, setFilters, fields, sorts, actions, children, defaults = emptyFilters, searchLabel = 'Search SoD data', extra, onReset, storageKey, defaultOpen }: {
-  view: string; filters: Filters; setFilters: (value: Filters) => void; fields: FilterField[]; sorts?: { value: string; label: string }[]; actions?: ReactNode; children: ReactNode
+export function SodFilters({ view, workspace, filters, setFilters, fields, sorts, actions, children, defaults = emptyFilters, searchLabel = 'Search SoD data', extra, onReset, storageKey, defaultOpen }: {
+  view: string; /** Isolated workspace key for section expansion preferences when several pages share one Saved Filters view. */ workspace?: string; filters: Filters; setFilters: (value: Filters) => void; fields: FilterField[]; sorts?: { value: string; label: string }[]; actions?: ReactNode; children: ReactNode
   defaults?: Filters; searchLabel?: string; extra?: ReactNode; onReset?: () => void
   /** A page's own remembered sidebar state (the Reviews Overview starts closed), see FilterLayout. */ storageKey?: string; defaultOpen?: boolean
 }) {
@@ -320,9 +321,6 @@ export function SodFilters({ view, filters, setFilters, fields, sorts, actions, 
   }
   const sidebar = (
     <div className="grid min-w-0 gap-3" role="search" aria-label="SoD filters">
-      <FilterSection title="Saved Filters">
-        <SavedFilters view={view} state={filters as Record<string, string | boolean | number | string[]>} apply={apply} clear={clear} showClear={false} />
-      </FilterSection>
       <FilterSection title="Search">
         <SearchInput aria-label={searchLabel} placeholder="Search" value={text('search')} onChange={(event) => update('search', event.target.value)} onClear={() => update('search', '')} />
       </FilterSection>
@@ -333,7 +331,7 @@ export function SodFilters({ view, filters, setFilters, fields, sorts, actions, 
       {extra}
       <FilterSection title="Shared SoD filters">
         {context!=='current'&&shown.has('functional_group')&&<p role="note" className="ui-description">Functional Group and Manager filters use current organizational membership, not membership at the historical review date. They narrow this view only; the captured population and evidence remain unchanged.</p>}
-        <p className="ui-description">SAP User Group, SAP username, risk, activity, transaction code, business area and assigned role stay selected on the other SoD pages that offer them. Clear page filters empties this page's filters and its shared selections only; the review context is never changed.</p>
+        <p className="ui-description">SAP user group, SAP username, risk, activity, transaction code, business area and assigned role stay selected on the other SoD pages that offer them. Clear page filters empties this page's filters and its shared selections only; the review context is never changed.</p>
         <Button size="compact" variant="outline" disabled={!anyStored} onClick={clearEverywhere}><FilterX size={14} aria-hidden="true" />Clear all SoD filters</Button>
       </FilterSection>
     </div>
@@ -345,7 +343,8 @@ export function SodFilters({ view, filters, setFilters, fields, sorts, actions, 
 
     </PageToolbar>
   )
-  return <FilterLayout activeCount={active} sidebar={sidebar} toolbar={toolbar} onClear={clear} clearLabel="Clear page filters" clearDisabled={!active && !text('search')} storageKey={storageKey} defaultOpen={defaultOpen}>{children}</FilterLayout>
+  const utility = <SavedFilters view={view} state={filters as Record<string, string | boolean | number | string[]>} apply={apply} clear={clear} showClear={false} />
+  return <FilterLayout workspace={workspace ?? view} activeCount={active} utility={utility} sidebar={sidebar} toolbar={toolbar} onClear={clear} clearLabel="Clear page filters" clearDisabled={!active && !text('search')} storageKey={storageKey} defaultOpen={defaultOpen}>{children}</FilterLayout>
 }
 
 export function AlertNote({ children }: { children: ReactNode }) {

@@ -1,21 +1,45 @@
 using System.Collections;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Primitives;
 
 namespace AuthLens.Api;
 
+/// <summary>Build-stamped identity of the embedded React UI served by this host, used to detect stale/cached browser tabs after an in-place upgrade.</summary>
+public sealed record UiBuildInfo(string EntryAsset);
+
 /// <summary>The production React UI (frontend/dist) and the server sign-in page are embedded in this assembly (see AuthLens.Api.csproj) under the logical
 /// names "AuthLensUi/&lt;relative path&gt;". A build without them fails at startup with a clear message instead of serving 404 for "/".</summary>
-public static class UiAssets
+public static partial class UiAssets
 {
     /// <summary>The React mount point in frontend/index.html: proves "/" is the AuthLens application, not an error page.</summary>
     public const string Marker = "<div id=\"root\">";
     public const string ResourcePrefix = "AuthLensUi/";
     public const string ProductIdentityFile = "product-version.json";
+    public const string UiAssetHeader = "X-AuthLens-UI-Asset";
     public static readonly string[] Required = ["index.html", "theme.js", "logo.png", "login.html", "login.css"];
 
+    [GeneratedRegex(@"src=""(/assets/index-[A-Za-z0-9._-]+\.js)""", RegexOptions.CultureInvariant)]
+    private static partial Regex EntryScriptPattern();
+
     public static IFileProvider Create() => Validate(new EmbeddedUiFileProvider(typeof(UiAssets).Assembly));
+
+    /// <summary>Extracts the content-hashed entry script path from the embedded index.html (e.g. "/assets/index-&lt;hash&gt;.js"), or falls back to a
+    /// deterministic SHA-256 digest of index.html for synthetic test hosts. Sent on every /api response so an open SPA tab detects a server upgrade.</summary>
+    public static string EntryAsset(IFileProvider provider)
+    {
+        var file = provider.GetFileInfo("index.html");
+        if (!file.Exists) return "";
+        using var stream = file.CreateReadStream();
+        using var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        var bytes = copy.ToArray();
+        var match = EntryScriptPattern().Match(Encoding.UTF8.GetString(bytes));
+        return match.Success ? match.Groups[1].Value : "sha256:" + Convert.ToHexStringLower(SHA256.HashData(bytes))[..16];
+    }
 
     /// <summary>Refuses a provider that lacks any required file, naming every missing one.</summary>
     internal static IFileProvider Validate(IFileProvider provider)

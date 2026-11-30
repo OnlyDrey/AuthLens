@@ -214,14 +214,14 @@ Describe 'Deployment' {
         (Read-ALJournal $script:Config).phase | Should -Be 'complete'
         (Read-ALJournal $script:Config).backup.sha256 | Should -Be ('d' * 64)
     }
-    It 'requires a verified previous release and compatible schema before an installer may stop a service' {
+    It 'requires a verified previous release and compatible pre-migration schema before an installer may stop a service' {
         Use-FakeHost $script:Config $script:Previous
         Mock -ModuleName $M Test-ALPublishedRelease { [pscustomobject]@{Verified=$false} }
         { Invoke-ALDeploy $script:Config $script:Target $script:New -RequireRollback } | Should -Throw '*previous managed release must verify*'
         $script:Calls | Should -Not -Contain 'stop'
         Mock -ModuleName $M Test-ALPublishedRelease { [pscustomobject]@{Verified=$true} }
-        Use-FakeHost $script:Config $script:Previous @{PendingMigration=$true}
-        { Invoke-ALDeploy $script:Config $script:Target $script:New -RequireRollback } | Should -Throw '*cannot prove binary rollback*'
+        Use-FakeHost $script:Config $script:Previous @{PreviousIncompatible=$true}
+        { Invoke-ALDeploy $script:Config $script:Target $script:New -RequireRollback } | Should -Throw '*previous release cannot open the current schema*'
         $script:Calls | Should -Not -Contain 'stop'
         $script:Calls | Should -Not -Contain 'backup'
     }

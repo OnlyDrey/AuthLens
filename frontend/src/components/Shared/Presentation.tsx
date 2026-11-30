@@ -1,3 +1,4 @@
+import { TableRegion } from './TableRegion'
 import {ConfigurableTable} from '@/components/Shared/ConfigurableTable'
 import {ApiError} from '@/api/client'
 import type { HTMLAttributes, ReactNode } from 'react'
@@ -106,28 +107,32 @@ export function DataTable({
   regionLabel,
   sticky = false,
   density = 'standard',
+  toolbar,
 }: {
   caption: string
   children: ReactNode
+  /** Table toolbar content (for example the rows-per-page control), shown with the Columns control above the sticky scrollbar. */
+  toolbar?: ReactNode
   tableClassName?: string
   regionLabel?: string
   sticky?: boolean
   density?: 'standard' | 'compact'
 }) {
   return (
-    <div
+    <TableRegion
       className="access-table"
       tabIndex={0}
       role="region"
       data-sticky={sticky || undefined}
       data-density={density}
+      toolbar={toolbar}
       aria-label={regionLabel || `Scrollable ${caption}`}
     >
       <ConfigurableTable className={tableClassName}>
         <caption className="sr-only">{caption}</caption>
         {children}
       </ConfigurableTable>
-    </div>
+    </TableRegion>
   )
 }
 

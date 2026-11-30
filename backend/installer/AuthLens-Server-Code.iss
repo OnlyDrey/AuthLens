@@ -354,9 +354,19 @@ begin
   else Result := Result + Space + 'The existing certificate is preserved; upgrade and repair never replace it.' + NewLine;
   if ServerFirewallPage.SelectedValueIndex = 1 then Result := Result + Space + 'Firewall: approved rule for TCP ' + ServerValue('listen_address') + ':' + ServerValue('port') + ', sources ' + ServerFirewallScope.Values[0] + ', profiles ' + ServerFirewallScope.Values[1] + NewLine
   else Result := Result + Space + 'Firewall: configuration preserved; no new rule.' + NewLine;
-  Result := Result + NewLine + 'Windows Service' + NewLine + Space + 'Name: ' + ServerValue('service_name') + NewLine + Space + 'Identity: ' + ServerValue('service_account') + NewLine + NewLine;
+  Result := Result + NewLine + 'Windows Service' + NewLine + Space + 'Name: ' + ServerValue('service_name') + NewLine + Space + 'Identity: ' + ServerValue('service_account') + NewLine;
+  if not Fresh then begin
+    Result := Result + NewLine + 'Database & Schema' + NewLine;
+    if (ServerValue('pending_migration_count') <> '') and (ServerValue('pending_migration_count') <> '0') then
+      Result := Result + Space + 'Pending database migration detected: ' + ServerValue('pending_migrations') + NewLine +
+        Space + 'Upgrade sequence: controlled service shutdown -> verified pre-migration database backup -> database schema upgrade -> application activation -> post-upgrade verification.' + NewLine +
+        Space + 'Rollback protection: if migration, activation, startup or verification fails, both the previous binaries and verified pre-migration database are restored automatically.' + NewLine
+    else
+      Result := Result + Space + 'Database schema: up to date (no pending migrations).' + NewLine;
+  end;
+  Result := Result + NewLine;
   if Fresh then Result := Result + 'A new configuration, imported TLS files and an empty data directory are created after approval. No existing data, service or SAP Lens installation is adopted.' + NewLine
-  else Result := Result + 'Existing configuration, TLS, encryption keys, accounts and history are preserved. A verified backup is taken before the owned service stops; rollback compatibility was checked.' + NewLine;
+  else Result := Result + 'Existing configuration, TLS, encryption keys, accounts and history are preserved. Verified backup and rollback compatibility were checked.' + NewLine;
   Result := Result + 'New immutable payload/release and transaction evidence will be created. No DNS, trusted-root, legacy installation or external proxy changes.';
   if Fresh then Result := Result + NewLine + NewLine + 'After installation' + NewLine +
     Space + '1. Create the first administrator with an activation code (AuthLens Service Manager).' + NewLine +

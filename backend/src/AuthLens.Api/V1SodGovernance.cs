@@ -63,13 +63,13 @@ public static partial class V1SodGovernance
 
     // ---- matrices
 
-    private static async Task<(SodScope.Scoped Scope, JsonObject Matrix)> BuiltAsync(HttpContext http, string kind, SodQuery q, CancellationToken ct, HashSet<string>? population = null)
+    private static async Task<(SodScope.Scoped Scope, IReadOnlyDictionary<string, SodUserEntry> View, JsonObject Matrix)> BuiltAsync(HttpContext http, string kind, SodQuery q, CancellationToken ct, HashSet<string>? population = null)
     {
         var scope = await SodScope.ScopedAsync(http.RequestServices, q, ct);
         // BUG-015: the population selects whole users after conflict evaluation, so a selected user keeps every conflict of their complete access.
         IReadOnlyDictionary<string, SodUserEntry> view = population is null ? scope.View
             : scope.View.Where(p => population.Contains(SubjectSelection.Key(p.Key))).ToDictionary(p => p.Key, p => p.Value, Ordinal);
-        return (scope, kind == "risk" ? SodViews.RiskMatrix(view, scope.State) : SodViews.ActivityMatrix(view, scope.State));
+        return (scope, view, kind == "risk" ? SodViews.RiskMatrix(view, scope.State) : SodViews.ActivityMatrix(view, scope.State));
     }
 
     /// <summary>BUG-015: <c>population=overview</c> scopes a matrix (the SAP User Group heatmap and its CSV) to the SoD Overview's population,
@@ -109,12 +109,15 @@ public static partial class V1SodGovernance
         var groupBy = http.Request.Query["group_by"].FirstOrDefault() ?? "user";
         if (groupBy is not ("user" or "group" or "user_group")) return Bad("Choose user, group or user_group.");
         if (Paging(http.Request.Query, 50, MatrixPageMax) is not { } page) return Bad("Invalid paging.");
-        var (scope, matrix) = await BuiltAsync(http, kind, q!, ct, population);
+        var (scope, view, matrix) = await BuiltAsync(http, kind, q!, ct, population);
         var key = kind == "risk" ? "acceptance" : "decision";
         var statusCounts = new JsonObject();
         foreach (var row in matrix["rows"]!.AsArray())
             foreach (var (_, cell) in row!["cells"]!.AsObject()) { var s = (string)cell![key]!; statusCounts[s] = ((int?)statusCounts[s] ?? 0) + 1; }
-        if (groupBy == "group") matrix = SodViews.AggregateByGroup(matrix);
+        if (groupBy == "group")
+            matrix = SodScope.Flag(http.Request.Query["summary"].FirstOrDefault())
+                ? SodViews.AggregateByGroupWithSummary(matrix, view)
+                : SodViews.AggregateByGroup(matrix);
         var rows = matrix["rows"]!.AsArray().Select(r => r!.AsObject()).ToList();
         if (q!.Sort == "findings")
         {
@@ -155,10 +158,17 @@ public static partial class V1SodGovernance
     {
         var (q, population, error) = await PopulationQueryAsync(http, ct);
         if (error is not null) return error;
-        var (_, matrix) = await BuiltAsync(http, kind, q!, ct, population);
-        var grouped = SodViews.AggregateByGroup(matrix);
-        var rows = grouped["rows"]!.AsArray().SelectMany(r => r!["cells"]!.AsObject().Select(c => new[] { (string?)r["user"], c.Key, S(c.Value!["users"]), S(r["users"]) }));
-        return Csv(http, ["SAP_USER_GROUP", kind == "risk" ? "RISK_ID" : "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS"], rows, $"group-{kind}-heatmap");
+        var (_, view, matrix) = await BuiltAsync(http, kind, q!, ct, population);
+        var grouped = SodViews.AggregateByGroupWithSummary(matrix, view);
+        var totals = grouped["totals"]!.AsObject();
+        var totalUsers = S(totals["users"]);
+        var totalRisks = S(totals["risks"]);
+        var totalActivities = S(totals["activities"]);
+        var rows = grouped["rows"]!.AsArray().SelectMany(r => r!["cells"]!.AsObject().Select(c => new[]
+        {
+            (string?)r["user"], c.Key, S(c.Value!["users"]), S(r["users"]), S(r["risks"]), S(r["activities"]), totalUsers, totalRisks, totalActivities,
+        }));
+        return Csv(http, ["SAP_USER_GROUP", kind == "risk" ? "RISK_ID" : "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "ACTIVITIES_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL"], rows, $"group-{kind}-heatmap");
     }
 
     // ---- filter options
@@ -361,7 +371,7 @@ public static partial class V1SodGovernance
         var sort = query["queue_sort"].FirstOrDefault() ?? "";
         if (progress is not ("" or "outstanding" or "complete" or "removal") || sort is not ("" or "username" or "group" or "progress" or "activity" or "assignment" or "risk" or "acceptance" or "removal"))
             return Bad("Choose a supported progress filter and sort.");
-        if (Paging(query, 50, 200) is not { } page) return Bad("Invalid paging.");
+        if (Paging(query, 50, V1Access.TablePageMax) is not { } page) return Bad("Invalid paging.");
         var (scope, items, _) = await QueueAsync(http, q!, "", "", ct);
         var rows = new Dictionary<string, JsonObject>(Ordinal);
         var groups = new Dictionary<string, SortedSet<string>>(Ordinal);
@@ -477,7 +487,7 @@ public static partial class V1SodGovernance
         if (error is not null) return error;
         var (recommended, tracking, invalid) = RemediationFilters(http.Request.Query);
         if (invalid is not null) return invalid;
-        if (Paging(http.Request.Query, 50, 200) is not { } page) return Bad("Invalid paging.");
+        if (Paging(http.Request.Query, 50, V1Access.TablePageMax) is not { } page) return Bad("Invalid paging.");
         var (scope, rows, summary, actions, verify, reference) = await RemediationDataAsync(http, q!, ct);
         if (recommended.Length > 0) rows = [.. rows.Where(r => (string)r["recommended"]! == recommended)];
         rows = Tracked(rows, tracking);
@@ -679,7 +689,7 @@ public static partial class V1SodGovernance
             if (!Tables.Contains(table)) return Bad("Choose a supported explorer table.");
             var (q, error) = await QueryAsync(http, ct);
             if (error is not null) return error;
-            if (Paging(http.Request.Query, 50, 200) is not { } page) return Bad("Invalid paging.");
+            if (Paging(http.Request.Query, 50, V1Access.TablePageMax) is not { } page) return Bad("Invalid paging.");
             var (scope, rows) = await ExplorerAsync(http, table, q!, ct);
             var result = await InfoAsync(http, scope.Bundle, ct);
             result["table"] = table; result["items"] = new JsonArray([.. rows.Skip(page.Offset).Take(page.Limit)]); result["total"] = rows.Count;
@@ -701,7 +711,7 @@ public static partial class V1SodGovernance
             if (error is not null) return error;
             var (kind, status, invalid) = QueueFilters(http.Request.Query);
             if (invalid is not null) return invalid;
-            if (Paging(http.Request.Query, 50, 200) is not { } page) return Bad("Invalid paging.");
+            if (Paging(http.Request.Query, 50, V1Access.TablePageMax) is not { } page) return Bad("Invalid paging.");
             var (scope, items, counts) = await QueueAsync(http, q!, kind, status, ct);
             var result = await InfoAsync(http, scope.Bundle, ct);
             result["items"] = new JsonArray([.. items.Skip(page.Offset).Take(page.Limit)]); result["total"] = items.Count; result["counts"] = counts;

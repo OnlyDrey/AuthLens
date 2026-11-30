@@ -20,7 +20,7 @@ $script:ConfigDefaults = @('C:\ProgramData\AuthLens\config\deploy.json')
 $script:FocusedTests = @('StartupTests', 'ApiTests', 'NetworkTests', 'ReverseProxyTests', 'SessionTests', 'AccountsTests', 'AccountCompatibilityTests',
     'PersistenceTests', 'ApplicationBackupTests', 'LegacyRestoreTests', 'MaintenanceCommandsTests', 'V1CompatibilityTests', 'VersioningTests', 'V1DataMigrationTests')
 # Phases after which the running service may already be stopped or switched; an interrupted run in one of them needs recovery.
-$script:CriticalPhases = @('stopping', 'switched', 'starting', 'verifying', 'manual_recovery_required')
+$script:CriticalPhases = @('stopping', 'migrating', 'switched', 'starting', 'verifying', 'manual_recovery_required')
 $script:FinalPhases = @('complete', 'rolled_back', 'aborted')
 
 class DeployException : System.Exception {
@@ -870,16 +870,71 @@ journal complete manually, move a live data directory, erase registration or inv
     Write-ALLog "manual recovery required: $path"
 }
 
+function Test-ALQuiescedBackupReady($Config, $Journal) {
+    if (-not ($Journal.PSObject.Properties['backup'] -and $Journal.backup)) {
+        return [pscustomobject]@{ Ready = $false; Reason = 'no pre-migration backup was recorded in the deployment journal' }
+    }
+    $b = $Journal.backup
+    if (-not ($b.PSObject.Properties['quiesced'] -and $b.quiesced -eq $true)) {
+        return [pscustomobject]@{ Ready = $false; Reason = 'the pre-deployment backup was not taken after controlled service shutdown, so automatic database restoration could lose concurrent writes' }
+    }
+    if (-not ($b.PSObject.Properties['file'] -and $b.file) -or -not ($b.PSObject.Properties['sha256'] -and $b.sha256 -match '^[a-f0-9]{64}$')) {
+        return [pscustomobject]@{ Ready = $false; Reason = 'the recorded pre-migration backup metadata is incomplete' }
+    }
+    if (-not (Test-ALPathWithin $b.file $Config.BackupRoot) -or -not (Test-Path -LiteralPath $b.file -PathType Leaf)) {
+        return [pscustomobject]@{ Ready = $false; Reason = 'the recorded pre-migration backup file is missing or outside the approved backup directory' }
+    }
+    Test-ALPathTree $b.file
+    if ((Get-FileHash -LiteralPath $b.file -Algorithm SHA256).Hash -ine $b.sha256) {
+        return [pscustomobject]@{ Ready = $false; Reason = 'the pre-migration backup digest changed since verification' }
+    }
+    [pscustomobject]@{ Ready = $true; Reason = 'verified quiesced pre-migration backup matches its recorded SHA-256' }
+}
+
 function Invoke-ALRollbackCore($Config, $Journal, [string]$Target) {
     Write-ALLog "rolling back to $Target"
-    Stop-ALService $Config.ServiceName ([int]$Config.StopTimeoutSeconds)
+    $service = Get-ALService $Config.ServiceName
+    if ($service.Exists -and $service.State -ne 'Stopped') {
+        Stop-ALService $Config.ServiceName ([int]$Config.StopTimeoutSeconds)
+    }
     $before = if ($Journal.PSObject.Properties['service_binary_before']) { [string]$Journal.service_binary_before } else { '' }
     $adopted = $before -and -not $Target
     $safety = if ($adopted) { Test-ALRollbackSafe $Config '' $Journal.applied_before @(Split-ALCommandLine $before)[0] } else { Test-ALRollbackSafe $Config $Target $Journal.applied_before }
-    if (-not $safety.Safe) {
-        Set-ALPhase $Config $Journal 'manual_recovery_required'
-        Write-ALRecoveryInstructions $Config $Journal $safety.Reason
-        Stop-AL "Rollback is not safe: $($safety.Reason). The service is stopped; see RECOVERY-REQUIRED.txt in $script:RunFolder." 4
+    $needDbRestore = (-not $safety.Safe) -or ($Journal.phase -eq 'migrating')
+    if ($needDbRestore) {
+        $backupReady = Test-ALQuiescedBackupReady $Config $Journal
+        if (-not $backupReady.Ready) {
+            $reason = if (-not $safety.Safe) { "$($safety.Reason); $($backupReady.Reason)" } else { "migration was interrupted or failed and $($backupReady.Reason)" }
+            Set-ALPhase $Config $Journal 'manual_recovery_required'
+            Write-ALRecoveryInstructions $Config $Journal $reason
+            Stop-AL "Rollback is not safe: $reason. The service is stopped; see RECOVERY-REQUIRED.txt in $script:RunFolder." 4
+        }
+        $candidateExe = if ($Journal.PSObject.Properties['to_release'] -and $Journal.to_release) { Join-AL (Join-AL $Journal.to_release 'server') $script:Exe } else { '' }
+        $restoreExe = if ($candidateExe -and (Test-Path -LiteralPath $candidateExe -PathType Leaf)) { $candidateExe } elseif ($Target) { Join-AL (Join-AL $Target 'server') $script:Exe } else { @(Split-ALCommandLine $before)[0] }
+        try {
+            Write-ALLog "verifying pre-migration backup before database restoration: $($Journal.backup.file)"
+            $proof = Invoke-ALMaintenance $restoreExe @('--backup-verify', $Journal.backup.file, '--data-dir', $Config.DataDirectory)
+            if (-not $proof.verified -or $proof.sha256 -ine $Journal.backup.sha256) {
+                Stop-AL 'Pre-migration backup verification failed during rollback.' 4
+            }
+            Write-ALLog "restoring pre-migration database from verified backup: $($Journal.backup.file)"
+            $restored = Invoke-ALMaintenance $restoreExe @('--restore-local', $Journal.backup.file, '--expected-sha256', $Journal.backup.sha256, '--data-dir', $Config.DataDirectory)
+            if (-not $restored.restored -or -not $restored.integrity_ok) {
+                Stop-AL 'Pre-migration database restoration did not verify.' 4
+            }
+            if ($service.Exists) { Grant-ALAccess $Config }
+            $postSafety = if ($adopted) { Test-ALRollbackSafe $Config '' $Journal.applied_before @(Split-ALCommandLine $before)[0] } else { Test-ALRollbackSafe $Config $Target $Journal.applied_before }
+            if (-not $postSafety.Safe) {
+                Stop-AL "Previous release still cannot open the restored database: $($postSafety.Reason)" 4
+            }
+            $Journal | Add-Member -NotePropertyName database_restored -NotePropertyValue $true -Force
+            $Journal | Add-Member -NotePropertyName restored_from_backup -NotePropertyValue $Journal.backup.file -Force
+            Write-ALLog "pre-migration database restored and verified compatible with previous release"
+        } catch {
+            Set-ALPhase $Config $Journal 'manual_recovery_required'
+            Write-ALRecoveryInstructions $Config $Journal "database rollback restoration failed: $($_.Exception.Message)"
+            Stop-AL "Rollback database restoration failed: $($_.Exception.Message). The service is stopped; see RECOVERY-REQUIRED.txt in $script:RunFolder." 4
+        }
     }
     if ($adopted) {
         # The service was adopted in this run: its original command line (and release) comes back unchanged.
@@ -892,15 +947,18 @@ function Invoke-ALRollbackCore($Config, $Journal, [string]$Target) {
         Set-ALLink (Get-ALCurrentLink $Config) $Target
         $manifest = Get-Content -LiteralPath (Join-AL $Target 'build-manifest.json') -Raw | ConvertFrom-Json
     }
-    Start-ALService $Config.ServiceName
-    try { Wait-ALReady $Config $manifest.source_sha $manifest.version | Out-Null }
-    catch {
-        Set-ALPhase $Config $Journal 'manual_recovery_required'
-        Write-ALRecoveryInstructions $Config $Journal "the previous release did not become ready after the rollback: $($_.Exception.Message)"
-        Stop-AL 'The previous release did not become ready after the rollback; see RECOVERY-REQUIRED.txt.' 4
+    $wasStopped = $Journal.PSObject.Properties['service_state_before'] -and $Journal.service_state_before -eq 'Stopped'
+    if (-not $wasStopped) {
+        Start-ALService $Config.ServiceName
+        try { Wait-ALReady $Config $manifest.source_sha $manifest.version | Out-Null }
+        catch {
+            Set-ALPhase $Config $Journal 'manual_recovery_required'
+            Write-ALRecoveryInstructions $Config $Journal "the previous release did not become ready after the rollback: $($_.Exception.Message)"
+            Stop-AL 'The previous release did not become ready after the rollback; see RECOVERY-REQUIRED.txt.' 4
+        }
     }
     Set-ALPhase $Config $Journal 'rolled_back'
-    Write-ALLog "rolled back to $Target ($($manifest.version) $($manifest.source_sha)); the service is ready"
+    Write-ALLog "rolled back to $Target ($($manifest.version) $($manifest.source_sha))$(if ($needDbRestore) { ' with restored pre-migration database' } else { '' }); service $(if ($wasStopped) { 'kept stopped as before' } else { 'is ready' })"
 }
 
 function Invoke-ALDeploy($Config, [string]$ReleaseFolder, [string]$Commit, [switch]$DryRun, [switch]$FirstInstall, [switch]$AdoptService, [switch]$RequireRollback) {
@@ -931,24 +989,27 @@ function Invoke-ALDeploy($Config, [string]$ReleaseFolder, [string]$Commit, [swit
     $newExe = Join-AL (Join-AL $ReleaseFolder 'server') $script:Exe
     $schema = Invoke-ALMaintenance $newExe @('--schema-info', '--data-dir', $Config.DataDirectory)
     if (-not $schema.compatible) { Stop-AL ('The data directory was written by a newer AuthLens build (unknown migrations: {0}); this release would refuse it.' -f (@($schema.unknown_applied) -join ', ')) }
+    $pendingMigrations = @($schema.pending)
+    $isSchemaMigration = [bool]($schema.database_exists -and $pendingMigrations.Count -gt 0)
     if ($RequireRollback -and ($service.Exists -or $previous)) {
         if (-not $previous -or -not (Test-ALPathWithin $previous $Config.ReleasesRoot) -or -not (Test-ALPublishedRelease $previous).Verified) { Stop-AL 'The previous managed release must verify before an installer update.' }
-        $oldManifest=Get-Content -LiteralPath (Join-AL $previous 'build-manifest.json') -Raw | ConvertFrom-Json
+        $oldManifest = Get-Content -LiteralPath (Join-AL $previous 'build-manifest.json') -Raw | ConvertFrom-Json
         Assert-ALInstallerUpgradeIdentity $oldManifest $manifest
         $oldSchema = Invoke-ALMaintenance (Join-AL $previous 'server\AuthLens.Api.exe') @('--schema-info', '--data-dir', $Config.DataDirectory)
-        if (-not $oldSchema.compatible -or @($schema.pending).Count -gt 0) { Stop-AL 'Installer update cannot prove binary rollback across a schema change. Use a separately approved migration/recovery procedure; nothing was stopped.' }
+        if (-not $oldSchema.compatible) { Stop-AL 'The previous release cannot open the current schema; repair/upgrade rollback is not safe.' }
         if ($service.Exists -and $service.Account -ine $Config.ServiceAccount) { Stop-AL 'The configured service identity differs; installer updates never reconfigure credentials or service accounts.' }
     }
     $journal = [pscustomobject]@{
         run = $script:RunId; commit = $Commit; version = $manifest.version; to_release = $ReleaseFolder; from_release = $previous
-        service_state_before = $service.State; applied_before = @($schema.applied); backup = $null; phase = 'prepared'; history = @(); updated = ''
+        service_state_before = $service.State; applied_before = @($schema.applied); pending_migrations = $pendingMigrations
+        schema_migration = $isSchemaMigration; database_restored = $false; backup = $null; phase = 'prepared'; history = @(); updated = ''
         service_binary_before = $(if ($adopt) { $service.PathName } else { '' }); identity_before = $null
     }
     if ($service.State -eq 'Running') {
         $identity = Invoke-ALConfiguredHttp $Config '/product-version.json'
         if ($identity.Status -eq 200) { $journal.identity_before = $identity.Body | ConvertFrom-Json }
     }
-    Write-ALLog ("deploying {0} {1} from {2}; service {3} ({4}); {5} pending migration(s)" -f $manifest.version, $Commit, $(if ($previous) { $previous } else { '(none)' }), $service.State, $service.Account, @($schema.pending).Count)
+    Write-ALLog ("deploying {0} {1} from {2}; service {3} ({4}); {5} pending migration(s)" -f $manifest.version, $Commit, $(if ($previous) { $previous } else { '(none)' }), $service.State, $service.Account, $pendingMigrations.Count)
     if ($DryRun) {
         Write-ALLog 'dry run: no backup, no service change'
         return [pscustomobject]@{ dry_run = $true; plan = $journal }
@@ -957,20 +1018,42 @@ function Invoke-ALDeploy($Config, [string]$ReleaseFolder, [string]$Commit, [swit
     # only service installation, repair, restore and configuration changes provisioned it. Provision it here, before any change: create-only
     # with the service identity's Modify right; an existing folder is validated, never widened, and its authorizations are never touched.
     if ($service.Exists) { Initialize-ALSourceAuthorityDirectory $Config }
-    Set-ALPhase $Config $journal 'backup'
-    if ($schema.database_exists) {
-        $backupExe = if ($previous) { Join-AL $previous 'server\AuthLens.Api.exe' } else { $newExe }
-        $backup = Invoke-ALMaintenance $backupExe @('--backup-local', $Config.BackupRoot, '--data-dir', $Config.DataDirectory)
-        $verified = Invoke-ALMaintenance $backupExe @('--backup-verify', $backup.file, '--data-dir', $Config.DataDirectory)
-        if (-not $verified.verified -or $verified.sha256 -ne $backup.sha256) { Stop-AL 'The pre-deployment backup could not be verified; nothing was changed.' 1 }
-        $journal.backup = [pscustomobject]@{ file = $backup.file; sha256 = $backup.sha256; size = $backup.size }
-        Write-ALLog "pre-deployment backup verified: $($backup.file)"
+    $backupExe = if ($previous) { Join-AL $previous 'server\AuthLens.Api.exe' } else { $newExe }
+    if (-not $isSchemaMigration) {
+        Set-ALPhase $Config $journal 'backup'
+        if ($schema.database_exists) {
+            $backup = Invoke-ALMaintenance $backupExe @('--backup-local', $Config.BackupRoot, '--data-dir', $Config.DataDirectory)
+            $verified = Invoke-ALMaintenance $backupExe @('--backup-verify', $backup.file, '--data-dir', $Config.DataDirectory)
+            if (-not $verified.verified -or $verified.sha256 -ne $backup.sha256) { Stop-AL 'The pre-deployment backup could not be verified; nothing was changed.' 1 }
+            $journal.backup = [pscustomobject]@{ file = $backup.file; sha256 = $backup.sha256; size = $backup.size; quiesced = $false }
+            Write-ALLog "pre-deployment backup verified: $($backup.file)"
+        }
     }
     $completed = $false
     try {
+        if ($isSchemaMigration) {
+            Write-ALLog ("pending database migration(s) detected: " + ($pendingMigrations -join ', '))
+        }
         if ($service.Exists) {
             Set-ALPhase $Config $journal 'stopping'
+            if ($isSchemaMigration) { Write-ALLog "stopping service $($Config.ServiceName) before quiesced pre-migration backup" }
             Stop-ALService $Config.ServiceName ([int]$Config.StopTimeoutSeconds)
+        }
+        if ($isSchemaMigration) {
+            Set-ALPhase $Config $journal 'backup'
+            $backup = Invoke-ALMaintenance $backupExe @('--backup-local', $Config.BackupRoot, '--data-dir', $Config.DataDirectory)
+            $verified = Invoke-ALMaintenance $backupExe @('--backup-verify', $backup.file, '--data-dir', $Config.DataDirectory)
+            if (-not $verified.verified -or $verified.sha256 -ne $backup.sha256) { Stop-AL 'The pre-migration backup could not be verified; no schema migration was applied.' 1 }
+            $journal.backup = [pscustomobject]@{ file = $backup.file; sha256 = $backup.sha256; size = $backup.size; quiesced = $true }
+            Write-ALJournal $Config $journal
+            Write-ALLog "pre-migration database backup verified: $($backup.file)"
+
+            Set-ALPhase $Config $journal 'migrating'
+            Write-ALLog ("applying pending database schema migration(s): " + ($pendingMigrations -join ', '))
+            $migrated = Invoke-ALMaintenance $newExe @('--migrate-database', '--data-dir', $Config.DataDirectory)
+            if (-not $migrated.integrity_ok -or @($migrated.pending).Count -gt 0) { Stop-AL 'Database schema migration verification failed.' 1 }
+            if ($service.Exists) { Grant-ALAccess $Config }
+            Write-ALLog "database schema migration verified ($($pendingMigrations.Count) migration(s) applied, integrity ok)"
         }
         Set-ALPhase $Config $journal 'switched'
         Set-ALLink $link $ReleaseFolder
@@ -980,10 +1063,15 @@ function Invoke-ALDeploy($Config, [string]$ReleaseFolder, [string]$Commit, [swit
         Start-ALService $Config.ServiceName
         Set-ALPhase $Config $journal 'verifying'
         $ready = Wait-ALReady $Config $Commit $manifest.version
+        if ($isSchemaMigration) {
+            $postSchema = Invoke-ALMaintenance $newExe @('--schema-info', '--data-dir', $Config.DataDirectory)
+            if (-not $postSchema.compatible -or @($postSchema.pending).Count -gt 0) { Stop-AL 'Post-upgrade schema verification failed.' 1 }
+            Write-ALLog 'post-upgrade database and application readiness verified'
+        }
         Set-ALPhase $Config $journal 'complete'
         $completed = $true
         Write-ALLog "deployed $($manifest.version) $Commit; service process $($ready.process_id) is ready"
-        return [pscustomobject]@{ deployed = $true; release = $ReleaseFolder; identity = $ready.identity; backup = $journal.backup }
+        return [pscustomobject]@{ deployed = $true; release = $ReleaseFolder; identity = $ready.identity; backup = $journal.backup; schema_migrated = $isSchemaMigration; applied_migrations = $pendingMigrations }
     }
     catch [DeployException] {
         Write-ALLog "deployment failed: $($_.Exception.Message)"
@@ -1079,7 +1167,8 @@ function Assert-ALRecoveryBackup($Config,$Journal) {
     Test-ALPathTree $Journal.backup.file
     if((Get-FileHash -LiteralPath $Journal.backup.file -Algorithm SHA256).Hash -ine $Journal.backup.sha256){Stop-AL 'Recorded recovery backup integrity changed.' 4}
     $current=Get-ALLink (Get-ALCurrentLink $Config)
-    $proof=Invoke-ALMaintenance (Join-AL $current 'server/AuthLens.Api.exe') @('--backup-verify',$Journal.backup.file,'--data-dir',$Config.DataDirectory)
+    $verifyRelease=if($current){$current}elseif($Journal.PSObject.Properties['to_release'] -and $Journal.to_release){$Journal.to_release}else{$Journal.from_release}
+    $proof=Invoke-ALMaintenance (Join-AL $verifyRelease 'server/AuthLens.Api.exe') @('--backup-verify',$Journal.backup.file,'--data-dir',$Config.DataDirectory)
     if(-not $proof.verified -or $proof.sha256 -ine $Journal.backup.sha256){Stop-AL 'Recovery backup could not be verified with the retained key.' 4}
 }
 

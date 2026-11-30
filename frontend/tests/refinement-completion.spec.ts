@@ -33,9 +33,9 @@ for(const theme of ['light','dark'])for(const width of [375,800,1280,1600])test(
  await page.setViewportSize({width,height:1000});await page.goto('/#session=browser-test-session');await expect(page.locator('html')).toHaveAttribute('data-theme',theme)
  const dashboard=page.getByRole('region',{name:'Dashboard',exact:true})
  await expect(dashboard.locator('.ui-page-title>svg')).toBeVisible()
- await expect(dashboard.getByRole('region',{name:'Access & Risk',exact:true})).toBeVisible()
- await expect(dashboard.getByRole('button',{name:'SAP users',exact:true})).toContainText('2')
- await expect(dashboard.getByRole('button',{name:'Role assignment records',exact:true})).toContainText('7')
+ await expect(dashboard.getByRole('region',{name:'Access Landscape',exact:true})).toBeVisible()
+ await expect(dashboard.locator('[data-metric="users"]')).toContainText('2')
+ await expect(dashboard.locator('[data-metric="assignments"]')).toContainText('7')
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
  await capture(page,info,'dashboard.png')
  await goTo(page,'Users');const region=page.getByRole('region',{name:'Users',exact:true})
@@ -73,7 +73,7 @@ test('inline long-role comparison preserves all validity evidence and swap ident
  for(const text of ['Active assignment','Expired assignment','Future assignment','Unknown validity'])await expect(table.getByText(text,{exact:true}).first()).toBeVisible()
  await expect(table.getByRole('button',{name:`Copy role identifier ${actual}`,exact:true})).toHaveCount(1) // the compared role is shown once; its evidence rows no longer repeat it
  await expect(row).toBeVisible();await expect(page.getByRole('button',{name:'Swap users',exact:true})).toBeVisible();await page.getByRole('button',{name:'Swap users',exact:true}).click()
- await expect(page.getByRole('combobox',{name:'User A',exact:true})).toHaveValue('SYN_B');await expect(page.getByRole('combobox',{name:'User B',exact:true})).toHaveValue('SYN_A')
+ await expect(page.getByRole('combobox',{name:'User A',exact:true})).toHaveValue(/^SYN_B(\s·|$)/);await expect(page.getByRole('combobox',{name:'User B',exact:true})).toHaveValue(/^SYN_A(\s·|$)/)
  await capture(page,info,'inline-evidence.png')
 })
 test('release matrix preserves distinct counts with compact keyboard-accessible cells',{ tag: '@a11y' }, async({page},info)=>{

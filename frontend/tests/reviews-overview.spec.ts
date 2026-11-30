@@ -30,12 +30,15 @@ for (const scheme of ['light', 'dark'] as const) test(`KPI cards reconcile with 
   await page.emulateMedia({ colorScheme: scheme })
   await page.setViewportSize({ width: 1440, height: 1000 })
   await open(page)
+  const kpis = card(page, 'Review key figures')
   const progress = card(page, 'Access Review Progress')
-  await expect(metric(progress, 'Users in scope')).toHaveText('3')
-  await expect(metric(progress, 'Users requiring review')).toHaveText('3')
-  await expect(metric(progress, 'Users with completed reviews')).toHaveText('0')
+  await expect(kpis.locator('[data-metric="users_in_scope"] .ui-kpi-value')).toHaveText('3')
+  await expect(kpis.locator('[data-metric="users_requiring_review"] .ui-kpi-value')).toHaveText('3')
+  await expect(kpis.locator('[data-metric="users_complete"] .ui-kpi-value')).toHaveText('0')
   await expect(page.getByRole('complementary', { name: 'Filters', exact: true })).toBeHidden()  // closed by default
-  for (const name of ['Review Coverage', 'Review Workload', 'Review Decisions', 'Remediation', 'Review Periods']) await expect(card(page, name)).toBeVisible()
+  for (const name of ['Access Review Progress', 'Review Coverage', 'Requires Attention', 'Review Decision Details', 'Remediation', 'Review Periods']) await expect(card(page, name)).toBeVisible()
+  // Review Decision Details starts collapsed by default (REV-01)
+  await expect(card(page, 'Review Decision Details').getByRole('button', { name: 'Review Decision Details', exact: true })).toHaveAttribute('aria-expanded', 'false')
   await expect(card(page, 'Review Periods')).toContainText('Global')
   expect(await noPageOverflow(page)).toBe(true)
   // Integrated left sidebar: no dialog, cards beside it; an exact-username filter scopes every population metric.
@@ -44,9 +47,9 @@ for (const scheme of ['light', 'dark'] as const) test(`KPI cards reconcile with 
   expect((await filters.boundingBox())!.x + (await filters.boundingBox())!.width).toBeLessThanOrEqual((await progress.boundingBox())!.x)
   await filters.getByRole('textbox', { name: 'Exact usernames', exact: true }).fill(names.a)
   await filters.getByRole('button', { name: 'Apply exact usernames', exact: true }).click()
-  await expect(metric(progress, 'Users in scope')).toHaveText('1')
+  await expect(kpis.locator('[data-metric="users_in_scope"] .ui-kpi-value')).toHaveText('1')
   // Drill-down: the Work Queue opens with the same filters and the matching progress tile; its count equals the KPI.
-  await progress.getByRole('button', { name: /^Users requiring review/ }).click()
+  await kpis.getByRole('button', { name: /Users requiring review/ }).click()
   await expect(page).toHaveURL(/#\/reviews\/queue/)
   await expect(queueTile(page, 'Needs review')).toHaveAttribute('aria-pressed', 'true')
   await expect(queueTile(page, 'Needs review')).toContainText('1')
@@ -60,20 +63,21 @@ test('decisions move coverage, workload, decisions and remediation consistently;
   const target = assignments.find(item => item.user === names.b)!
   await decide(request, 'assignment', 'current', [{ key: target.key, user: target.user, ref: target.ref, evidence_version: target.evidence_version }], 'Remove')
   await open(page)
-  const decisions = card(page, 'Review Decisions'), remediation = card(page, 'Remediation'), coverage = card(page, 'Review Coverage')
+  const decisions = card(page, 'Review Decision Details'), remediation = card(page, 'Remediation'), coverage = card(page, 'Review Coverage'), attention = card(page, 'Requires Attention')
+  await decisions.getByRole('button', { name: 'Review Decision Details', exact: true }).click()
   await expect(decisions.getByRole('list', { name: 'Role reviews decisions' }).locator('.info-row').filter({ hasText: 'Removal recommended' }).locator('.info-row-value')).toHaveText('1')
   await expect(metric(remediation, 'Assignments recommended for removal')).toHaveText('1')
   await expect(metric(remediation, 'Awaiting a remediation action')).toHaveText('1')
   await expect(metric(remediation, 'Removals confirmed by SAP evidence')).toHaveText('0')
-  await expect(remediation).toContainText('A recommendation, not proof of removal.')
+  await expect(remediation).toContainText(/recommendation, not proof of removal/i)
   await expect(coverage).toContainText('Role reviews')
-  await expect(metric(card(page, 'Access Review Progress'), 'Users with removal recommendations')).toHaveText('1')
+  await expect(metric(attention, 'Users with removal recommendations')).toHaveText('1')
   await remediation.getByRole('button', { name: /^Awaiting a remediation action/ }).click()
   await expect(page).toHaveURL(/#\/reviews\/remediation/)
   await expect(page.getByRole('button', { name: 'Awaiting action', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
 
-test('organizational progress groups by SAP User Group with distinct totals, sorts, opens the Work Queue per group, and is limited for frozen periods', async ({ page, request }) => {
+test('organizational progress groups by SAP user group with distinct totals, sorts, opens the Work Queue per group, and is limited for frozen periods', async ({ page, request }) => {
   await page.setViewportSize({ width: 1280, height: 1000 })
   const id = await createPeriod(request, uniqueName('Synthetic overview period'))
   await open(page)
@@ -92,7 +96,7 @@ test('organizational progress groups by SAP User Group with distinct totals, sor
   await table.getByRole('button', { name: 'Open the Work Queue for FIN', exact: true }).click()
   await expect(page).toHaveURL(/#\/reviews\/queue/)
   await expect(queueTile(page, 'All users')).toContainText('1')                              // FIN: SYN_A only
-  // A frozen period: SAP User Groups from its evidence; other dimensions are not substituted from current data.
+  // A frozen period: SAP user groups from its evidence; other dimensions are not substituted from current data.
   await openReviews(page)
   await page.getByRole('combobox', { name: 'Review context', exact: true }).selectOption(id)
   await section.getByRole('combobox', { name: 'Group by', exact: true }).selectOption('functional_group')

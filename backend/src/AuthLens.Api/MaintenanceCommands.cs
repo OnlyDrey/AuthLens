@@ -31,7 +31,7 @@ namespace AuthLens.Api;
 /// </list></summary>
 public static class MaintenanceCommands
 {
-    public static readonly string[] Names = ["--server-preflight", "--certificate-info", "--certificate-export-public", "--schema-info", "--inspect-data", "--backup-local", "--backup-verify", "--accounts-code", "--rebase-upload-paths", "--restore", "--adopt-legacy-database", "--fingerprint-data"];
+    public static readonly string[] Names = ["--server-preflight", "--certificate-info", "--certificate-export-public", "--schema-info", "--migrate-database", "--restore-local", "--inspect-data", "--backup-local", "--backup-verify", "--accounts-code", "--rebase-upload-paths", "--restore", "--adopt-legacy-database", "--fingerprint-data"];
 
     public static bool Handles(string[] args) => Names.Any(args.Contains);
 
@@ -76,6 +76,18 @@ public static class MaintenanceCommands
             else if (args.Contains("--fingerprint-data")) result = FingerprintData(data);
             else if (args.Contains("--inspect-data")) result = InspectData(data);
             else if (args.Contains("--schema-info")) result = SchemaInfo(data);
+            else if (args.Contains("--migrate-database"))
+            {
+                if (Names.Count(args.Contains) != 1) throw new InvalidOperationException("--migrate-database must be run as a standalone maintenance operation.");
+                result = MigrateDatabase(data);
+            }
+            else if (args.Contains("--restore-local"))
+            {
+                if (Names.Count(args.Contains) != 1) throw new InvalidOperationException("--restore-local must be run as a standalone maintenance operation.");
+                result = RestoreLocal(data, Value("--restore-local") ?? throw new InvalidOperationException("--restore-local needs the backup archive path."),
+                    Value("--expected-sha256") ?? throw new InvalidOperationException("--restore-local requires --expected-sha256 matching the recorded backup digest."),
+                    DateTimeOffset.UtcNow);
+            }
             else if (Value("--backup-local") is { } folder) result = BackupLocal(data, folder, DateTimeOffset.UtcNow);
             else if (Value("--backup-verify") is { } file) result = BackupVerify(data, file);
             else throw new InvalidOperationException("--backup-local and --backup-verify need a path.");
@@ -264,6 +276,107 @@ public static class MaintenanceCommands
             ["compatible"] = unknown.Count == 0,
         };
     }
+
+    private static void AssertExclusiveAccess(string databasePath)
+    {
+        if (!File.Exists(databasePath)) return;
+        try
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 1 }.ToString());
+            connection.Open();
+            foreach (var sql in new[] { "PRAGMA busy_timeout = 0;", "PRAGMA locking_mode = EXCLUSIVE;", "BEGIN EXCLUSIVE;", "COMMIT;", "PRAGMA wal_checkpoint(TRUNCATE);" })
+            {
+                using var command = connection.CreateCommand();
+                command.CommandTimeout = 1;
+                command.CommandText = sql;
+                command.ExecuteNonQuery();
+            }
+        }
+        catch (SqliteException error) when (error.SqliteErrorCode is 5 or 6)
+        {
+            throw new InvalidOperationException($"Database '{Path.GetFileName(databasePath)}' is currently in use by another process. Stop the AuthLens service before migrating or restoring.");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+        }
+    }
+
+    /// <summary>Controlled offline application of pending EF Core migrations while the service is stopped. Verifies schema compatibility,
+    /// exclusive database access and pre-migration integrity first, runs DatabaseMaintenance.InitializeAsync (including its protected
+    /// migration backup), then re-verifies integrity and confirms zero remaining pending migrations.</summary>
+    public static JsonObject MigrateDatabase(string data)
+    {
+        DatabaseOptions.ValidateLocal(data);
+        data = Path.GetFullPath(data);
+        DatabaseOptions.RefuseUnadoptedLegacy(data);
+        var database = Path.Combine(data, ApplicationBackups.DatabaseEntry);
+        if (!File.Exists(database))
+            throw new InvalidOperationException("Cannot migrate database: authlens.sqlite3 does not exist in the selected data directory.");
+        var before = SchemaInfo(data);
+        if (!(bool)before["compatible"]!)
+            throw new InvalidOperationException("Database migration refused: the database contains migrations unknown to this build (newer schema).");
+        var preIntegrity = DatabaseMaintenance.VerifyFileAsync(database).GetAwaiter().GetResult();
+        if (!preIntegrity.Ok)
+            throw new InvalidOperationException("Pre-migration database integrity check failed; no schema changes were applied: " + string.Join("; ", preIntegrity.Problems.Take(5)));
+        AssertExclusiveAccess(database);
+        var pendingBefore = before["pending"]!.AsArray().Select(n => (string)n!).ToList();
+        var appliedBefore = before["applied"]!.AsArray().Select(n => (string)n!).ToList();
+        if (pendingBefore.Count == 0)
+        {
+            return new JsonObject
+            {
+                ["migrated"] = false,
+                ["already_current"] = true,
+                ["database_exists"] = true,
+                ["applied_before"] = before["applied"]!.DeepClone(),
+                ["applied_after"] = before["applied"]!.DeepClone(),
+                ["applied_migrations"] = new JsonArray(),
+                ["pending"] = new JsonArray(),
+                ["integrity_ok"] = true,
+            };
+        }
+        var options = new DatabaseOptions { DataDirectory = data };
+        var builder = new DbContextOptionsBuilder<AuthLensDb>();
+        options.Configure(builder);
+        var factory = new Microsoft.EntityFrameworkCore.Infrastructure.PooledDbContextFactory<AuthLensDb>(builder.Options);
+        var maintenance = new DatabaseMaintenance(options, factory, Microsoft.Extensions.Logging.Abstractions.NullLogger<DatabaseMaintenance>.Instance);
+        try
+        {
+            maintenance.InitializeAsync(CancellationToken.None).GetAwaiter().GetResult();
+            if (!maintenance.Ready)
+                throw new InvalidOperationException(maintenance.NotReadyReason ?? "Database migration did not reach ready state.");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+        }
+        var after = SchemaInfo(data);
+        var remaining = after["pending"]!.AsArray().Select(n => (string)n!).ToList();
+        if (!(bool)after["compatible"]! || remaining.Count > 0)
+            throw new InvalidOperationException("Database migration verification failed: pending migrations remain after MigrateAsync.");
+        var postIntegrity = DatabaseMaintenance.VerifyFileAsync(database).GetAwaiter().GetResult();
+        SqliteConnection.ClearAllPools();
+        if (!postIntegrity.Ok)
+            throw new InvalidOperationException("Post-migration database integrity check failed: " + string.Join("; ", postIntegrity.Problems.Take(5)));
+        var appliedAfter = after["applied"]!.AsArray().Select(n => (string)n!).ToList();
+        var newlyApplied = appliedAfter.Where(m => !appliedBefore.Contains(m, StringComparer.Ordinal)).ToList();
+        return new JsonObject
+        {
+            ["migrated"] = true,
+            ["already_current"] = false,
+            ["database_exists"] = true,
+            ["applied_before"] = before["applied"]!.DeepClone(),
+            ["applied_after"] = after["applied"]!.DeepClone(),
+            ["applied_migrations"] = new JsonArray([.. newlyApplied.Select(m => (JsonNode?)m)]),
+            ["pending"] = new JsonArray(),
+            ["integrity_ok"] = true,
+        };
+    }
+
+    /// <summary>Offline verified restoration from a pre-deployment SLBAK3 backup during transactional rollback.</summary>
+    public static JsonObject RestoreLocal(string data, string archive, string expectedSha256, DateTimeOffset now) =>
+        ApplicationBackups.RestoreLocal(data, archive, expectedSha256, KnownMigrations(), now);
 
     /// <summary>Inspect a private scratch copy, including WAL, without opening any source database in SQLite.
     /// A changing source is refused; the final authoritative inspection is repeated after service shutdown.</summary>

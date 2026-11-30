@@ -28,5 +28,5 @@ approve a restricted firewall rule. Certificate trust is never installed automat
 replacement and network configuration changes are supported transactions (Service Manager and `Deploy-AuthLens.ps1`); custom credential
 provisioning and optional test-data removal remain incomplete. CLI offline repair can publish verified replacement components while retaining damaged payloads;
 owned-rule updates/removal/recovery now verify the native definition and preserve administrator changes. Server uninstall verifies recovery and removes owned service/rules while preserving all persistent data. Native lifecycle/recovery acceptance is still pending.
-Both refuse updates with pending schema changes and preserve recovery artifacts. See
+Both support routine schema-changing upgrades (such as `20261129110000_ReportTemplates`) via controlled service stop / idle check, verified quiesced pre-migration encrypted backup, offline schema migration (`--migrate-database`), and automatic transactional rollback restoring both previous binaries and the pre-migration database (`--restore-local`) on failure, while continuing to refuse downgrades, unknown newer schemas, offline repair across pending migrations, or missing backup/recovery prerequisites. See
 [installer transactions and acceptance limits](WINDOWS_DEPLOYMENT.md#manual-installer-transaction) before any installation.

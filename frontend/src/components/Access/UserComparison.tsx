@@ -1,3 +1,4 @@
+import { usePageSize } from '@/lib/pageSize'
 import { MultiSelectFilter } from '@/components/Shared/MultiSelectFilter'
 import { Popover } from '@/components/Shared/Popover'
 import { announceExport } from '@/lib/exportNotice'
@@ -7,6 +8,7 @@ import { AssignmentStatus } from '@/components/Shared/InvestigationNavigation'
 import { FilterChip } from '@/components/Shared/FilterChip'
 import { Button, IconButton } from '@/components/Shared/Button'
 import { SAPUserSelector } from '@/components/Shared/SAPUserSelector'
+import { FIELD } from '@/lib/fieldLabels'
 import {OrganizationFilter} from '@/components/Shared/OrganizationFilter'
 import { RoleIdentifier } from '@/components/Shared/RoleIdentifier'
 import { RoleModuleBadge } from '@/components/Shared/RoleModuleBadge'
@@ -35,7 +37,7 @@ import { Select } from '@/components/Shared/Select'
 import { AccountStatus } from '@/components/Shared/AccountStatus'
 import { SavedFilters } from '@/components/Shared/SavedFilters'
 import { formatDate } from '@/lib/dateFormat'
-import { inputClass, Pagination, QueryState } from './Shared'
+import { inputClass, PageSizeControl, Pagination, QueryState } from './Shared'
 import { downloadFile } from '@/api/sod'
 interface Row {
   identifier: string
@@ -60,15 +62,21 @@ interface Result extends Page<Row> {
 function UserSelector({
   label,
   value,
+  selectedUser,
   other,
   onChange,
+  sapUserGroups,
   functionalGroups,
+  managers,
 }: {
   label: string
   value: string
+  selectedUser?: UserRow
   other: string
-  onChange: (s: string) => void
-  functionalGroups:string[]
+  onChange: (s: string, row?: UserRow) => void
+  sapUserGroups: string[]
+  functionalGroups: string[]
+  managers: string[]
 }) {
   const [search, setSearch] = useState(''),
     [term, setTerm] = useState('')
@@ -77,9 +85,15 @@ function UserSelector({
     return () => clearTimeout(timer)
   }, [search])
   const result = useQuery({
-    queryKey: ['compare-users', term, functionalGroups],
+    queryKey: ['compare-users', term, sapUserGroups, functionalGroups, managers],
     queryFn: () =>
-      accessQuery<Page<UserRow>>('users', { search: term, functional_groups:functionalGroups, limit: 25 }),
+      accessQuery<Page<UserRow>>('users', {
+        search: term,
+        groups: sapUserGroups,
+        functional_groups: functionalGroups,
+        managers,
+        limit: 25,
+      }),
   })
   const rows =
     search === term
@@ -92,9 +106,10 @@ function UserSelector({
       <SAPUserSelector
         label={label}
         value={value}
+        selectedUser={selectedUser}
         options={rows}
         onSearch={setSearch}
-        onChange={onChange}
+        onChange={(username) => onChange(username, rows.find((u) => u.username === username))}
         loading={result.isFetching || search !== term}
         hasMore={(result.data?.total || 0) > 25}
       />
@@ -185,7 +200,7 @@ function EvidenceCell({
                 {e.role_name!==row.identifier&&<><RoleModuleBadge catalogueRoles={e.match_status==='exact'||e.match_status==='wildcard'?e.catalogue_roles:undefined}/>
                 <RoleIdentifier value={e.role_name} onOpen={e.catalogue_roles.length===1&&['exact','wildcard'].includes(e.match_status)?()=>onRole(e.catalogue_roles[0]):undefined} openLabel={`Open catalogue details for ${e.role_name}`}/></>}
                 <div className="assignment-status-control"><Popover label={`Assignment validity for ${e.role_name}`} trigger={<AssignmentStatus value={e.status}/>}><dl className="ui-metadata-list"><div><dt>Valid from</dt><dd>{formatDate(e.valid_from)}</dd></div><div><dt>Valid to</dt><dd>{formatDate(e.valid_to)}</dd></div><div><dt>Evaluated assignment status</dt><dd><AssignmentStatus value={e.status}/></dd></div></dl></Popover></div>
-                <p className="ui-description whitespace-nowrap">SAP User Group: {e.user_group || 'Unknown'}</p>
+                <p className="ui-description whitespace-nowrap">SAP user group: {e.user_group || 'Unknown'}</p>
 
               </div>
             ),
@@ -226,7 +241,33 @@ export function UserComparison({
   onRole: (s: string) => void
   onTransaction: (s: string) => void
 }) {
-  const [functionalGroups,setFunctionalGroups]=useState<string[]>([])
+  const [sapUserGroups, setSapUserGroups] = useState<string[]>([])
+  const [functionalGroups, setFunctionalGroups] = useState<string[]>([])
+  const [managers, setManagers] = useState<string[]>([])
+  const [rememberedUsers, setRememberedUsers] = useState<Record<string, UserRow>>({})
+  const selectionPool = useQuery({
+    queryKey: ['compare-users', '', sapUserGroups, functionalGroups, managers],
+    queryFn: () =>
+      accessQuery<Page<UserRow>>('users', {
+        search: '',
+        groups: sapUserGroups,
+        functional_groups: functionalGroups,
+        managers,
+        limit: 25,
+      }),
+    staleTime: 15_000,
+  })
+  const sapUserGroupOptions = selectionPool.data?.groups ?? []
+  const hasSelectionFilters = sapUserGroups.length > 0 || functionalGroups.length > 0 || managers.length > 0
+  const clearSelectionFilters = () => {
+    setSapUserGroups([])
+    setFunctionalGroups([])
+    setManagers([])
+  }
+  const selectSide = (setter: (value: string) => void) => (username: string, row?: UserRow) => {
+    if (row) setRememberedUsers((previous) => ({ ...previous, [row.username]: row }))
+    setter(username)
+  }
   const [a, setA] = useState(initialUser || context?.a || ''),
     [b, setB] = useState(context?.b || ''),
     [validity, setValidity] = useState(context?.validity || 'active'),
@@ -315,11 +356,12 @@ export function UserComparison({
     },
     [],
   )
-  useEffect(() => setOffset(0), [key])
+  const [pageSize, storePageSize] = usePageSize('compare-users') // TBL-03
+  useEffect(() => setOffset(0), [key, pageSize])
   const result = useQuery({
-    queryKey: ['user-comparison', key, offset],
+    queryKey: ['user-comparison', key, offset, pageSize],
     queryFn: () =>
-      apiRequest<Result>(`/api/user-comparison?${params}&offset=${offset}`),
+      apiRequest<Result>(`/api/user-comparison?${params}&offset=${offset}&limit=${pageSize}`),
     enabled: !!a && !!b && a !== b,
   })
   const data = result.data
@@ -375,10 +417,45 @@ export function UserComparison({
         access; account status and lock state are separate.
       </EvidenceDisclosure>
       <div className="comparison-user-panels">
-        <div className="col-span-full"><FormField label="Functional Group"><OrganizationFilter kind="functional_group" values={functionalGroups} onChange={setFunctionalGroups}/></FormField><p className="ui-description">Narrows user-selection choices only. The two explicitly selected accounts and their complete comparison and exports remain unchanged.</p></div>
+        <div className="col-span-full grid min-w-0 gap-2" role="group" aria-label="User selection filters">
+          <div className="grid min-w-0 grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <FormField label={FIELD.sapUserGroup}>
+              <MultiSelectFilter
+                label={FIELD.sapUserGroup}
+                values={sapUserGroups}
+                options={sapUserGroupOptions}
+                onChange={setSapUserGroups}
+                maxSelected={50}
+                loading={selectionPool.isFetching && !selectionPool.data}
+                placeholder={sapUserGroupOptions.length ? 'All groups · type to search' : 'No SAP user groups available'}
+              />
+            </FormField>
+            <FormField label={FIELD.functionalGroup}>
+              <OrganizationFilter kind="functional_group" values={functionalGroups} onChange={setFunctionalGroups} hideEmptyNote />
+            </FormField>
+            <FormField label={FIELD.manager}>
+              <OrganizationFilter kind="manager" values={managers} onChange={setManagers} hideEmptyNote />
+            </FormField>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="ui-description">
+              Narrows user-selection choices only (filters combine with AND). The two explicitly selected accounts and their complete comparison and exports remain unchanged.
+            </p>
+            {hasSelectionFilters && (
+              <Button size="compact" variant="ghost" onClick={clearSelectionFilters}>
+                Clear selection filters
+              </Button>
+            )}
+          </div>
+          {hasSelectionFilters && selectionPool.data && !selectionPool.isFetching && selectionPool.data.total === 0 && (
+            <p className="ui-description" role="status">
+              No SAP users match the active selection filters. Selected accounts remain unchanged.
+            </p>
+          )}
+        </div>
         {[
-          { label: 'User A', value: a, other: b, change: setA },
-          { label: 'User B', value: b, other: a, change: setB },
+          { label: 'User A', value: a, other: b, change: selectSide(setA) },
+          { label: 'User B', value: b, other: a, change: selectSide(setB) },
         ].map((side, index) => {
           const user = data?.users[index]
           return (
@@ -388,9 +465,12 @@ export function UserComparison({
                   <UserSelector
                     label={side.label}
                     value={side.value}
+                    selectedUser={user ?? (side.value ? rememberedUsers[side.value] : undefined)}
                     other={side.other}
                     onChange={side.change}
+                    sapUserGroups={sapUserGroups}
                     functionalGroups={functionalGroups}
+                    managers={managers}
                   />
                 </div>
                 {user && (
@@ -427,8 +507,9 @@ export function UserComparison({
           )
         })}
       </div>
-      <FilterLayout label="Filters" activeCount={[validity !== 'active', kind !== 'roles', search, areas.length > 0, difference].filter(Boolean).length} onClear={clear}
+      <FilterLayout workspace="compare-users" label="Filters" activeCount={[validity !== 'active', kind !== 'roles', search, areas.length > 0, difference].filter(Boolean).length} onClear={clear}
         clearDisabled={validity === 'active' && kind === 'roles' && !search && !areas.length && !difference && sort === 'identifier' && !descending}
+        utility={<SavedFilters showClear={false} view="comparison" state={state} apply={apply} clear={clear} />}
         toolbar={<PageToolbar>
           <SortControl label="Sort comparison" value={sort} descending={descending} onChange={setSort} onDescending={setDescending}
             options={[{ value: 'identifier', label: 'Role / transaction' }, { value: 'difference', label: 'Difference' }, { value: 'a', label: 'User A evidence count' }, { value: 'b', label: 'User B evidence count' }]} />
@@ -438,9 +519,6 @@ export function UserComparison({
           </Button>
         </PageToolbar>}
         sidebar={<div className="grid min-w-0 gap-3" role="search" aria-label="Comparison filters">
-          <FilterSection title="Saved Filters">
-            <SavedFilters showClear={false} view="comparison" state={state} apply={apply} clear={clear} />
-          </FilterSection>
           <FilterSection title="Search">
             <SearchInput className={inputClass} aria-label={kind === 'roles' ? 'Search comparison roles' : 'Search comparison transactions'} placeholder="Search" value={search} maxLength={256} onChange={(e) => setSearch(e.target.value)} onClear={() => setSearch('')} />
           </FilterSection>
@@ -545,6 +623,7 @@ export function UserComparison({
             </p>
           )}
           <DataTable
+            toolbar={<PageSizeControl label="Comparison pages" limit={pageSize} onPageSize={storePageSize} />}
             caption="User comparison evidence"
             tableClassName="comparison-table"
             regionLabel="Scrollable comparison evidence"
@@ -599,7 +678,8 @@ export function UserComparison({
             label="Comparison pages"
             offset={offset}
             total={data.total}
-            limit={25}
+            limit={pageSize}
+            alwaysShow
             onChange={setOffset}
           />
         </>

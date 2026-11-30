@@ -14,6 +14,7 @@ initialize an empty database over a recovery failure or adopt a different instal
 | `ReviewDecisions` | Append-only review decisions with the users revision they were made against and a SHA-256 hash chained to the previous row | Unique `Hash`; FK to dataset (restrict) |
 | `ReviewInvalidations` | Append-only: an assignment key disappeared in an activated revision | FK to dataset (restrict) |
 | `Backups` | Backup catalogue: kind (automatic, manual, migration), file, SHA-256, size, admin confirmation, deletion | Index `(Kind, CreatedUtc)` |
+| `ReportTemplates` | Named personal and administrator-managed shared report templates (`20261129110000_ReportTemplates`): scope, owner ID, report ID, dataset, name, description, schema version, config JSON, audit timestamps/actors | Unique `(Scope, OwnerId, ReportId, NameKey)`; personal templates isolated by `OwnerId`, shared templates managed by administrators |
 
 ## Invariants enforced by the database (not only by code)
 
@@ -68,6 +69,7 @@ type check]
 - Database with migrations unknown to this build (written by a newer version): left byte-for-byte unchanged, readiness reports not ready,
   no backup is written. [T]
 - After initialization `PRAGMA integrity_check` and `PRAGMA foreign_key_check` must pass, otherwise the service stays not ready.
+- **Installer schema-changing upgrades:** Server and Desktop upgrades with pending supported migrations run offline `AuthLens.Api.exe --migrate-database --data-dir <dir>` after controlled shutdown/idle verification and a verified quiesced SLBAK3 pre-migration backup (`quiesced: true`). If migration, activation, startup or readiness fails, rollback uses `AuthLens.Api.exe --restore-local <archive> --expected-sha256 <sha> --data-dir <dir>` to atomically preserve the failed database and all SQLite sidecars (`-wal`, `-shm`, `-journal`) under `data/restore/rollback-<id>/failed-upgrade/`, restore the verified pre-migration database, clean empty sidecars and prove integrity + migration-history equality before starting the previous binary. [T]
 
 ## Backups and retention
 

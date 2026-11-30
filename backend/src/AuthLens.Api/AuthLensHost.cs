@@ -22,6 +22,7 @@ public static class AuthLensHost
         var restored = ApplicationBackups.ApplyPending(settings.DataDirectory, DateTimeOffset.UtcNow);
         DatabaseOptions.RefuseUnadoptedLegacy(settings.DataDirectory);   // never start beside an unconverted SAP Lens database
         var ui = UiAssets.Create();
+        var uiBuild = new UiBuildInfo(UiAssets.EntryAsset(ui));
         var tls = PrepareCertificate(settings);
         // Content root is the application directory (never the current working directory); no file is read from it at runtime.
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = args ?? [], ContentRootPath = AppContext.BaseDirectory });
@@ -48,6 +49,7 @@ public static class AuthLensHost
         builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(15));
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower);
         builder.Services.AddSingleton(settings);
+        builder.Services.AddSingleton(uiBuild);
         builder.Services.AddAuthLensCore(new DatabaseOptions { DataDirectory = settings.DataDirectory }, new WorkerOptions { Enabled = settings.WorkerEnabled });
         builder.Services.AddSingleton<SessionStore>();
         builder.Services.AddSingleton<V1Settings>();
@@ -99,10 +101,34 @@ public static class AuthLensHost
         app.UseExceptionHandler();
         app.UseMiddleware<RequestBoundary>();
         app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = ui });
-        app.UseStaticFiles(new StaticFileOptions { FileProvider = ui, OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "no-cache" });
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = ui,
+            OnPrepareResponse = c =>
+            {
+                // HTML entry documents must never be stored in browser/proxy/bfcache across an in-place Server upgrade (RPT-02):
+                // stale index.html maps routes to obsolete hashed JS chunks and breaks report catalogs and tabs.
+                if (c.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+                {
+                    c.Context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+                    c.Context.Response.Headers.Pragma = "no-cache";
+                }
+                else
+                {
+                    c.Context.Response.Headers.CacheControl = "no-cache";
+                }
+            },
+        });
         app.MapOpenApi("/openapi/{documentName}.json");
         // Product identity of this host (the embedded React build's v1 identity file is not served; see UiAssets).
-        app.MapGet("/" + UiAssets.ProductIdentityFile, () => Results.Content(ProductIdentity.ToJson().ToJsonString(), "application/json"));
+        app.MapGet("/" + UiAssets.ProductIdentityFile, (HttpContext http) =>
+        {
+            http.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+            http.Response.Headers.Pragma = "no-cache";
+            var doc = ProductIdentity.ToJson();
+            doc["ui_asset"] = uiBuild.EntryAsset;
+            return Results.Content(doc.ToJsonString(), "application/json");
+        });
         Endpoints.Map(app);
         V1Compatibility.Map(app);
         MapSession(app, settings);

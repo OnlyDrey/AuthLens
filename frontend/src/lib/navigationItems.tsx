@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Activity, Archive, ArrowRightLeft, CalendarRange, ClipboardCheck, FileCheck2, FileSpreadsheet, FileText, GitCompare, Grid3x3, LayoutDashboard, ListChecks, Search, ShieldCheck, Users, Wrench } from 'lucide-react'
+import { Activity, Archive, ArrowRightLeft, Bookmark, CalendarRange, ClipboardCheck, FileCheck2, FileSpreadsheet, FileText, GitCompare, Grid3x3, LayoutDashboard, ListChecks, Search, ShieldCheck, Users, Wrench } from 'lucide-react'
 import type { ReportsView, ReviewsView, SodView } from '@/hooks/useViewHistory'
 
 /** One definition of the pages inside a module, shared by the main-navigation submenu and the secondary navigation, so labels, icons and order never diverge. */
@@ -29,10 +29,11 @@ export const REVIEWS_VIEWS: { value: Exclude<ReviewsView, 'reports'>; label: str
 ]
 /** The Reviews pages available with the current feature switches: SoD access-review pages only while SoD is enabled. */
 export const availableReviewsViews = (sodEnabled: boolean) => REVIEWS_VIEWS.filter(view => sodEnabled || !view.sod)
-/** Reports pages (NAV-4), in the approved order. Which pages an account sees comes from the report availability endpoint. */
+/** Reports pages (RPT-01 / NAV-4), in the approved order. Which pages an account sees comes from the report availability endpoint. */
 export const REPORTS_NAVIGATION: { value: ReportsView; label: string; icon: ReactNode }[] = [
   { value: 'review', label: 'Review Reports', icon: <FileText size={16} aria-hidden="true" /> },
   { value: 'access', label: 'Access Reports', icon: <FileSpreadsheet size={16} aria-hidden="true" /> },
   { value: 'sod', label: 'SoD Reports', icon: <ShieldCheck size={16} aria-hidden="true" /> },
   { value: 'evidence', label: 'Evidence', icon: <Archive size={16} aria-hidden="true" /> },
+  { value: 'templates', label: 'Saved Templates', icon: <Bookmark size={16} aria-hidden="true" /> },
 ]

@@ -57,20 +57,21 @@ public sealed class ReportsTests : IAsyncLifetime
     public async Task Availability_is_per_report_and_does_not_depend_on_the_SoD_module()
     {
         var page = JsonNode.Parse(await _client.GetStringAsync("/api/reports/availability"))!;
-        // SoD is off in a fresh installation: SoD reports are not offered, the account and access reports are.
+        // SoD is off in a fresh installation: SoD and SoD-backed Review reports are not offered,
+        // while Access Reports and Saved Templates remain available.
         Assert.False((bool)page["sod_enabled"]!);
-        Assert.Equal(["review", "access"], page["pages"]!.AsArray().Select(p => (string)p!).ToArray());
+        Assert.Equal(["access", "templates"], page["pages"]!.AsArray().Select(p => (string)p!).ToArray());
         var reports = page["reports"]!.AsArray().ToDictionary(r => (string)r!["id"]!, r => r!);
-        Assert.DoesNotContain("formal_review", reports.Keys);
-        Assert.DoesNotContain("risk_matrix", reports.Keys);
-        Assert.True((bool)reports["account_review"]["available"]!);
-        Assert.True((bool)reports["compare_users"]["available"]!);
-        Assert.False((bool)reports["position_changes"]["available"]!); // listed with its reason: no Employee Directory import
-        Assert.Contains("Employee Directory", (string)reports["position_changes"]["reason"]!);
-        Assert.Equal("username", (string)reports["account_review"]["columns"]![0]!["key"]!);
-        Assert.True((bool)reports["account_review"]["columns"]![0]!["required"]!);
-        // The User Directory report offers the columns its endpoint validates (preview and the #35 export scope use the same rows)
-        Assert.Contains(reports["user_directory"]["columns"]!.AsArray(), c => (string)c!["key"]! == "matched");
+        Assert.DoesNotContain("formal_access_review", reports.Keys);
+        Assert.DoesNotContain("access_remediation", reports.Keys);
+        Assert.DoesNotContain("sod_matrix", reports.Keys);
+        Assert.True((bool)reports["user_access_profile"]["available"]!);
+        Assert.True((bool)reports["release_access"]["available"]!);
+        // User Access Profile offers the Role Assignments columns validated by the access export engine.
+        var roleAssignments = reports["user_access_profile"]["datasets"]!.AsArray().First(d => (string)d!["id"]! == "role_assignments")!;
+        Assert.Equal("username", (string)roleAssignments["columns"]![0]!["key"]!);
+        Assert.True((bool)roleAssignments["columns"]![0]!["required"]!);
+        Assert.Contains(roleAssignments["columns"]!.AsArray(), c => (string)c!["key"]! == "matched");
     }
 
     [Fact]

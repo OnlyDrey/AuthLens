@@ -386,10 +386,15 @@ function Get-ALServerSetupPlan($Resolved,[string]$Package='',[ValidateSet('Auto'
     }
     if($kind -eq 'fresh installation' -and $config.ServiceAccount -ine ('NT SERVICE\'+$config.ServiceName)){Stop-AL 'Fresh Setup supports the virtual service account only. Password-bearing and gMSA provisioning require a separate validated service-logon procedure.'}
     $tlsInfo=$null
+    $pendingMigrations=@()
+    $upgradeKind=if($Operation -eq 'Repair'){'repair'}elseif($kind -eq 'fresh installation'){'fresh'}else{'binary_only'}
+    $schemaSummary=if($kind -eq 'fresh installation'){'New database will be initialized on first start.'}else{'Database schema is up to date (no pending migrations).'}
     if($Package){
         $network=Invoke-ALMaintenance (Join-AL $Package 'server/AuthLens.Api.exe') (@('--server-preflight')+@(Get-ALServiceArguments $config))
         if(-not $network.validated -or -not $network.read_only){Stop-AL 'The packaged Server did not prove read-only network/TLS configuration validation.'}
         if($network.version -cne $manifest.version -or $network.source_sha -cne $manifest.source_sha){Stop-AL 'Verified manifest and Server preflight runtime identity disagree; no installation was provisioned.'}
+        if($network.PSObject.Properties['schema'] -and $network.schema -and $network.schema.PSObject.Properties['compatible'] -and -not $network.schema.compatible){Stop-AL 'The data directory was written by a newer AuthLens build; upgrade or downgrade is refused.'}
+        if($network.PSObject.Properties['schema'] -and $network.schema -and $network.schema.PSObject.Properties['pending']){$pendingMigrations=@($network.schema.pending)}
         # WP20: the certificate the review page shows, validated by the packaged host against the final network settings (endpoint identities).
         if($network.PSObject.Properties['certificate']){$tlsInfo=$network.certificate}
         $previous=Get-ALLink (Get-ALCurrentLink $config)
@@ -397,23 +402,27 @@ function Get-ALServerSetupPlan($Resolved,[string]$Package='',[ValidateSet('Auto'
             $old=Get-Content -LiteralPath (Join-AL $previous 'build-manifest.json') -Raw | ConvertFrom-Json
             if($Operation -eq 'Repair' -and ($old.source_sha -ne $manifest.source_sha -or (Compare-ALProductVersion $manifest.version $old.version) -ne 0)){Stop-AL 'Repair requires the identical verified product/build; use Upgrade for a different build.'}
             Assert-ALInstallerUpgradeIdentity $old $manifest
-            if(@($network.schema.pending).Count){Stop-AL 'Installer preflight cannot prove binary rollback across pending schema changes; use a separately approved migration/recovery procedure.'}
+            if($Operation -eq 'Repair' -and $pendingMigrations.Count -gt 0){Stop-AL 'Offline repair requires an up-to-date schema with no pending migrations; use Upgrade for schema changes.'}
             $oldSchema=Invoke-ALMaintenance (Join-AL $previous 'server/AuthLens.Api.exe') @('--schema-info','--data-dir',$config.DataDirectory)
             if(-not $oldSchema.compatible){Stop-AL 'The previous release cannot open the current schema; repair/upgrade rollback is not safe.'}
+            if($pendingMigrations.Count -gt 0){
+                $upgradeKind='schema_migration'
+                $schemaSummary='Pending database schema migration(s): '+($pendingMigrations -join ', ')+' (verified quiesced pre-migration backup and transactional rollback enabled).'
+            }
         }
         $payloadFiles=@(Get-ALTreeFiles $Package)
         $stageName=Get-ALReleaseName $Package $manifest
         $staging=Join-AL (Join-AL (Join-AL (Join-AL (Join-AL $config.Root 'app') 'setup') $stageName) 'payload') $stageName
         $packagePath=[IO.Path]::GetFullPath($Package).TrimEnd('\','/')
         foreach($file in $payloadFiles){if((Join-AL $staging $file.FullName.Substring($packagePath.Length+1)).Length -ge 248){Stop-AL 'Staged payload exceeds the supported Windows PowerShell path length. Choose a shorter dedicated root; no file was moved.'}}
-        $storage=Get-ALInstallerStoragePlan $config $Package $payloadFiles $manifest $Operation
+        $storage=Get-ALInstallerStoragePlan $config $Package $payloadFiles $manifest $Operation $pendingMigrations.Count
         if(-not $storage.sufficient){
             # The literal refusal stays the public message; the computed breakdown (numbers, volume roots and category names only) travels with it.
             try{Stop-AL 'Insufficient free storage for immutable staging/publication and a verified backup; nothing was provisioned.'}
             catch{$_.Exception.Data['AuthLensStorage']=$storage;throw}
         }
     }
-    [pscustomobject]@{schema=1;operation_id=[guid]::NewGuid().ToString('N');operation=$(if($Operation-eq 'Repair'){'repair'}else{$kind});read_only=$true;package_network_database_verified=[bool]$Package;root=$config.Root;program_directory=$Resolved.ProgramDirectory;config_file=$config.ConfigFile;config_sha256=$Resolved.ConfigSha256;data_directory=$config.DataDirectory;backup_directory=$config.BackupRoot;listen_address=$config.ListenAddress;port=$config.Port;service_name=$config.ServiceName;service_account=$config.ServiceAccount;certificate=$config.CertificatePath;allowed_hosts=@($config.AllowedHosts);proxy_hosts=@($config.ProxyHosts);trusted_proxies=@($config.TrustedProxies);firewall='unchanged; no automatic rule creation';access_mode=$access.access_mode;certificate_subject=$(if($tlsInfo){$tlsInfo.subject}else{''});certificate_issuer=$(if($tlsInfo){$tlsInfo.issuer}else{''});certificate_expires=$(if($tlsInfo){$tlsInfo.not_after_utc}else{''});certificate_thumbprint=$(if($tlsInfo){$tlsInfo.thumbprint_sha256}else{''});certificate_self_signed=$(if($tlsInfo){[string][bool]$tlsInfo.self_signed}else{''});certificate_identities=$(if($tlsInfo){@($tlsInfo.required_identities|ForEach-Object{$_.identity})}else{@()});network_access=$access.network_access;version=$(if($manifest){$manifest.version}else{''});source_sha=$(if($manifest){$manifest.source_sha}else{''});storage=$(if($Package){$storage}else{$null});storage_summary=$(if($Package){$storage.summary}else{''});limitations=@('Service-identity key access, encrypted backup verification and final Windows TLS/readiness are mandatory transaction checks.','Custom-account provisioning, automatic firewall changes, destructive uninstall and legacy restore remain separate explicit operations.')}
+    [pscustomobject]@{schema=1;operation_id=[guid]::NewGuid().ToString('N');operation=$(if($Operation-eq 'Repair'){'repair'}else{$kind});upgrade_kind=$upgradeKind;pending_migrations=$pendingMigrations;pending_migration_count=$pendingMigrations.Count;schema_summary=$schemaSummary;read_only=$true;package_network_database_verified=[bool]$Package;root=$config.Root;program_directory=$Resolved.ProgramDirectory;config_file=$config.ConfigFile;config_sha256=$Resolved.ConfigSha256;data_directory=$config.DataDirectory;backup_directory=$config.BackupRoot;listen_address=$config.ListenAddress;port=$config.Port;service_name=$config.ServiceName;service_account=$config.ServiceAccount;certificate=$config.CertificatePath;allowed_hosts=@($config.AllowedHosts);proxy_hosts=@($config.ProxyHosts);trusted_proxies=@($config.TrustedProxies);firewall='unchanged; no automatic rule creation';access_mode=$access.access_mode;certificate_subject=$(if($tlsInfo){$tlsInfo.subject}else{''});certificate_issuer=$(if($tlsInfo){$tlsInfo.issuer}else{''});certificate_expires=$(if($tlsInfo){$tlsInfo.not_after_utc}else{''});certificate_thumbprint=$(if($tlsInfo){$tlsInfo.thumbprint_sha256}else{''});certificate_self_signed=$(if($tlsInfo){[string][bool]$tlsInfo.self_signed}else{''});certificate_identities=$(if($tlsInfo){@($tlsInfo.required_identities|ForEach-Object{$_.identity})}else{@()});network_access=$access.network_access;version=$(if($manifest){$manifest.version}else{''});source_sha=$(if($manifest){$manifest.source_sha}else{''});storage=$(if($Package){$storage}else{$null});storage_summary=$(if($Package){$storage.summary}else{''});limitations=@('Service-identity key access, encrypted backup verification and final Windows TLS/readiness are mandatory transaction checks.','Custom-account provisioning, automatic firewall changes, destructive uninstall and legacy restore remain separate explicit operations.')}
 }
 
 function Get-ALInstallerFreeBytes([string]$Drive){([IO.DriveInfo]::new($Drive)).AvailableFreeSpace}
@@ -436,7 +445,7 @@ function Format-ALBytes([long]$Bytes){
 # other, so a volume reserves its persistent items plus the larger of the two phases, never their sum. Every affected volume keeps a fixed
 # 256 MB safety margin (previously 64 MB per reservation, 192 MB on a single-volume installation). Read-only: nothing is created or deleted.
 $script:StorageMarginBytes=[long]256MB
-function Get-ALInstallerStoragePlan($Config,[string]$Package,[object[]]$PayloadFiles,$Manifest,[string]$Operation='Auto') {
+function Get-ALInstallerStoragePlan($Config,[string]$Package,[object[]]$PayloadFiles,$Manifest,[string]$Operation='Auto',[int]$PendingMigrationsCount=0) {
     $packagePath=[IO.Path]::GetFullPath($Package).TrimEnd('\','/')
     $name=Get-ALReleaseName $packagePath $Manifest
     $staging=[IO.Path]::GetFullPath((Join-AL (Join-AL (Join-AL (Join-AL (Join-AL $Config.Root 'app') 'setup') $name) 'payload') $name)).TrimEnd('\','/')
@@ -462,6 +471,10 @@ function Get-ALInstallerStoragePlan($Config,[string]$Package,[object[]]$PayloadF
         [pscustomobject]@{category='backup_work';location='data';volume=(& $drive $Config.DataDirectory);phase='backup_write';bytes=[long]($source+$archive)},
         [pscustomobject]@{category='backup_archive';location='backups';volume=(& $drive $Config.BackupRoot);phase='backup_write_and_verification';bytes=[long]$archive},
         [pscustomobject]@{category='verification_extract';location='temporary';volume=(& $drive ([IO.Path]::GetTempPath()));phase='verification';bytes=[long]($archive+$source)})
+    if($PendingMigrationsCount -gt 0 -and $source -gt 0){
+        # Reserve room on the data volume for the internal migration backup and any rollback snapshot preservation.
+        $items+=@([pscustomobject]@{category='migration_workspace';location='data';volume=(& $drive $Config.DataDirectory);phase='persistent';bytes=[long]$source})
+    }
     $volumes=foreach($volume in @($items|ForEach-Object volume|Select-Object -Unique)){
         $here=@($items|Where-Object volume -eq $volume)
         $sum={param($Phases) [long](@($here|Where-Object{$_.phase -in $Phases}|ForEach-Object bytes)|Measure-Object -Sum).Sum}
@@ -503,7 +516,7 @@ function Get-ALServerInstallationState($Resolved,[string]$Package='',[string]$Me
     $state='unknown_or_ambiguous';$actions=@('inspect_evidence');$reason='Ownership or transaction prerequisites need review.'
     if($journalExists){
         $journal=Read-ALJournal $config
-        if($journal -and $journal.phase -in @('stopping','switched','starting','verifying','manual_recovery_required')){
+        if($journal -and $journal.phase -in $script:CriticalPhases){
             $state='interrupted_deployment';$actions=@('inspect_evidence','recover');$reason='An actual nonterminal or manual-recovery journal exists; program cleanup is unavailable.'
         }elseif($service.Exists -and (Test-ALServiceBinary $service.PathName $config)){
             $state='owned_installation';$reason='Owned service with terminal deployment evidence; readiness and package identity still require validation.'
@@ -620,7 +633,7 @@ function Get-ALInstallerLegacyPresence([switch]$ServicesOnly){
 function Write-ALServerSetupPlan([string]$Path,$Plan) {
     # GUI uses a private INI bridge; automation consumes the same JSON plan on stdout.
     $lines=@('[AuthLens]')
-    foreach($name in @('operation_id','operation','root','program_directory','config_file','config_sha256','data_directory','backup_directory','listen_address','port','service_name','service_account','certificate','allowed_hosts','proxy_hosts','trusted_proxies','access_mode','network_access','interfaces','wildcard_supported','certificate_subject','certificate_issuer','certificate_expires','certificate_thumbprint','certificate_self_signed','certificate_identities','storage_summary')){
+    foreach($name in @('operation_id','operation','upgrade_kind','pending_migrations','pending_migration_count','schema_summary','root','program_directory','config_file','config_sha256','data_directory','backup_directory','listen_address','port','service_name','service_account','certificate','allowed_hosts','proxy_hosts','trusted_proxies','access_mode','network_access','interfaces','wildcard_supported','certificate_subject','certificate_issuer','certificate_expires','certificate_thumbprint','certificate_self_signed','certificate_identities','storage_summary')){
         $value=if($Plan.PSObject.Properties[$name]){@($Plan.$name) -join ', '}else{''}
         if($value.IndexOfAny([char[]]"`r`n`0") -ge 0){Stop-AL 'Setup plan contains invalid line delimiters.'}
         $lines+=($name+'='+$value)
@@ -1266,7 +1279,18 @@ function Assert-ALInstalledDesktop([string]$Root) {
 function Restore-ALInstallerDesktop([string]$Root, [string]$Data, [string]$JournalPath, $Journal, [string]$MaintenanceExe) {
     Assert-ALDesktopIdle $Data
     $schema = Invoke-ALMaintenance $MaintenanceExe @('--schema-info','--data-dir',$Data)
-    if ((@($Journal.applied_before) -join '|') -cne (@($schema.applied) -join '|')) { Stop-AL 'Data schema changed; automatic binary rollback is refused. Recovery evidence was preserved.' 4 }
+    $schemaChanged = ((@($Journal.applied_before) -join '|') -cne (@($schema.applied) -join '|')) -or ($Journal.phase -eq 'migrating')
+    if ($schemaChanged) {
+        $b = if ($Journal.PSObject.Properties['backup']) { $Journal.backup } else { $null }
+        $canRestore = [bool]($b -and $b.PSObject.Properties['quiesced'] -and $b.quiesced -eq $true -and $b.PSObject.Properties['file'] -and $b.file -and $b.PSObject.Properties['sha256'] -and $b.sha256 -match '^[a-f0-9]{64}$' -and (Test-Path -LiteralPath $b.file -PathType Leaf) -and ((Get-FileHash -LiteralPath $b.file -Algorithm SHA256).Hash -ieq $b.sha256))
+        if (-not $canRestore) { Stop-AL 'Data schema changed; automatic binary rollback is refused. Recovery evidence was preserved.' 4 }
+        $proof = Invoke-ALMaintenance $MaintenanceExe @('--backup-verify',$b.file,'--data-dir',$Data)
+        if (-not $proof.verified -or $proof.sha256 -ine $b.sha256) { Stop-AL 'Data schema changed; pre-migration backup verification failed. Recovery evidence was preserved.' 4 }
+        $restored = Invoke-ALMaintenance $MaintenanceExe @('--restore-local',$b.file,'--expected-sha256',$b.sha256,'--data-dir',$Data)
+        if (-not $restored.restored -or -not $restored.integrity_ok) { Stop-AL 'Data schema changed; pre-migration database restoration failed. Recovery evidence was preserved.' 4 }
+        $afterRestore = Invoke-ALMaintenance $MaintenanceExe @('--schema-info','--data-dir',$Data)
+        if ((@($Journal.applied_before) -join '|') -cne (@($afterRestore.applied) -join '|')) { Stop-AL 'Data schema changed; restored database schema did not match pre-migration state. Recovery evidence was preserved.' 4 }
+    }
     $old = Join-AL $Journal.run 'previous.exe'
     if (-not (Test-Path -LiteralPath $old) -or (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ine $Journal.previous_sha256) { Stop-AL 'Previous executable recovery proof is missing or changed.' 4 }
     if ((Get-FileHash -LiteralPath (Join-AL $Journal.run 'previous-manifest.json') -Algorithm SHA256).Hash -ine $Journal.previous_manifest_sha256) { Stop-AL 'Previous manifest recovery proof changed.' 4 }
@@ -1324,14 +1348,15 @@ function Invoke-ALInstallerDesktop([string]$Root, [string]$Data, [string]$Packag
         $installed = Join-AL $Root 'AuthLens.exe'
         $updating = Test-Path -LiteralPath $installed
         if (-not $schema.database_exists -and (Test-Path -LiteralPath $Data) -and @(Get-ChildItem -LiteralPath $Data -Force).Count) { Stop-AL 'Data exists without its canonical database; inspect it instead of initializing a replacement.' }
-        if ($updating -and @($schema.pending).Count) { Stop-AL 'Installer update cannot prove binary rollback across pending schema migrations; nothing was replaced.' }
+        $pendingDesktop = @($schema.pending)
+        $isSchemaMigration = [bool]($updating -and $schema.database_exists -and $pendingDesktop.Count -gt 0)
         if ($updating) {
             $oldManifest = Assert-ALInstalledDesktop $Root
             if ($oldManifest.PSObject.Properties['file_version'] -and $manifest.PSObject.Properties['file_version']) { Assert-ALInstallerUpgradeIdentity $oldManifest $manifest }
         } elseif (Test-Path -LiteralPath (Join-AL $Root 'build-manifest.json')) { Stop-AL 'A manifest exists without its installed Desktop; inspect the incomplete installation before proceeding.' }
         $run = Join-AL $state ([Guid]::NewGuid().ToString('N')); New-ALInstallerPrivateDirectory $run
         Save-ALInstallerRecoveryTools $run
-        $journal = [pscustomobject]@{ phase='prepared'; run=$run; install_root=[IO.Path]::GetFullPath($Root); data_directory=[IO.Path]::GetFullPath($Data); package_sha=$manifest.source_sha; applied_before=@($schema.applied); previous_sha256=''; previous_manifest_sha256=''; backup=$null; had_previous=[bool]$updating }
+        $journal = [pscustomobject]@{ phase='prepared'; run=$run; install_root=[IO.Path]::GetFullPath($Root); data_directory=[IO.Path]::GetFullPath($Data); package_sha=$manifest.source_sha; applied_before=@($schema.applied); pending_migrations=$pendingDesktop; schema_migration=$isSchemaMigration; previous_sha256=''; previous_manifest_sha256=''; backup=$null; had_previous=[bool]$updating }
         if ($updating) {
             Copy-Item -LiteralPath $installed -Destination (Join-AL $run 'previous.exe')
             Copy-Item -LiteralPath (Join-AL $Root 'build-manifest.json') -Destination (Join-AL $run 'previous-manifest.json')
@@ -1342,13 +1367,18 @@ function Invoke-ALInstallerDesktop([string]$Root, [string]$Data, [string]$Packag
                 $backup = Invoke-ALMaintenance $maintenance @('--backup-local',$run,'--data-dir',$Data)
                 $verified = Invoke-ALMaintenance $maintenance @('--backup-verify',$backup.file,'--data-dir',$Data)
                 if (-not $verified.verified -or $verified.sha256 -ne $backup.sha256) { Stop-AL 'Protective backup verification failed; nothing was replaced.' }
-                $journal.backup = $backup
+                $journal.backup = [pscustomobject]@{ file=$backup.file; sha256=$backup.sha256; size=$backup.size; quiesced=$isSchemaMigration }
             }
             Invoke-ALDesktopProbe $installed $Data # prove the previous version worked before replacement
         }
         Write-ALInstallerJournal $journalPath $journal
         try {
             Assert-ALDesktopIdle $Data
+            if ($isSchemaMigration) {
+                $journal.phase='migrating'; Write-ALInstallerJournal $journalPath $journal
+                $migrated = Invoke-ALMaintenance $maintenance @('--migrate-database','--data-dir',$Data)
+                if (-not $migrated.integrity_ok -or @($migrated.pending).Count -gt 0) { Stop-AL 'Database schema migration verification failed.' 1 }
+            }
             $journal.phase='replacing'; Write-ALInstallerJournal $journalPath $journal
             $next = Join-AL $Root ('candidate-' + [Guid]::NewGuid().ToString('N') + '.exe')
             Copy-Item -LiteralPath (Join-AL $Package 'desktop\AuthLens.exe') -Destination $next

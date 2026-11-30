@@ -36,8 +36,11 @@ export function App() {
   const configuration = useQuery({ queryKey: ['configuration'], queryFn: fetchConfiguration })
   // Unknown (still loading or unreadable) keeps the entry; only an explicit saved "off" hides it.
   const sodEnabled = configuration.data?.settings.features?.sod !== false
-  // NAV-4: report pages this account may use (availability per report, independent of the SoD switch); Reports is hidden when there is none.
-  const reportPages = useReportAvailability().pages
+  // NAV-4 / RPT-02: report pages this account may use (availability per report, independent of the SoD switch).
+  // Keep Reports reachable when availability failed or is incompatible so users see an explicit recovery state instead of a vanished workspace.
+  const reportAvailability = useReportAvailability()
+  const reportPages = reportAvailability.pages
+  const showReportsNav = reportPages.length > 0 || reportAvailability.isError || reportAvailability.incompatible || page === 'reports'
   const [visited, setVisited] = useState(() => new Set([page]))
   const scrollPositions = useRef<Record<string, number>>({})
   // BUG-08: main navigation is a page boundary. Each visit through it opens the page fresh: pages kept mounted are remounted (their search and
@@ -112,8 +115,8 @@ export function App() {
       navigation={<>
       <MainNavigation>
         {([['dashboard','Dashboard',LayoutDashboard],['roles','Role Lookup',Search],['users','Users',Users],['sod','SoD',ShieldCheck],['reviews','Reviews',ClipboardList],['reports','Reports',FileText]] as const)
-          // Reviews stays without SoD (Account Review and Position Changes do not depend on it); Reports appears when the account may use any report.
-          .filter(([key])=>(key!=='sod'||sodEnabled)&&(key!=='reports'||reportPages.length>0))
+          // Reviews stays without SoD (Account Review and Position Changes do not depend on it); Reports appears when available or when reporting an error/version mismatch.
+          .filter(([key])=>(key!=='sod'||sodEnabled)&&(key!=='reports'||showReportsNav))
           .map(([key,label,Icon])=>{const props={label,icon:<Icon size={17} aria-hidden="true"/>,active:(page===key||(key==='users'&&page==='releases'))&&!settingsOpen,href:pageHref(key),onNavigate:()=>go(key)};return key==='users'||key==='sod'||key==='reviews'||key==='reports'?<MainNavigationGroup key={key} {...props} items={[...submenus[key]]}/>:<MainNavigationItem key={key} {...props}/>})}
       </MainNavigation>
       </>}

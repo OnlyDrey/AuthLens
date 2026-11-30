@@ -64,7 +64,7 @@ test('SAP role identifiers never wrap and the copied value is the complete ident
 test('multi-select shows Select all, Clear and Close with icons, and Clear is visible but disabled without a selection', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/#session=browser-test-session'); await goTo(page, 'Users')
-  await page.getByRole('combobox', { name: 'SAP User Group', exact: true }).click()
+  await page.getByRole('combobox', { name: 'SAP user group', exact: true }).click()
   const popup = page.locator('.multi-popup'), actions = popup.locator('.multi-popup-actions').getByRole('button')
   await expect(actions).toHaveCount(3)
   for (const index of [0, 1, 2]) await expect(actions.nth(index).locator('svg')).toHaveCount(1)
@@ -75,26 +75,24 @@ test('multi-select shows Select all, Clear and Close with icons, and Clear is vi
   await expect(popup).toHaveCount(0)
 })
 
-test('Dashboard v4 has no key figure row, no duplicate review metric and an emphasized SAP users row inside Access & Risk', async ({ page }) => {
+test('Dashboard uses primary KPI cards, Access Landscape, Account Review and Directory & Data Health (DSH-02)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/#session=browser-test-session')
   const dashboard = page.getByRole('region', { name: 'Dashboard', exact: true })
-  await expect(dashboard.getByRole('region', { name: 'Key figures', exact: true })).toHaveCount(0)
-  await expect(dashboard.locator('.ui-kpi')).toHaveCount(0)
-  await expect(dashboard.getByRole('button', { name: 'Accounts requiring review', exact: true })).toHaveCount(0) // review completion lives only in Review Progress
+  const kpis = dashboard.getByRole('region', { name: 'Dashboard key figures', exact: true })
+  await expect(kpis.locator('[data-metric="users"]')).toContainText('SAP users')
+  await expect(kpis.locator('[data-metric="assignments"]')).toContainText('Role assignment records')
+  await expect(dashboard.getByRole('button', { name: 'Accounts requiring review', exact: true })).toHaveCount(0) // review completion lives only in Account Review
   await expect(dashboard.getByRole('button', { name: 'Review completion', exact: true })).toHaveCount(0)
   await expect(dashboard.getByText(/Future assignment/i)).toHaveCount(0)
-  const risk = dashboard.getByRole('region', { name: 'Access & Risk', exact: true })
-  const rows = risk.locator('.info-row')
-  await expect(rows.first()).toHaveAttribute('data-primary', 'true')
-  await expect(rows.first()).toContainText('SAP users')
-  expect(await rows.first().locator('.info-row-value').evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(await rows.nth(1).locator('.info-row-value').evaluate(el => parseFloat(getComputedStyle(el).fontSize)))
-  for (const name of ['AD disabled / SAP active', 'Role assignment records', 'Role/T-code mappings', 'Catalogue roles', 'Release roles']) await expect(risk.getByRole('button', { name, exact: true })).toBeVisible()
-  await expect(risk.getByRole('button', { name: 'Expired assignment records', exact: true })).toHaveCount(0)
-  const review = dashboard.getByRole('region', { name: 'Review Progress', exact: true })
+  const landscape = dashboard.getByRole('region', { name: 'Access Landscape', exact: true })
+  for (const name of ['Catalogue roles', 'Release roles', 'Role/T-code mappings', 'AD disabled / SAP active']) await expect(landscape.getByRole('button', { name, exact: true })).toBeVisible()
+  await expect(landscape.getByRole('button', { name: 'Expired assignment records', exact: true })).toHaveCount(0)
+  const review = dashboard.getByRole('region', { name: 'Account Review', exact: true })
   await expect(review.locator('.progress-summary-value')).toContainText('%')
   const directory = dashboard.getByRole('region', { name: 'Directory & Data Health', exact: true })
-  for (const name of ['Matched identities', 'Missing matches', 'Ambiguous matches', 'Position changes']) await expect(directory.getByRole('button', { name, exact: true })).toBeVisible()
+  await expect(directory).toBeVisible()
+  await expect(directory.getByRole('button', { name: 'Position changes', exact: true })).toBeVisible()
 })
 
 test('Dashboard charts show real counts, expose tooltips and drill down', async ({ page }) => {
@@ -108,7 +106,7 @@ test('Dashboard charts show real counts, expose tooltips and drill down', async 
   await bars.first().click()
   await expect(page.getByRole('heading', { name: 'Role Lookup', exact: true })).toBeVisible()
   await goTo(page, 'Dashboard')
-  const progress = dashboard.getByRole('region', { name: 'Review Progress', exact: true })
+  const progress = dashboard.getByRole('region', { name: 'Account Review', exact: true })
   await expect(progress.getByRole('img', { name: /Account review progress: Completed reviews 0, Not yet reviewed 2/ })).toBeVisible()
   await progress.getByRole('button', { name: /^Not yet reviewed/ }).click()
   await expect(page.getByRole('button', { name: 'Remove review finding Pending reviews', exact: true })).toBeVisible()
@@ -129,26 +127,21 @@ const mockDashboard = async (page: Page, overrides: Overrides) => {
 }
 const section = (page: Page, name: string) => page.getByRole('region', { name: 'Dashboard', exact: true }).getByRole('region', { name, exact: true })
 
-test('Directory match progress uses central health thresholds, shows the percentage as text and keeps spacing', async ({ page }) => {
+test('Directory match donut shows exact percentages as text with mutually exclusive segments and separate position changes', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
-  const cases: [number, string, string][] = [[251, '95.1%', 'success'], [230, '87.1%', 'warning'], [100, '37.9%', 'error'], [264, '100.0%', 'success']]
-  for (const [matched, percent, tone] of cases) {
+  const cases: [number, string][] = [[251, '95.1%'], [230, '87.1%'], [100, '37.9%'], [264, '100.0%']]
+  for (const [matched, percent] of cases) {
     await page.unrouteAll({ behavior: 'wait' })
     await mockDashboard(page, { matched, coverage: 264 })
     await page.goto('/#session=browser-test-session'); await page.reload()
     const directory = section(page, 'Directory & Data Health')
-    const bar = directory.getByRole('progressbar', { name: new RegExp(`${percent.replace('.', '\\.')} matched`) })
-    await expect(bar).toHaveAttribute('data-tone', tone)
-    await expect(directory.locator('.progress-summary')).toContainText(`${percent}`) // numeric value independent of color
-    await expect(directory.locator('.progress-summary')).toContainText(`${matched} / 264 SAP identities matched`)
-    const fill = await bar.evaluate(el => getComputedStyle(el).getPropertyValue('--progress-fill').trim())
-    expect(fill).toBe(await page.evaluate(token => getComputedStyle(document.documentElement).getPropertyValue(token).trim() || token, `--${tone}`))
+    const quality = directory.locator('[data-metric="directory_match_quality"]')
+    await expect(quality).toContainText(percent) // numeric value independent of color
+    await expect(quality).toContainText(`${matched} of 264 SAP identities matched`)
+    await expect(quality.getByRole('img', { name: new RegExp(`SAP identity match coverage: ${percent.replace('.', '\\.')}`) })).toBeVisible()
   }
   const directory = section(page, 'Directory & Data Health')
-  const barBox = await directory.locator('progress').boundingBox(), firstRow = await directory.locator('li').first().boundingBox()
-  expect(firstRow!.y - (barBox!.y + barBox!.height)).toBeGreaterThanOrEqual(8) // the first row never sits against the bar
-  const summary = await directory.locator('.progress-summary-value').boundingBox(), caption = await directory.locator('.progress-summary-caption').boundingBox()
-  expect(Math.abs((summary!.y + summary!.height / 2) - (caption!.y + caption!.height / 2))).toBeLessThan(10) // percentage and count read on one line
+  await expect(directory.getByRole('list', { name: 'Position changes', exact: true }).getByRole('button', { name: 'Position changes', exact: true })).toBeVisible()
 })
 
 test('Role Distribution keeps five areas in the card, shows all in a dialog and never stretches neighbouring cards', async ({ page }) => {
@@ -157,7 +150,7 @@ test('Role Distribution keeps five areas in the card, shows all in a dialog and 
   await page.goto('/#session=browser-test-session')
   const card = section(page, 'Role Distribution')
   await expect(card.getByRole('button', { name: /^Investigate .* catalogue roles$/ })).toHaveCount(5)
-  const heights = async () => Promise.all(['Access & Risk', 'Directory & Data Health', 'Review Progress', 'Role Distribution', 'Assignment Distribution'].map(async name => Math.round((await section(page, name).boundingBox())!.height)))
+  const heights = async () => Promise.all(['Access Landscape', 'Directory & Data Health', 'Account Review', 'Role Distribution', 'Assignment Distribution'].map(async name => Math.round((await section(page, name).boundingBox())!.height)))
   const before = await heights()
   const trigger = card.getByRole('button', { name: 'Show all 7 areas' })
   await trigger.click()
@@ -171,10 +164,10 @@ test('Role Distribution keeps five areas in the card, shows all in a dialog and 
   await expect(page.getByRole('heading', { name: 'Role Lookup', exact: true })).toBeVisible()
 })
 
-test('Review Progress segments are semantic at 0%, partial and complete', async ({ page }) => {
+test('Account Review segments are semantic at 0%, partial and complete', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
-  const tones = async () => section(page, 'Review Progress').locator('.chart-stack-bar > span').evaluateAll(spans => spans.map(span => [span.getAttribute('data-tone'), Math.round(parseFloat((span as HTMLElement).style.width)), getComputedStyle(span).backgroundColor]))
-  const run = async (review: Overrides['review']) => { await page.unrouteAll({ behavior: 'wait' }); await mockDashboard(page, { review }); await page.goto('/#session=browser-test-session'); await page.reload(); await expect(section(page, 'Review Progress').locator('.chart-stack-bar')).toBeVisible() }
+  const tones = async () => section(page, 'Account Review').locator('.chart-stack-bar > span').evaluateAll(spans => spans.map(span => [span.getAttribute('data-tone'), Math.round(parseFloat((span as HTMLElement).style.width)), getComputedStyle(span).backgroundColor]))
+  const run = async (review: Overrides['review']) => { await page.unrouteAll({ behavior: 'wait' }); await mockDashboard(page, { review }); await page.goto('/#session=browser-test-session'); await page.reload(); await expect(section(page, 'Account Review').locator('.chart-stack-bar')).toBeVisible() }
   await run({ reviewed: 0, pending: 8, outdated: 0, population: 8 })
   const zero = await tones()
   expect(zero.map(([tone, width]) => [tone, width])).toEqual([['neutral', 100]]) // nothing completed: no success or accent color
@@ -182,7 +175,7 @@ test('Review Progress segments are semantic at 0%, partial and complete', async 
   expect(zero[0][2]).not.toBe(accent)
   await run({ reviewed: 2, pending: 6, outdated: 2, population: 8 })
   expect((await tones()).map(([tone, width]) => [tone, width])).toEqual([['success', 25], ['neutral', 50], ['warning', 25]])
-  await expect(section(page, 'Review Progress').getByRole('img', { name: /Completed reviews 2, Not yet reviewed 4, Outdated reviews 2 of 8/ })).toBeVisible()
+  await expect(section(page, 'Account Review').getByRole('img', { name: /Completed reviews 2, Not yet reviewed 4, Outdated reviews 2 of 8/ })).toBeVisible()
   await run({ reviewed: 8, pending: 0, outdated: 0, population: 8 })
   expect((await tones()).map(([tone, width]) => [tone, width])).toEqual([['success', 100]])
 })
@@ -205,22 +198,21 @@ test('Assignment Distribution has five ranges with counts, shares, a common scal
   await expect(page.getByText(/Users without any valid role are in the first range/)).toBeVisible()
 })
 
-test('Dashboard v4 uses three balanced columns on desktop, stacks responsively and never scrolls horizontally', async ({ page }) => {
+test('Dashboard uses three balanced columns on desktop, stacks responsively and never scrolls horizontally', async ({ page }) => {
   await mockDashboard(page, { matched: 251, coverage: 264, roles: { MM: 9, FI: 7, SD: 5, HR: 4, BC: 3, PP: 2, QM: 1 } })
   for (const width of [375, 800, 1280, 1600]) {
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/#session=browser-test-session'); await page.reload()
     await expect(section(page, 'Role Distribution')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy()
-    const [risk, review, directory, sources] = await Promise.all(['Access & Risk', 'Review Progress', 'Directory & Data Health', 'Data Sources & Configuration'].map(name => section(page, name).boundingBox()))
+    const [landscape, directory, roles, sources] = await Promise.all(['Access Landscape', 'Directory & Data Health', 'Role Distribution', 'Data Sources & Configuration'].map(name => section(page, name).boundingBox()))
     if (width >= 1200) {
-      expect(Math.abs(risk!.y - review!.y)).toBeLessThan(2); expect(Math.abs(review!.y - directory!.y)).toBeLessThan(2)
-      expect(review!.x).toBeGreaterThan(risk!.x); expect(directory!.x).toBeGreaterThan(review!.x)
-      expect(Math.abs(risk!.height - review!.height)).toBeLessThan(2) // cards in a row share one height
-    } else if (width >= 800) { expect(Math.abs(risk!.y - review!.y)).toBeLessThan(2); expect(directory!.y).toBeGreaterThan(risk!.y) }
-    else { expect(review!.y).toBeGreaterThan(risk!.y); expect(directory!.y).toBeGreaterThan(review!.y) }
-    expect(sources!.width).toBeGreaterThan(risk!.width * (width >= 1200 ? 2.5 : width >= 800 ? 1.5 : 0.99)) // the sources section spans the grid
-    expect(sources!.y).toBeGreaterThan(directory!.y)
+      expect(Math.abs(landscape!.y - directory!.y)).toBeLessThan(2); expect(Math.abs(directory!.y - roles!.y)).toBeLessThan(2)
+      expect(directory!.x).toBeGreaterThan(landscape!.x); expect(roles!.x).toBeGreaterThan(directory!.x)
+    } else if (width >= 800) { expect(Math.abs(landscape!.y - directory!.y)).toBeLessThan(2); expect(roles!.y).toBeGreaterThan(landscape!.y) }
+    else { expect(directory!.y).toBeGreaterThan(landscape!.y); expect(roles!.y).toBeGreaterThan(directory!.y) }
+    expect(sources!.width).toBeGreaterThan(landscape!.width * (width >= 1200 ? 2.5 : width >= 800 ? 1.5 : 0.99)) // the sources section spans the grid
+    expect(sources!.y).toBeGreaterThan(roles!.y)
   }
 })
 

@@ -167,6 +167,64 @@ public static class SodViews
         return result;
     }
 
+    /// <summary>SOD-01: group heatmap aggregation including distinct detected risk and activity counts per group and distinct overall totals (never summed across groups).</summary>
+    public static JsonObject AggregateByGroupWithSummary(JsonObject matrix, IReadOnlyDictionary<string, SodUserEntry> view)
+    {
+        var groups = new SortedDictionary<string, (HashSet<string> Users, HashSet<string> Risks, HashSet<string> Activities, SortedDictionary<string, HashSet<string>> Cells)>(Ordinal);
+        var allUsers = new HashSet<string>(Ordinal);
+        var allRisks = new HashSet<string>(Ordinal);
+        var allActivities = new HashSet<string>(Ordinal);
+        foreach (var row in matrix["rows"]!.AsArray())
+        {
+            var user = (string)row!["user"]!;
+            allUsers.Add(user);
+            var entry = view.GetValueOrDefault(user);
+            if (entry is not null)
+            {
+                allRisks.UnionWith(entry.Findings.Keys);
+                allActivities.UnionWith(entry.Activities.Keys);
+            }
+            var names = row["groups"]!.AsArray().Select(g => (string)g!).ToList();
+            foreach (var group in names.Count > 0 ? names : ["(no group)"])
+            {
+                if (!groups.TryGetValue(group, out var item))
+                    groups[group] = item = (new HashSet<string>(Ordinal), new HashSet<string>(Ordinal), new HashSet<string>(Ordinal), new SortedDictionary<string, HashSet<string>>(Ordinal));
+                item.Users.Add(user);
+                if (entry is not null)
+                {
+                    item.Risks.UnionWith(entry.Findings.Keys);
+                    item.Activities.UnionWith(entry.Activities.Keys);
+                }
+                foreach (var (column, _) in row["cells"]!.AsObject())
+                {
+                    if (!item.Cells.TryGetValue(column, out var users)) item.Cells[column] = users = new HashSet<string>(Ordinal);
+                    users.Add(user);
+                }
+            }
+        }
+        var result = matrix.DeepClone().AsObject();
+        result["rows"] = new JsonArray([.. groups.Select(p =>
+        {
+            var cells = new JsonObject();
+            foreach (var (column, users) in p.Value.Cells) cells[column] = new JsonObject { ["users"] = users.Count };
+            return (JsonNode?)new JsonObject
+            {
+                ["user"] = p.Key,
+                ["groups"] = new JsonArray(p.Key),
+                ["users"] = p.Value.Users.Count,
+                ["risks"] = p.Value.Risks.Count,
+                ["activities"] = p.Value.Activities.Count,
+                ["cells"] = cells,
+            };
+        })]);
+        var totals = result["totals"]?.AsObject() ?? new JsonObject();
+        totals["users"] = allUsers.Count;
+        totals["risks"] = allRisks.Count;
+        totals["activities"] = allActivities.Count;
+        result["totals"] = totals;
+        return result;
+    }
+
     /// <summary>Rows ordered by SAP User Group, each user exactly once (under the first selected group, else their first group), with per-group summaries.</summary>
     public static (JsonArray Rows, JsonArray Summaries) PlaceInGroups(IEnumerable<JsonNode?> rows, IEnumerable<string> preferred, bool reverse)
     {
