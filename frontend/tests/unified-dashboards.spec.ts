@@ -63,12 +63,12 @@ test('REV-01 Reviews Overview renders unified KPI row, mutually exclusive donut,
   await expect(region(page, 'Account reviews')).toContainText('Separate process')
 })
 
-test('SOD-01 SoD Overview renders KPI row above heatmap, distinct Users/Risks/Activities counters in both modes, distinct totals, Risk Exposure and CSV export', async ({ page, request }) => {
+test('SOD-01/SOD-02 SoD Overview places full-width heatmap at top with mode-specific summary columns, Totals row, Risk Exposure and CSV export', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const periodId = await createPeriod(request, uniqueName('SOD-01 Frozen'))
   await openSod(page)
 
-  // Section order: Primary KPI row -> Conflict Heatmap -> Risk Exposure -> Reviews & Remediation -> Period & Freshness.
+  // SOD-01 consistent placement: full-width Conflict Heatmap sits at the top above Primary KPI row -> Risk Exposure.
   const kpis = region(page, 'SoD key figures')
   const heatmap = region(page, 'SAP user group heatmap')
   const exposure = region(page, 'Risk Exposure')
@@ -76,32 +76,31 @@ test('SOD-01 SoD Overview renders KPI row above heatmap, distinct Users/Risks/Ac
   await expect(heatmap).toBeVisible()
   await expect(exposure).toBeVisible()
   const [kpiBox, heatBox, expBox] = await Promise.all([kpis.boundingBox(), heatmap.boundingBox(), exposure.boundingBox()])
-  expect(heatBox!.y).toBeGreaterThanOrEqual(kpiBox!.y + kpiBox!.height - 1)
-  expect(expBox!.y).toBeGreaterThanOrEqual(heatBox!.y + heatBox!.height - 1)
+  expect(kpiBox!.y).toBeGreaterThanOrEqual(heatBox!.y + heatBox!.height - 1)
+  expect(expBox!.y).toBeGreaterThanOrEqual(kpiBox!.y + kpiBox!.height - 1)
   await expect(kpis.locator('[data-metric="enabled_risks"]')).toContainText('Global')
 
-  // Verify authoritative distinct summary counters in both Risks and Activities modes.
+  // Verify mode-specific summary counters (Risks mode -> Users + Risks; Activities mode -> Users + Activities) and Totals row.
   const apiRisk = await (await request.get('/api/sod/matrix/risk?context=current&group_by=group&limit=200&summary=true', { headers })).json()
   for (const mode of ['Risks', 'Activities'] as const) {
     await heatmap.getByRole('button', { name: mode, exact: true }).click()
     const table = heatmap.getByRole('table')
     const headTexts = await table.locator('thead th').allInnerTexts()
-    expect(headTexts.slice(0, 4)).toEqual(['SAP user group', 'Users', 'Risks', 'Activities'])
-    // Distinct totals row matches authoritative backend distinct counts (never summed across groups).
+    expect(headTexts.slice(0, 3)).toEqual(['SAP user group', 'Users', mode])
+    // Totals row preserves authoritative backend distinct counts (never summed across groups).
     const footCells = await table.locator('tfoot tr').first().locator('th, td').allInnerTexts()
-    expect(footCells[0]).toBe('Distinct totals')
+    expect(footCells[0]).toBe('Totals')
     expect(footCells[1]).toBe(String(apiRisk.totals.users))
-    expect(footCells[2]).toBe(String(apiRisk.totals.risks))
-    expect(footCells[3]).toBe(String(apiRisk.totals.activities))
+    expect(footCells[2]).toBe(String(mode === 'Risks' ? apiRisk.totals.risks : apiRisk.totals.activities))
     for (const row of apiRisk.rows as { user: string; users: number; risks: number; activities: number }[]) {
       const cells = await table.locator('tbody tr').filter({ has: page.locator('th', { hasText: new RegExp(`^${row.user}$`) }) }).locator('th, td').allInnerTexts()
       expect(cells[1]).toBe(String(row.users))
-      expect(cells[2]).toBe(String(row.risks))
-      expect(cells[3]).toBe(String(row.activities))
+      expect(cells[2]).toBe(String(mode === 'Risks' ? row.risks : row.activities))
     }
   }
 
-  // Column visibility toggle hides Risks cleanly in header, body and footer.
+  // Column visibility toggle hides Risks cleanly in header, body and footer in Risks mode.
+  await heatmap.getByRole('button', { name: 'Risks', exact: true }).click()
   await heatmap.getByRole('button', { name: /^Columns for / }).click()
   const colDialog = page.getByRole('dialog', { name: /^Columns for / })
   await colDialog.getByLabel('Risks', { exact: true }).uncheck()
@@ -111,20 +110,21 @@ test('SOD-01 SoD Overview renders KPI row above heatmap, distinct Users/Risks/Ac
   await page.getByRole('dialog', { name: /^Columns for / }).getByRole('button', { name: 'Reset columns', exact: true }).click()
   await page.getByRole('dialog', { name: /^Columns for / }).getByRole('button', { name: 'Done', exact: true }).click()
 
-  // Export heatmap CSV includes per-group risks/activities and distinct totals.
+  // Export heatmap CSV includes mode-specific summary columns and distinct totals.
   await heatmap.getByRole('button', { name: 'Risks', exact: true }).click()
   const download = page.waitForEvent('download')
   await heatmap.getByRole('button', { name: /Export heatmap CSV/ }).click()
   const csv = readFileSync((await (await download).path())!, 'utf8').replace(/^\ufeff/, '')
   const headerCols = csv.trim().split(/\r?\n/)[0].split(';').map(c => c.replace(/"/g, ''))
-  expect(headerCols).toEqual(['SAP_USER_GROUP', 'RISK_ID', 'USERS_WITH_ITEM', 'USERS_IN_GROUP_WITH_ITEMS', 'RISKS_IN_GROUP', 'ACTIVITIES_IN_GROUP', 'DISTINCT_USERS_TOTAL', 'DISTINCT_RISKS_TOTAL', 'DISTINCT_ACTIVITIES_TOTAL'])
+  expect(headerCols).toEqual(['SAP_USER_GROUP', 'RISK_ID', 'USERS_WITH_ITEM', 'USERS_IN_GROUP_WITH_ITEMS', 'RISKS_IN_GROUP', 'DISTINCT_USERS_TOTAL', 'DISTINCT_RISKS_TOTAL'])
 
   // Frozen review context preserves distinct counters.
   await page.getByRole('combobox', { name: 'Review context', exact: true }).selectOption(periodId)
-  const frozenFoot = await heatmap.getByRole('table').locator('tfoot tr').first().locator('th, td').allInnerTexts()
+  const frozenFootRow = heatmap.getByRole('table').locator('tfoot tr').first()
+  await expect(frozenFootRow).toContainText('Totals')
+  const frozenFoot = await frozenFootRow.locator('th, td').allInnerTexts()
   expect(frozenFoot[1]).toBe(String(apiRisk.totals.users))
   expect(frozenFoot[2]).toBe(String(apiRisk.totals.risks))
-  expect(frozenFoot[3]).toBe(String(apiRisk.totals.activities))
 
   // Clicking Risks summary counter opens Risk Matrix filtered to that SAP user group.
   await page.getByRole('combobox', { name: 'Review context', exact: true }).selectOption('current')
@@ -134,7 +134,7 @@ test('SOD-01 SoD Overview renders KPI row above heatmap, distinct Users/Risks/Ac
 
   // Risk Exposure chart drills down into Risk Matrix filtered to that risk.
   await page.getByRole('link', { name: 'Overview', exact: true }).click()
-  await region(page, 'Risk Exposure').getByRole('button', { name: /^Investigate risk R1:/ }).click()
+  await region(page, 'Risk Exposure').getByRole('button', { name: /^Investigate risk R1\b/ }).click()
   await expect(page).toHaveURL(/#\/sod\/risk-matrix/)
   await expect(page.getByRole('complementary', { name: 'Filters', exact: true }).getByRole('button', { name: 'Remove Risk ID R1', exact: true })).toBeVisible()
 })

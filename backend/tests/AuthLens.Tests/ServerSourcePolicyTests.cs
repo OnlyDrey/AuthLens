@@ -92,6 +92,9 @@ public sealed class ServerSourcePolicyTests : IDisposable
         Assert.Equal("admin", V1Auth.Permission("DELETE", "/api/server/sources/roles/authorize"));
         Assert.Equal("admin", V1Auth.Permission("GET", "/api/server/sources/roles"));
         Assert.Equal("admin", V1Auth.Permission("POST", "/api/server/sources/roles/authorize"));
+        Assert.Equal("admin", V1Auth.Permission("GET", "/api/server/sources/roots"));
+        Assert.Equal("admin", V1Auth.Permission("POST", "/api/server/sources/roots"));
+        Assert.Equal("admin", V1Auth.Permission("DELETE", "/api/server/sources/roots"));
     }
 
     [Fact]

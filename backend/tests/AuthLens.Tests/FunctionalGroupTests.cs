@@ -282,6 +282,53 @@ public sealed class FunctionalGroupTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Contextual_organization_options_facet_across_groups_functional_groups_and_managers()
+    {
+        Assert.True((await _client.PostAsJsonAsync("/api/reviewer-profile", new { display_name = "Ada Reviewer", expected_revision = 0 })).IsSuccessStatusCode);
+        await ImportAsync();
+        var (_, finance) = await Send(HttpMethod.Post, "/api/functional-groups", new { name = "Finance" });
+        var (_, supply) = await Send(HttpMethod.Post, "/api/functional-groups", new { name = "Supply Chain" });
+        var financeId = (string)finance["id"]!;
+        var supplyId = (string)supply["id"]!;
+
+        var allUsers = JsonNode.Parse(await _client.GetStringAsync("/api/access/users?limit=200"))!["items"]!.AsArray();
+        var first = allUsers.First(u => (u!["groups"]?.AsArray().Count ?? 0) > 0)!;
+        var firstUser = (string)first["username"]!;
+        var firstSapGroup = (string)first["groups"]![0]!;
+        var other = allUsers.First(u => (string)u!["username"]! != firstUser && !u["groups"]!.AsArray().Select(g => (string)g!).Contains(firstSapGroup, StringComparer.OrdinalIgnoreCase))!;
+        var otherUser = (string)other["username"]!;
+
+        await Send(HttpMethod.Post, "/api/functional-groups/memberships", new { username = firstUser, group_id = financeId, reviewer = "Ada Reviewer", expected_revision = 0 });
+        await Send(HttpMethod.Post, "/api/functional-groups/memberships", new { username = otherUser, group_id = supplyId, reviewer = "Ada Reviewer", expected_revision = 0 });
+
+        var unfiltered = JsonNode.Parse(await _client.GetStringAsync("/api/functional-groups/options"))!;
+        Assert.True((int)unfiltered["matching_users"]! >= 2);
+        var fgUnfiltered = unfiltered["functional_groups"]!.AsArray().ToDictionary(x => (string)x!["value"]!, x => (int)x!["count"]!);
+        Assert.Equal(1, fgUnfiltered[financeId]);
+        Assert.Equal(1, fgUnfiltered[supplyId]);
+
+        // Filtering by firstSapGroup restricts functional_groups counts to users in firstSapGroup, while sap_user_groups keeps OR semantics within its own dimension.
+        var bySapGroup = JsonNode.Parse(await _client.GetStringAsync($"/api/functional-groups/options?groups={Uri.EscapeDataString(firstSapGroup)}"))!;
+        var fgInGroup = bySapGroup["functional_groups"]!.AsArray().ToDictionary(x => (string)x!["value"]!, x => (int)x!["count"]!);
+        Assert.Equal(1, fgInGroup[financeId]);
+        Assert.Equal(0, fgInGroup[supplyId]);
+
+        // Filtering by Functional Group narrows sap_user_groups to groups held by that functional group's members.
+        var byFg = JsonNode.Parse(await _client.GetStringAsync($"/api/functional-groups/options?functional_groups={Uri.EscapeDataString(financeId)}"))!;
+        Assert.Equal(1, (int)byFg["matching_users"]!);
+        var sapGroupsForFinance = byFg["sap_user_groups"]!.AsArray().ToDictionary(x => (string)x!["value"]!, x => (int)x!["count"]!, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(1, sapGroupsForFinance[firstSapGroup]);
+
+        // Disjoint intersection produces matching_users == 0 without failing.
+        var empty = JsonNode.Parse(await _client.GetStringAsync($"/api/functional-groups/options?groups={Uri.EscapeDataString(firstSapGroup)}&functional_groups={Uri.EscapeDataString(supplyId)}"))!;
+        Assert.Equal(0, (int)empty["matching_users"]!);
+
+        // Guard: >50 filter values returns 422.
+        var tooMany = string.Join("&", Enumerable.Range(1, 51).Select(i => $"groups=G{i}"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await _client.GetAsync($"/api/functional-groups/options?{tooMany}")).StatusCode);
+    }
+
+    [Fact]
     public async Task A_shared_access_token_cannot_record_a_classification()
     {
         await DisposeAsync();

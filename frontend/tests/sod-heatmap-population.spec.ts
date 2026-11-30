@@ -9,7 +9,7 @@ test.beforeEach(async ({ request }) => { directory = await seedGovernance(reques
 test.afterEach(async ({ request }) => { await cleanup(request, directory) })
 
 const heatmap = (page: Page) => page.getByRole('region', { name: 'SAP user group heatmap', exact: true })
-const distinct = (page: Page) => heatmap(page).getByRole('table').getByRole('row', { name: /^Distinct totals/ })
+const distinct = (page: Page) => heatmap(page).getByRole('table').getByRole('row', { name: /^Totals/ })
 const groupRows = (page: Page) => heatmap(page).locator('tbody th').allInnerTexts()
 const kpi = (page: Page) => page.getByRole('region', { name: 'SoD key figures', exact: true }).getByRole('button', { name: /Users with potential conflicts/ })
 async function exact(page: Page, value: string) {

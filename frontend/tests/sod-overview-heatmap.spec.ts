@@ -13,7 +13,7 @@ test('Overview uses Dashboard-style sections and a SAP user group heatmap with d
   const table = heatmap(page).getByRole('table')
   await expect(table.getByRole('row', { name: /^FIN\b/ }).getByRole('button', { name: /1 user in group FIN with R1/ })).toBeVisible()
   await expect(table.getByRole('row', { name: /^P2P\b/ }).getByRole('button', { name: /1 user in group P2P with R1/ })).toBeVisible()
-  await expect(table.getByRole('row', { name: /^Distinct totals/ })).toContainText('2')
+  await expect(table.getByRole('row', { name: /^Totals/ })).toContainText('2')
   await heatmap(page).getByRole('button', { name: 'Activities', exact: true }).click()
   await expect(table.getByRole('row', { name: /^FIN\b/ }).getByRole('button', { name: /in group FIN with A\./ })).toBeVisible()
 })

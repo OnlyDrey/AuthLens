@@ -204,10 +204,24 @@ public sealed class ReportsWorkspaceTests : IAsyncLifetime
             var sheet = wb.WorkbookPart!.Workbook.Sheets!.Elements<Sheet>().Single(s => s.Name!.Value == "Group Heatmap");
             var ws = ((WorksheetPart)wb.WorkbookPart.GetPartById(sheet.Id!)).Worksheet;
             var rows = ws.GetFirstChild<SheetData>()!.Elements<Row>().ToList();
-            var headerTexts = rows[0].Elements<Cell>().Take(4).Select(c => c.InlineString!.Text!.Text).ToArray();
-            Assert.Equal(["SAP user group", "Users", "Risks", "Activities"], headerTexts);
-            var footTexts = rows.Last().Elements<Cell>().Take(4).Select(c => c.InlineString?.Text?.Text ?? c.CellValue!.Text).ToArray();
-            Assert.Equal(["Distinct totals", heatTotals["users"]!.ToString(), heatTotals["risks"]!.ToString(), heatTotals["activities"]!.ToString()], footTexts);
+            var headerTexts = rows[0].Elements<Cell>().Take(3).Select(c => c.InlineString!.Text!.Text).ToArray();
+            Assert.Equal(["SAP user group", "Users", "Risks"], headerTexts);
+            var footTexts = rows.Last().Elements<Cell>().Take(3).Select(c => c.InlineString?.Text?.Text ?? c.CellValue!.Text).ToArray();
+            Assert.Equal(["Totals", heatTotals["users"]!.ToString(), heatTotals["risks"]!.ToString()], footTexts);
+        }
+
+        var activityHeatXlsx = await Post("/api/reports/run/sod_matrix", new { dataset = "group_heatmap", format = "xlsx", context = "current", parameters = new { heatmap_mode = "activity" } });
+        Assert.True(activityHeatXlsx.IsSuccessStatusCode);
+        using (var ms = new MemoryStream(await activityHeatXlsx.Content.ReadAsByteArrayAsync()))
+        using (var wb = SpreadsheetDocument.Open(ms, false))
+        {
+            var sheet = wb.WorkbookPart!.Workbook.Sheets!.Elements<Sheet>().Single(s => s.Name!.Value == "Group Heatmap");
+            var ws = ((WorksheetPart)wb.WorkbookPart.GetPartById(sheet.Id!)).Worksheet;
+            var rows = ws.GetFirstChild<SheetData>()!.Elements<Row>().ToList();
+            var headerTexts = rows[0].Elements<Cell>().Take(3).Select(c => c.InlineString!.Text!.Text).ToArray();
+            Assert.Equal(["SAP user group", "Users", "Activities"], headerTexts);
+            var footTexts = rows.Last().Elements<Cell>().Take(3).Select(c => c.InlineString?.Text?.Text ?? c.CellValue!.Text).ToArray();
+            Assert.Equal(["Totals", heatTotals["users"]!.ToString(), heatTotals["activities"]!.ToString()], footTexts);
         }
 
         // 3. SoD Risk Summary: XLSX (5 sheets), PDF, editable DOCX
