@@ -7,7 +7,9 @@ import { addMembership, fetchUserClassification, removeMembership, type Classifi
 import { Button } from '@/components/Shared/Button'
 import { Dialog } from '@/components/Shared/Dialog'
 import { FormField, controlClass } from '@/components/Shared/Controls'
-import { EvidenceDisclosure, LoadingState, StatusBadge } from '@/components/Shared/Presentation'
+import { FunctionalGroupPills } from '@/components/Shared/FunctionalGroupPills'
+import { InfoTip } from '@/components/Shared/InfoTip'
+import { LoadingState, StatusBadge } from '@/components/Shared/Presentation'
 import { confirmationText } from '@/lib/functionalGroupText'
 import { GroupPicker } from './GroupPicker'
 
@@ -117,50 +119,62 @@ export function ManageGroupsDialog({ username, data, changeId = '', onClose }: {
   )
 }
 
-/** User Details: AuthLens-maintained classification, separate from the imported Directory fields. A business classification only: SAP access is never changed. */
+/** User Details (USR-01): compact Functional Group pills reusing the shared table pill design. Assignment history, confirmation metadata and
+ *  confirm/remove actions stay accessible in ManageGroupsDialog for authorized administrators. */
 export function FunctionalGroupPanel({ username }: { username: string }) {
   const query = useQuery({ queryKey: classificationKey(username), queryFn: () => fetchUserClassification(username) })
   const [editing, setEditing] = useState(false)
   const data = query.data, current = data?.classification
-  const count = current?.memberships.length ?? 0
+  const memberships = current?.memberships ?? []
+  const count = memberships.length
+  const ordered = [
+    ...memberships.filter(item => item.group.status !== 'archived'),
+    ...memberships.filter(item => item.group.status === 'archived'),
+  ]
+  const needsReviewCount = memberships.filter(item => item.status === 'Needs review').length
   return (
-    <section aria-label="Functional Group" className="profile-functional-group">
+    <section aria-label="Functional Group" className="profile-group profile-functional-group">
       <div className="profile-group-header">
-        <h2><UsersRound size={18} aria-hidden="true" />Functional Groups</h2>
+        <h2>
+          <UsersRound size={18} aria-hidden="true" />
+          Functional Groups
+          <InfoTip label="About Functional Groups">
+            <p>Business classification maintained in AuthLens. A user can belong to several groups; it never changes SAP access. Directory Department, Job Title and SAP user group are imported separately.</p>
+          </InfoTip>
+        </h2>
         {current && (
-          <Permission permission="admin"><span className="inline-flex flex-wrap gap-2">
-            <Button variant={count ? 'secondary' : 'primary'} onClick={() => setEditing(true)} aria-label={count ? 'Add group' : 'Assign group'}>{count ? <Plus size={16} aria-hidden="true" /> : <UsersRound size={16} aria-hidden="true" />}{count ? 'Add group' : 'Assign group'}</Button>
-            {count > 0 && <Button onClick={() => setEditing(true)} aria-label="Manage groups"><Settings2 size={16} aria-hidden="true" />Manage groups</Button>}
+          <Permission permission="admin"><span className="ui-actions">
+            <Button size="compact" variant={count ? 'secondary' : 'primary'} onClick={() => setEditing(true)} aria-label={count ? 'Add group' : 'Assign group'}>{count ? <Plus size={14} aria-hidden="true" /> : <UsersRound size={14} aria-hidden="true" />}{count ? 'Add group' : 'Assign group'}</Button>
+            {count > 0 && <Button size="compact" onClick={() => setEditing(true)} aria-label="Manage groups"><Settings2 size={14} aria-hidden="true" />Manage groups</Button>}
           </span></Permission>
         )}
       </div>
       {query.isError ? <p role="alert">{message(query.error, 'Functional Group data is unavailable.')}</p> : !current ? <LoadingState /> : (
-        <>
-          {count ? (
-            <>
-              {/* Active groups first; memberships of archived groups stay visible as their own, clearly labelled list. */}
-              {[['Functional Group memberships', current.memberships.filter(item => item.group.status !== 'archived'), ''] as const,
-                ['Archived Functional Group memberships', current.memberships.filter(item => item.group.status === 'archived'), 'Archived groups (kept on the user, cannot be newly assigned)'] as const].map(([label, items, heading]) => items.length > 0 && (
-                <div key={label} className="grid gap-1">
-                  {heading && <h3 className="fg-meta">{heading}</h3>}
-                  <ul className="fg-memberships" aria-label={label}>{items.map(item => (
-                    <li key={item.group_id} className="fg-membership" data-status={item.status}>
-                      <div className="fg-membership-main">
-                        <strong className="fg-name">{item.group.name}{item.group.status === 'archived' && ' (archived)'}</strong>
-                        <ClassificationPill status={item.status} />
-                        {confirmationText(item.confirmed_at, item.confirmed_by, item.status === 'Confirmed') && <span className="fg-meta">{confirmationText(item.confirmed_at, item.confirmed_by, item.status === 'Confirmed')}</span>}
-                        {item.review && <span className="fg-meta">Review required: {item.review.reason}</span>}
-                      </div>
-                    </li>))}</ul>
-                </div>))}
-            </>
-          ) : <div className="fg-summary"><strong className="fg-name">Unassigned</strong><ClassificationPill status="Unassigned" /></div>}
+        <div className="grid gap-2">
+          {count > 0 ? (
+            <FunctionalGroupPills
+              wrap
+              username={username}
+              groups={ordered.map(item => ({
+                id: item.group.id,
+                name: item.group.name,
+                status: item.group.status,
+                needsReview: item.status === 'Needs review',
+              }))}
+            />
+          ) : (
+            <p className="ui-description">Unassigned — no Functional Groups assigned yet.</p>
+          )}
+          {needsReviewCount > 0 && (
+            <p className="ui-description">
+              <StatusBadge tone="warning">{needsReviewCount} {needsReviewCount === 1 ? 'membership needs review' : 'memberships need review'}</StatusBadge>
+            </p>
+          )}
           {(data?.suggestion?.groups ?? []).some(group => !group.already_member) && (
-            <p className="fg-meta">Suggested (advisory): {data!.suggestion!.groups.filter(group => !group.already_member).map(group => group.group_name).join(', ')}</p>)}
-          <p className="fg-meta">Business classification maintained in AuthLens. It does not change SAP access.</p>
-          <EvidenceDisclosure title="About Functional Groups"><p className="ui-description">Functional Groups are maintained in AuthLens. A user can belong to several groups. Directory Department, Job Title and SAP user group are imported and displayed separately.</p></EvidenceDisclosure>
+            <p className="fg-meta">Suggested (advisory): {data!.suggestion!.groups.filter(group => !group.already_member).map(group => group.group_name).join(', ')}</p>
+          )}
           <Permission permission="admin">{editing && data && <ManageGroupsDialog username={username} data={data} onClose={() => setEditing(false)} />}</Permission>
-        </>
+        </div>
       )}
     </section>
   )

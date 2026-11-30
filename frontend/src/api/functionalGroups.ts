@@ -65,8 +65,21 @@ export const saveClassification = (username: string, body: { group_id: string | 
   apiRequest<Classification>(`${base}/users/${encodeURIComponent(username)}`, 'PUT', body)
 
 export type OrganizationOption = { value: string; label: string; count: number }
+export type OrganizationOptionsResponse = {
+  sap_user_groups?: OrganizationOption[]
+  functional_groups: OrganizationOption[]
+  managers: OrganizationOption[]
+  matching_users?: number
+}
 export const organizationKey = ['functional-group-options'] as const
-export const fetchOrganizationOptions = () => apiRequest<{ functional_groups: OrganizationOption[]; managers: OrganizationOption[] }>(`${base}/options`)
+export const fetchOrganizationOptions = (filters?: { groups?: string[]; functional_groups?: string[]; managers?: string[] }) => {
+  const params = new URLSearchParams()
+  for (const g of filters?.groups ?? []) params.append('groups', g)
+  for (const fg of filters?.functional_groups ?? []) params.append('functional_groups', fg)
+  for (const m of filters?.managers ?? []) params.append('managers', m)
+  const qs = params.toString()
+  return apiRequest<OrganizationOptionsResponse>(`${base}/options${qs ? `?${qs}` : ''}`)
+}
 
 export type RoleFrequency = { role: string; users: number; eligible: number; frequency: number; kind: 'common' | 'shared' | 'uncommon' | 'not compared'; holders: string[] }
 export type ComparedUser = { username: string; full_name: string; account_status: string; roles: number }

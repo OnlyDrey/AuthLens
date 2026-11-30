@@ -143,8 +143,10 @@ export function UserProfile({ user }: { user: UserDetail }) {
         )}
       </section>
       </div>
-      <UserReviewProgress username={user.username} />
-      <FunctionalGroupPanel username={user.username} />
+      <div className="profile-summary-row">
+        <UserReviewProgress username={user.username} />
+        <FunctionalGroupPanel username={user.username} />
+      </div>
 
       {employee?.account_status === 'Disabled' &&
         accountValidity(user.account_status) === 'Valid' &&
