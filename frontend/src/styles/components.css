@@ -998,7 +998,7 @@ progress::-moz-progress-bar { background:var(--progress-fill); }
 .filter-sidebar > header { display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); min-height:var(--control-height); }
 .filter-sidebar-actions { display:flex; align-items:center; gap:var(--space-2); }
 .filter-sidebar-actions .ui-button-compact,.filter-sidebar-actions .ui-button-icon { min-height:var(--control-compact); height:var(--control-compact); }
-.filter-sidebar-actions .ui-button-icon { width:var(--control-compact); padding:0; }
+.filter-sidebar-actions .ui-button-icon { width:var(--control-compact); min-width:var(--control-compact); padding:0; }
 
 /* Status pills: taller, vertically centered content and one minimum height everywhere. */
 .evidence-badge,.ui-status-badge { display:inline-flex; align-items:center; gap:var(--space-1); min-height:1.75rem; padding:var(--space-1) var(--space-3); line-height:1.3; }

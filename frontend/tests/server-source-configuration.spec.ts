@@ -103,7 +103,7 @@ test('the host file picker browses the AuthLens host, selects a CSV, explains re
   await area.getByRole('button',{name:'Browse host…',exact:true}).click()
   const picker=page.getByRole('dialog',{name:'Select a file on the AuthLens host'})
   await expect(picker).toContainText('SYNTHETIC-HOST')
-  await expect(picker.getByRole('button',{name:'Select',exact:true})).toBeDisabled()
+  await expect(picker.getByRole('button',{name:'Select file',exact:true})).toBeDisabled()
   await picker.getByRole('button',{name:/Exports Approved folder/}).click()
   await expect(picker.getByRole('region',{name:'Contents of D:\\Exports'})).toBeVisible()
   await picker.getByRole('button',{name:'Open folder 2026'}).click()
@@ -123,7 +123,7 @@ test('the host file picker browses the AuthLens host, selects a CSV, explains re
   await picker.getByRole('button',{name:'Approve folder',exact:true}).click()
   await expect(picker.getByRole('status').filter({hasText:'Approved E:\\Drop'})).toBeVisible()
   await picker.getByRole('button',{name:'Select file users.csv'}).click()
-  await picker.getByRole('button',{name:'Select',exact:true}).click()
+  await picker.getByRole('button',{name:'Select file',exact:true}).click()
   await expect(picker).toHaveCount(0)
   await expect(area.getByLabel('File on SYNTHETIC-HOST',{exact:true})).toHaveValue('D:\\Exports\\users.csv')
   // Mobile: the same picker fits the viewport without horizontal page scroll.
@@ -152,5 +152,86 @@ test('changing the update mode keeps the configured file and active data and say
   await area.getByRole('radio',{name:/Upload from this device/}).check()
   await mode.selectOption('dynamic')
   await expect(area.getByText(/An uploaded copy cannot follow changes on the device it came from/)).toBeVisible()
+ }finally{await cleanup(request,directory)}
+})
+
+test('Approved Folders admin tab enforces explicit approval, checks service access, shows dependencies and revokes safely',async({page,request})=>{
+ const directory=await seedGovernance(request,'static')
+ try{
+  // Desktop mode does not expose Approved Folders administration.
+  await openSources(page)
+  await expect(page.getByRole('tab',{name:'Approved Folders',exact:true})).toHaveCount(0)
+
+  await serverSettings(page,request)
+  await page.reload()
+  await page.route(/\/api\/server\/sources\/(roles|users|employees|sod)$/,route=>route.fulfill({json:{path:'',host:'SYNTHETIC-HOST',authorization:'none'}}))
+  const approvedList=['D:\\Exports\\SAP']
+  const revoked:string[]=[]
+  await page.route(/\/api\/server\/sources\/roots(\?.*)?$/,async route=>{
+   const method=route.request().method()
+   if(method==='POST'){
+    const body=route.request().postDataJSON() as {path:string;approve_folder_access:boolean}
+    expect(body.approve_folder_access).toBe(true)
+    approvedList.push(body.path)
+    return route.fulfill({json:{approved:true,path:body.path}})
+   }
+   if(method==='DELETE'){
+    const target=new URL(route.request().url()).searchParams.get('path')??''
+    revoked.push(target)
+    const idx=approvedList.indexOf(target)
+    if(idx>=0)approvedList.splice(idx,1)
+    return route.fulfill({json:{revoked:true,path:target}})
+   }
+   return route.fulfill({json:{
+    host:'SYNTHETIC-HOST',
+    approved:[...approvedList],
+    operator_roots:['\\\\fileserver.example.org\\share\\exports'],
+    dependencies:{'D:\\Exports\\SAP':[{source:'users',name:'User Access',path:'D:\\Exports\\SAP\\users.csv'}]},
+    max:24,
+   }})
+  })
+  await page.route(/\/api\/server\/sources\/browse(\?.*)?$/,async route=>{
+   const target=new URL(route.request().url()).searchParams.get('path')??''
+   if(target.startsWith('\\\\'))return route.fulfill({status:403,json:{detail:'The AuthLens service identity cannot list this folder.',category:'access_denied'}})
+   return route.fulfill({json:{host:'SYNTHETIC-HOST',path:target,root:target,parent:null,network:false,truncated:false,breadcrumbs:[{name:'SAP',path:target}],entries:[{name:'users.csv',path:`${target}\\users.csv`,kind:'file',size:1024,modified:'2026-11-30T10:00:00Z',supported:true}]}})
+  })
+
+  await openSources(page)
+  await page.getByRole('tab',{name:'Approved Folders',exact:true}).click()
+  const region=page.getByRole('region',{name:'Approved folders',exact:true})
+  await expect(region).toContainText('SYNTHETIC-HOST')
+  await expect(region).toContainText('D:\\Exports\\SAP')
+  await expect(region).toContainText('Operator root')
+  await expect(region).toContainText('Managed by host')
+  await expect(region.getByRole('button',{name:'User Access',exact:true})).toBeVisible()
+
+  // Check access via AuthLens service identity: local succeeds, restricted UNC shows access denied.
+  const localRow=region.locator('tr',{hasText:'D:\\Exports\\SAP'})
+  await localRow.getByRole('button',{name:'Check access',exact:true}).click()
+  await expect(localRow).toContainText('Accessible (1 CSV file, 0 subfolders)')
+  const uncRow=region.locator('tr',{hasText:'\\\\fileserver.example.org\\share\\exports'})
+  await uncRow.getByRole('button',{name:'Check access',exact:true}).click()
+  await expect(uncRow).toContainText('Access denied')
+  await expect(uncRow).toContainText('service identity cannot list')
+  await expect(uncRow.getByRole('button',{name:'Revoke',exact:true})).toHaveCount(0)
+
+  // Approving a new folder requires explicit confirmation checkbox.
+  await region.getByRole('button',{name:'Approve folder',exact:true}).click()
+  const approveDialog=page.getByRole('dialog',{name:'Approve server folder',exact:true})
+  await approveDialog.getByLabel('Host or network folder path',{exact:true}).fill('E:\\SAP\\Drop')
+  await expect(approveDialog.getByRole('button',{name:'Approve folder',exact:true})).toBeDisabled()
+  await approveDialog.getByRole('checkbox').check()
+  await approveDialog.getByRole('button',{name:'Approve folder',exact:true}).click()
+  await expect(region).toContainText('E:\\SAP\\Drop')
+  await expect(region).toContainText('No source files were imported or modified.')
+
+  // Revoking shows dependent sources warning and preservation notice.
+  await localRow.getByRole('button',{name:'Revoke',exact:true}).click()
+  const revokeDialog=page.getByRole('dialog',{name:'Revoke folder approval',exact:true})
+  await expect(revokeDialog).toContainText('User Access')
+  await expect(revokeDialog).toContainText('Existing imported datasets, review snapshots, and saved source configurations are always preserved')
+  await revokeDialog.getByRole('button',{name:'Revoke approval',exact:true}).click()
+  expect(revoked).toEqual(['D:\\Exports\\SAP'])
+  await expect(region).toContainText('Approval revoked for D:\\Exports\\SAP')
  }finally{await cleanup(request,directory)}
 })

@@ -83,8 +83,9 @@ test('secondary navigation, explorer and SoD settings actions carry icons and re
   await openSod(page, 'Reviews')
   const reviewViews = page.getByRole('navigation', { name: 'Review views', exact: true })
   for (const name of ['Work Queue', 'Remediation']) await expect(reviewViews.getByRole('link', { name, exact: true }).locator('svg')).toHaveCount(1)
-  await goTo(page, 'Review Reports') // NAV-4
-  for (const name of ['Formal review report', 'Access remediation report']) await expect(page.getByRole('tab', { name, exact: true }).locator('svg')).toHaveCount(1)
+  await goTo(page, 'Reports') // NAV-4
+  const reportViews = page.getByRole('navigation', { name: 'Report views', exact: true })
+  for (const name of ['Reports', 'Evidence', 'Saved Templates']) await expect(reportViews.getByRole('link', { name, exact: true }).locator('svg')).toHaveCount(1)
   await main(page).getByRole('link', { name: 'SoD', exact: true }).click()
   await page.getByRole('navigation', { name: 'SoD views', exact: true }).getByRole('link', { name: 'Access Explorer', exact: true }).click()
   await page.getByRole('tab', { name: 'Roles', exact: true }).click()

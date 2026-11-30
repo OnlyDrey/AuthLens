@@ -16,7 +16,7 @@ test('Reviews is a top-level workspace whose overview leads directly to the revi
  // WP37: an analytical dashboard replaces the navigation cards; the destinations stay in the Review views navigation.
  for(const name of ['Access Review Progress','Review Coverage','Requires Attention','Review Decision Details','Remediation','Review Periods'])await expect(page.getByRole('region',{name,exact:true})).toBeVisible()
  await expect(page.getByRole('region',{name:'Review workflows',exact:true})).toHaveCount(0)
- await expect(page.getByRole('region',{name:'Access Review Progress',exact:true})).toContainText('Current evidence')
+ await expect(page.getByRole('region',{name:'Access Review Progress',exact:true})).toContainText('0 of 3 users have all review items covered')
  await expect(page.getByLabel('Account reviews',{exact:true})).toContainText('Account Review page filters do not apply here')
  // The analytical heatmap stays in SoD, so the queue entry point is not pushed below a large visualization.
  await expect(page.getByRole('region',{name:/heatmap/i})).toHaveCount(0)
@@ -39,8 +39,8 @@ test('legacy SoD review routes redirect to the matching Reviews page',async({pag
  // NAV-1: SoD reports and the former Reviews "Reports and Evidence" page open Review Reports in the Reports module
  for(const legacy of ['#/sod/reports','#/reviews/reports']){
   await page.goto('/'+legacy);await page.reload()
-  await expect(page).toHaveURL(/#\/reports\/review$/)
-  await expect(page.getByRole('navigation',{name:'Report views',exact:true}).getByRole('link',{name:'Review Reports',exact:true})).toHaveAttribute('aria-current','page')
+  await expect(page).toHaveURL(/#\/reports$/)
+  await expect(page.getByRole('navigation',{name:'Report views',exact:true}).getByRole('link',{name:'Reports',exact:true})).toHaveAttribute('aria-current','page')
  }
 })
 
