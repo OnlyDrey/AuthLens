@@ -9,6 +9,17 @@ import { formatRemaining, sessionCountdown, type SessionTiming } from '@/lib/ses
 export const SESSION_CHANNEL = 'authlens-session'
 const POLL_MS = 30_000
 
+export function notifySessionPolicyUpdated() {
+  try {
+    const bc = new BroadcastChannel(SESSION_CHANNEL)
+    bc.postMessage({ type: 'policy-updated' })
+    bc.close()
+  } catch {
+    // BroadcastChannel unavailable
+  }
+  window.dispatchEvent(new Event('authlens-session-policy-updated'))
+}
+
 export function expireSession(reason: 'inactivity' | 'absolute' | 'signed-out') {
   window.dispatchEvent(new CustomEvent('authlens-sign-in-required', { detail: { reason } }))
 }
@@ -38,11 +49,13 @@ export function SessionTimeout({ onSignOut }: { onSignOut: () => Promise<void> }
     void read()
     const poll = window.setInterval(() => void read(), POLL_MS)
     const tick = window.setInterval(() => setNow(Date.now()), 1000)
+    const onPolicyUpdated = () => void read()
+    window.addEventListener('authlens-session-policy-updated', onPolicyUpdated)
     try {
       channel.current = new BroadcastChannel(SESSION_CHANNEL)
-      channel.current.onmessage = event => { if (event.data?.type === 'continued') void read(); if (event.data?.type === 'signed-out') expireSession('signed-out') }
+      channel.current.onmessage = event => { if (event.data?.type === 'continued' || event.data?.type === 'policy-updated') void read(); if (event.data?.type === 'signed-out') expireSession('signed-out') }
     } catch { channel.current = null }
-    return () => { window.clearInterval(poll); window.clearInterval(tick); channel.current?.close() }
+    return () => { window.clearInterval(poll); window.clearInterval(tick); window.removeEventListener('authlens-session-policy-updated', onPolicyUpdated); channel.current?.close() }
   }, [read])
 
   const state = timing ? sessionCountdown(timing.value, timing.readAt, now) : null

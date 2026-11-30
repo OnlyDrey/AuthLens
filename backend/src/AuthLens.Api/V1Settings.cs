@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using AuthLens.Application;
+using AuthLens.Application.Accounts;
 using AuthLens.Persistence;
 
 namespace AuthLens.Api;
@@ -12,6 +13,21 @@ public sealed class V1Settings(WriteCoordinator writer, IDbContextFactory<AuthLe
 {
     public static readonly string[] ServerManaged = ["revision", "schema_version", "data_lifecycle", "data_csv_path", "user_csv_path", "employee_csv_path", "sod_csv_path", "employee_snapshot_id"];
     public static readonly string[] PathFields = ["data_csv_path", "user_csv_path", "employee_csv_path", "sod_csv_path"];
+    public const int DefaultSessionInactivityMinutes = 30;
+
+    public static JsonObject DefaultSessionInactivity() => new() { ["enabled"] = true, ["timeout_minutes"] = DefaultSessionInactivityMinutes };
+
+    public static bool TryReadSessionInactivity(JsonObject? settings, out bool enabled, out int timeoutMinutes)
+    {
+        (enabled, timeoutMinutes) = (true, DefaultSessionInactivityMinutes);
+        if (settings?["session_inactivity"] is not JsonObject node) return false;
+        if (node["enabled"] is not JsonValue e || !e.TryGetValue<bool>(out enabled)) return false;
+        if (node["timeout_minutes"] is not JsonValue m || !m.TryGetValue<int>(out timeoutMinutes)) return false;
+        return true;
+    }
+
+    public static bool IsDefaultSessionInactivity(JsonObject? settings) =>
+        !TryReadSessionInactivity(settings, out var enabled, out var minutes) || (enabled && minutes == DefaultSessionInactivityMinutes);
 
     public async Task<JsonObject> GetAsync(CancellationToken cancellation)
     {
@@ -56,11 +72,23 @@ public sealed class V1Settings(WriteCoordinator writer, IDbContextFactory<AuthLe
         var defaults = V1Compatibility.DefaultSettingsDocument();
         foreach (var (key, value) in candidate)
         {
+            if (key == "session_inactivity") continue;
             if (!defaults.ContainsKey(key)) return $"Unknown settings field '{key}'.";
             var expected = defaults[key]?.GetValueKind();
             var actual = value?.GetValueKind();
             if (expected is not null && actual is not null && actual != System.Text.Json.JsonValueKind.Null && Kind(expected.Value) != Kind(actual.Value))
                 return $"Settings field '{key}' has the wrong type.";
+        }
+        if (candidate.ContainsKey("session_inactivity"))
+        {
+            if (candidate["session_inactivity"] is not JsonObject session || session.Any(p => p.Key is not ("enabled" or "timeout_minutes")))
+                return "session_inactivity: only enabled and timeout_minutes are supported.";
+            if (session["enabled"] is not JsonValue enabledNode || !enabledNode.TryGetValue<bool>(out _)
+                || session["timeout_minutes"] is not JsonValue minutesNode || !minutesNode.TryGetValue<int>(out var minutes))
+                return "session_inactivity: enabled must be boolean and timeout_minutes must be an integer.";
+            var unchangedLegacy = current["session_inactivity"] is JsonObject existing && JsonNode.DeepEquals(existing, session);
+            if (!unchangedLegacy && !AccountStore.SupportedIdleMinutes.Contains(minutes))
+                return $"session_inactivity: timeout_minutes must be one of {string.Join(", ", AccountStore.SupportedIdleMinutes)}.";
         }
         // The RefreshSchedule model (a readable daily time or cron expression, a valid zone name pattern).
         if (candidate["refresh_schedule"] is JsonObject schedule && V1RefreshSchedule.Parse(schedule.DeepClone().AsObject()).Error is { } scheduleError)

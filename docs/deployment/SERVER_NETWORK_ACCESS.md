@@ -82,18 +82,35 @@ Sessions use host-only Secure, HttpOnly, SameSite=Strict cookies over HTTPS. Eac
 that value on writes in addition to same-origin enforcement. Session identifiers, CSRF values and one-time codes are stored as digests where applicable.
 Failed sign-ins are throttled. Unknown users receive the same password-verification path.
 
-**Inactivity and absolute session lifetime (BUG-04, after RC4).** The server ends a session after the policy's inactivity lifetime (default
-30 minutes, 5 minutes to 8 hours) or its absolute lifetime (default 12 hours, 1 to 24 hours; never shorter than the inactivity lifetime),
-whichever comes first; administrators change both in the account policy (`/api/auth/policy`, validated on the server). Expiry is enforced by
+**Inactivity and absolute session lifetime (BUG-04, SEC-01).** The server ends a session after the configured inactivity lifetime (default
+30 minutes; administrator-configurable in **Settings → Security & Governance → User Management → Session Management** across `5 minutes`,
+`15 minutes`, `30 minutes`, `1 hour`, `2 hours`, `4 hours`, `8 hours`, and `24 hours`, or disabled entirely) or its independent absolute
+lifetime (default 12 hours, 1 to 24 hours; also configurable via `/api/auth/policy`), whichever comes first. Administrators save Session
+Management changes through the standard **Apply settings** (`POST /api/configuration`) workflow, which persists `session_inactivity` in
+settings and synchronizes `security/accounts.sqlite3` live without requiring a service restart. Changes take effect immediately on existing
+authenticated sessions (evaluated per request: tightening enforces the shorter window immediately, loosening extends the inactivity window,
+and disabling stops inactivity expiry without signing out active sessions), broadcast across open browser tabs, persist across application
+and service restarts, and record `policy.session_inactivity_update` (`before`/`after` `{ idle_enabled, idle, absolute }`) in the security
+audit. Non-administrators receive `403 Forbidden`. Existing configurations and backups lacking `session_inactivity` remain compatible and
+preserve the 30-minute enabled default on fresh installations and resets (custom values travel in private exports).
+
+Disabling the inactivity timeout disables only inactivity-based automatic sign-out (the duration selector is disabled while retaining the
+previously selected duration, and a security warning is displayed). It never disables explicit logout, administrative session revocation,
+account disablement enforcement, authentication/authorization/CSRF checks, or the independent absolute session lifetime (default 12 hours).
+
+Expiry is enforced by
 the request boundary on every API call, so an expired session is refused (401) and cannot be revived. Only user activity moves the inactivity
 clock: reads the browser makes without recent user input (polling, refresh on focus, the session timer) carry `X-AuthLens-Activity: passive`
 and do not extend it, while writes and reads within a minute of real input do. Before an inactivity expiry the UI shows **Are you still
 there?** with a countdown and **Continue session** (an explicit `POST /api/auth/session/continue`) or **Sign out**; the warning starts a fifth of
 the inactivity lifetime before the end (at least one, at most five minutes, never more than the lifetime itself). The absolute lifetime is never
-extended; its warning offers only sign-out. On expiry the UI clears every cached query, shows the sign-in page with the reason, and submits
-nothing pending (an open review decision stays unsent). Other tabs follow a continue or sign-out within a second (BroadcastChannel) and otherwise
-on their next 30-second read. API responses are `no-store`. Covered by .NET `AccountsTests` (passive reads, activity, continue, absolute limit,
-invalid policy) and the browser spec `session-timeout.spec.ts`; native acceptance pending on a candidate that contains it.
+extended; its warning offers only sign-out (and remains active when inactivity timeout is disabled). On expiry the UI clears every cached query,
+shows the sign-in page with the reason, and submits nothing pending (an open review decision stays unsent). Other tabs follow a continue,
+policy update, or sign-out within a second (BroadcastChannel) and otherwise on their next 30-second read. API responses are `no-store`. Covered
+by .NET `AccountsTests` and `ConfigurationTests` (all 8 durations, disabled state, live enforcement, passive reads, activity, continue,
+explicit logout, admin revocation, account disablement, absolute lifetime, admin permission enforcement, restart persistence, audit logging,
+and legacy import/export compatibility), frontend unit tests (`session-timing.test.ts`), and browser specs (`session-timeout.spec.ts`,
+`session-inactivity-settings.spec.ts`); native acceptance pending on a candidate that contains it.
 
 Permissions are enforced per route: viewers read/export, reviewers also record permitted decisions, administrators manage data/settings/accounts.
 Unknown writes are denied. Account management requires a real administrator session. Permanent deletion checks expected revision and exact username,

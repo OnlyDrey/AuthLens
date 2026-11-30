@@ -1,15 +1,17 @@
 import {IdentityMigration} from './IdentityMigration'
 import {useMemo,useState} from 'react'
 import {useQuery,useQueryClient} from '@tanstack/react-query'
-import {KeyRound,LogOut,Pencil,Plus,RotateCw,ShieldCheck,Trash2,UserCheck,UserX,UsersRound} from 'lucide-react'
+import {Clock,KeyRound,LogOut,Pencil,Plus,RotateCw,ShieldCheck,Trash2,UserCheck,UserX,UsersRound} from 'lucide-react'
 import {apiRequest} from '@/api/client'
+import {DEFAULT_SESSION_INACTIVITY,SESSION_INACTIVITY_DURATIONS,type Configuration,type SessionInactivitySettings} from '@/api/configuration'
 import {authMessage,formatAccountTime,PASSWORD_MAX,PASSWORD_MIN,RoleBadge,useAuthentication,type Account} from '@/components/Auth/Authentication'
 import {ActionMenu} from '@/components/Shared/ActionMenu'
 import {Button} from '@/components/Shared/Button'
-import {Checkbox,FormField,Input,PasswordInput,SearchInput} from '@/components/Shared/Controls'
+import {Checkbox,FormField,Input,PasswordInput,SearchInput,Toggle} from '@/components/Shared/Controls'
 import {ClearFilterButton} from '@/components/Shared/ClearFilterButton'
 import {ConfirmDialog} from '@/components/Shared/ConfirmDialog'
 import {Dialog} from '@/components/Shared/Dialog'
+import {Notification} from '@/components/Shared/Notification'
 import {Select} from '@/components/Shared/Select'
 import {EnabledBadge} from '@/components/Shared/StatusBadges'
 import {DataTable,EmptyState,ErrorState,LoadingState,StatusBadge} from '@/components/Shared/Presentation'
@@ -19,10 +21,16 @@ type Pending={title:string;body:string;confirmLabel:string;action:()=>Promise<vo
 const ROLES:Account['role'][]=['administrator','reviewer','viewer']
 const roleName=(role:string)=>role.charAt(0).toUpperCase()+role.slice(1)
 
-/** Settings → User Management: application accounts, their actions and the security audit. Every change is authorized and audited by the server;
+/** Settings → User Management: application accounts, session management and the security audit. Every change is authorized and audited by the server;
  *  the page only filters what the server returned. */
-export function UserManagement(){
+export function UserManagement({draft,onChange}:{draft?:Configuration|null;onChange?:(next:Configuration)=>void}){
  const qc=useQueryClient(),me=useAuthentication().user
+ const sessionPolicy:SessionInactivitySettings=draft?.session_inactivity??DEFAULT_SESSION_INACTIVITY
+ const updateSessionPolicy=(patch:Partial<SessionInactivitySettings>)=>{
+  if(!draft||!onChange)return
+  onChange({...draft,session_inactivity:{...sessionPolicy,...patch}})
+ }
+ const hasPresetDuration=SESSION_INACTIVITY_DURATIONS.some(option=>option.minutes===sessionPolicy.timeout_minutes)
  const users=useQuery({queryKey:['auth-users'],queryFn:()=>apiRequest<{items:Account[]}>('/api/auth/users')})
  const audit=useQuery({queryKey:['auth-audit'],queryFn:()=>apiRequest<{items:AuditEvent[]}>('/api/auth/audit')})
  const [search,setSearch]=useState(''),[role,setRole]=useState(''),[status,setStatus]=useState(''),[editing,setEditing]=useState<Account|'new'|null>(null)
@@ -75,6 +83,38 @@ export function UserManagement(){
    :<EmptyState>{filtered?<>No accounts match these filters. <Button variant="ghost" size="compact" onClick={clear}>Clear filters</Button></>:'No application accounts yet.'}</EmptyState>}
   </>}
  </section>
+ {draft&&onChange&&<section className="settings-card space-y-4 min-w-0" aria-labelledby="session-management-title">
+  <header className="ui-section-header">
+   <div className="grid gap-1">
+    <h2 id="session-management-title"><Clock size={18} aria-hidden="true"/>Session Management</h2>
+    <p className="ui-description">Configure automatic sign-out after user inactivity. Changes apply immediately to active sessions when you apply settings, without restarting the service. Independent maximum session lifetime (12 hours) remains enforced.</p>
+   </div>
+  </header>
+  <div className="flex flex-wrap items-center justify-between gap-3">
+   <div className="grid gap-0.5 min-w-0">
+    <span className="text-sm font-medium text-[var(--text)]">Enable inactivity timeout</span>
+    <span className="text-xs text-[var(--muted)]">Automatically sign out sessions after the selected period without interactive user activity.</span>
+   </div>
+   <Toggle label="Enable inactivity timeout" checked={sessionPolicy.enabled} onChange={enabled=>updateSessionPolicy({enabled})}/>
+  </div>
+  <div className="max-w-sm">
+   <FormField label="Inactivity timeout duration" description="Applies to interactive user activity. Background polling and passive status refreshes do not extend an inactive session.">
+    <Select
+     aria-label="Inactivity timeout duration"
+     value={String(sessionPolicy.timeout_minutes)}
+     disabled={!sessionPolicy.enabled}
+     onChange={e=>updateSessionPolicy({timeout_minutes:Number(e.target.value)})}
+    >
+     {!hasPresetDuration&&<option value={String(sessionPolicy.timeout_minutes)}>{sessionPolicy.timeout_minutes} minutes (current)</option>}
+     {SESSION_INACTIVITY_DURATIONS.map(option=><option key={option.minutes} value={String(option.minutes)}>{option.label}</option>)}
+    </Select>
+   </FormField>
+  </div>
+  {!sessionPolicy.enabled&&<Notification variant="warning" label="Inactivity timeout disabled">
+   Automatic sign-out due to inactivity is disabled. Unattended browser sessions will remain signed in until explicit logout, administrative session revocation, account disablement, or the independent maximum session lifetime.
+  </Notification>}
+  <p className="text-xs text-[var(--muted)]">Use <strong>Apply settings</strong> below to save session timeout changes. Changes are recorded in the security audit.</p>
+ </section>}
  <SecurityAudit query={audit} accounts={all}/>
  {editing&&<EditAccount account={editing} onClose={()=>setEditing(null)} onSave={async body=>{await apiRequest('/api/auth/users'+(editing==='new'?'':'/'+editing.id),'POST',body);await refresh();setEditing(null);setMessage(editing==='new'?'Account created.':'Account saved.')}}/>}
  {pending&&<ConfirmDialog title={pending.title} confirmLabel={busy?'Saving…':pending.confirmLabel} onCancel={()=>{if(!busy)setPending(null)}} onConfirm={()=>{if(!busy)void run(pending.action)}}><p>{pending.body}</p></ConfirmDialog>}

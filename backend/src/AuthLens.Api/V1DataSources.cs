@@ -36,6 +36,12 @@ public static partial class V1DataSources
             var body = await JsonNode.ParseAsync(http.Request.Body, cancellationToken: ct) as JsonObject;
             if (body is null || body["revision"] is not JsonValue revisionValue || !revisionValue.TryGetValue<int>(out var revision)) return Detail(422, "A settings document with its revision is required.");
             var current = await store.GetAsync(ct);
+            var accounts = http.RequestServices.GetService<AuthLens.Application.Accounts.AccountStore>();
+            if (accounts is not null && !current.ContainsKey("session_inactivity"))
+            {
+                var (curEnabled, curIdleSeconds, _) = await accounts.ReadInactivityPolicyAsync();
+                current["session_inactivity"] = new JsonObject { ["enabled"] = curEnabled, ["timeout_minutes"] = (int)(curIdleSeconds / 60) };
+            }
             if (V1Settings.Validate(body, current) is { } problem) return Detail(problem.StartsWith("Source files", StringComparison.Ordinal) ? 400 : 422, problem);
             // perform_apply: an enabled schedule must also satisfy the run checks (minimum interval, time zone available).
             if (body["refresh_schedule"] is JsonObject schedule && V1RefreshSchedule.Parse(schedule.DeepClone().AsObject()).Schedule is { Enabled: true } enabled)
@@ -45,6 +51,13 @@ public static partial class V1DataSources
                 && http.RequestServices.GetRequiredService<LogoStore>().Read((string?)logoId) is null)
                 return Detail(400, "Configuration could not be applied. Validate profiles, file access, logo and current revision; previous settings remain intact.");
             if ((int)current["revision"]! != revision) return Detail(409, "Settings changed. Reload before applying your edits.");
+            if (accounts is not null && body.ContainsKey("session_inactivity"))
+            {
+                var actor = Actors.Current(http);
+                if (!string.IsNullOrEmpty(actor.SessionId))
+                    try { await accounts.AuthorizeAsync(actor, "accounts"); }
+                    catch (AuthLens.Application.Accounts.AuthException error) { return V1Auth.Refused(error); }
+            }
             void Apply(JsonObject settings)
             {
                 foreach (var (key, value) in body)
@@ -75,14 +88,21 @@ public static partial class V1DataSources
                     });
             }
             else await store.UpdateAsync(revision, Apply, Actors.Name(http), ct);
-            return Results.Content((await V1Compatibility.ConfigurationResponse(store, factory, ct)).ToJsonString(), "application/json");
+            if (accounts is not null && V1Settings.TryReadSessionInactivity(candidate, out var idleEnabled, out var idleMinutes))
+            {
+                var (prevEnabled, prevIdleSeconds, _) = await accounts.ReadInactivityPolicyAsync();
+                if (prevEnabled != idleEnabled || prevIdleSeconds != idleMinutes * 60L)
+                    try { await accounts.UpdateInactivityPolicyAsync(Actors.Current(http), idleEnabled, idleMinutes * 60L); }
+                    catch (AuthLens.Application.Accounts.AuthException error) { return V1Auth.Refused(error); }
+            }
+            return Results.Content((await V1Compatibility.ConfigurationResponse(store, factory, ct, accounts)).ToJsonString(), "application/json");
         });
         api.MapPost("/configuration/theme", async (HttpContext http, V1Settings store, IDbContextFactory<AuthLensDb> factory, HostSettings host, CancellationToken ct) =>
         {
             var theme = (await JsonNode.ParseAsync(http.Request.Body, cancellationToken: ct))?["theme"]?.GetValue<string>();
             if (theme is not ("system" or "dark" or "light")) return Detail(400, "Choose a supported theme.");
             await store.UpdateAsync(null, settings => settings["theme"] = theme, Actors.Name(http), ct);
-            return Results.Content((await V1Compatibility.ConfigurationResponse(store, factory, ct)).ToJsonString(), "application/json");
+            return Results.Content((await V1Compatibility.ConfigurationResponse(store, factory, ct, http.RequestServices.GetService<AuthLens.Application.Accounts.AccountStore>())).ToJsonString(), "application/json");
         });
 
         api.MapGet("/data-sources/history", async (IDbContextFactory<AuthLensDb> factory, CancellationToken ct) =>

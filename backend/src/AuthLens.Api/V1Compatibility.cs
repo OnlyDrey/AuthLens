@@ -208,16 +208,26 @@ public static class V1Compatibility
 
     private static IResult Unprocessable(string message) => Results.Json(new { detail = message }, statusCode: 422);
 
-    private static async Task<IResult> Configuration(V1Settings store, IDbContextFactory<AuthLensDb> factory, CancellationToken ct) =>
-        Results.Content((await ConfigurationResponse(store, factory, ct)).ToJsonString(), "application/json");
+    private static async Task<IResult> Configuration(HttpContext http, V1Settings store, IDbContextFactory<AuthLensDb> factory, CancellationToken ct) =>
+        Results.Content((await ConfigurationResponse(store, factory, ct, http.RequestServices.GetService<AuthLens.Application.Accounts.AccountStore>())).ToJsonString(), "application/json");
 
-    public static async Task<JsonObject> ConfigurationResponse(V1Settings store, IDbContextFactory<AuthLensDb> factory, CancellationToken ct)
+    public static async Task<JsonObject> ConfigurationResponse(V1Settings store, IDbContextFactory<AuthLensDb> factory, CancellationToken ct, AuthLens.Application.Accounts.AccountStore? accounts = null)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         var ids = await SnapshotService.ActiveAsync(db, ct);
+        var settings = await store.GetAsync(ct);
+        if (accounts is not null)
+        {
+            var (enabled, idleSeconds, _) = await accounts.ReadInactivityPolicyAsync();
+            settings["session_inactivity"] = new JsonObject { ["enabled"] = enabled, ["timeout_minutes"] = (int)(idleSeconds / 60) };
+        }
+        else if (!settings.ContainsKey("session_inactivity"))
+        {
+            settings["session_inactivity"] = V1Settings.DefaultSessionInactivity();
+        }
         return new JsonObject
         {
-            ["settings"] = await store.GetAsync(ct),
+            ["settings"] = settings,
             ["notice"] = null,
             ["error"] = null, ["loading"] = false, ["progress"] = null, ["analysis"] = new JsonObject(),
             ["data_revision"] = V1Access.Revision(ids), ["instance_id"] = Boot,

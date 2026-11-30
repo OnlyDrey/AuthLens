@@ -1,5 +1,6 @@
 import {UserManagement} from './UserManagement'
 import {useAuthentication} from '@/components/Auth/Authentication'
+import {notifySessionPolicyUpdated} from '@/components/Auth/SessionTimeout'
 import type { ReactNode } from 'react'
 import {Dialog} from '@/components/Shared/Dialog'
 import {Button} from '@/components/Shared/Button'
@@ -279,6 +280,9 @@ export function SettingsView({
     await qc.invalidateQueries({
       predicate: (q) => q.queryKey[0] !== 'configuration'
     })
+    if (JSON.stringify(previous?.session_inactivity) !== JSON.stringify(result.settings.session_inactivity)) {
+      notifySessionPolicyUpdated()
+    }
     if (dataChanged) onDataChanged()
   }
   const dirty = Boolean(
@@ -642,7 +646,7 @@ export function SettingsView({
               aria-labelledby={`settings-tab-${section}`}
               className="space-y-5 min-w-0"
             >
-              {section === 12 ? <UserManagement/> : section === 10 ? <BackupRestore/> : !draft ? (
+              {section === 12 ? <UserManagement draft={draft} onChange={setDraft}/> : section === 10 ? <BackupRestore/> : !draft ? (
                 <p>Loading settings…</p>
               ) : (
                 <>
@@ -1107,7 +1111,7 @@ export function SettingsView({
             </div>
           </div>
         </div>
-        <div className={section===7||section===8||section===10||section===11||section===12?'hidden':'settings-actions'}>
+        <div className={section===7||section===8||section===10||section===11?'hidden':'settings-actions'}>
           <p role="status" className="text-xs text-[var(--muted)] mr-auto">
             {draft &&
             (['dark', 'light'] as const).some(

@@ -179,4 +179,41 @@ public sealed class ConfigurationTests : IAsyncLifetime
         var reloaded = JsonNode.Parse(await _client.GetStringAsync("/api/reviewer-profile"))!;
         Assert.True(JsonNode.DeepEquals(saved, reloaded));
     }
+
+    [Fact]
+    public async Task Session_inactivity_preserves_legacy_import_compatibility_and_roundtrips_custom_private_exports()
+    {
+        var initial = await Settings();
+        Assert.True((bool)initial["session_inactivity"]!["enabled"]!);
+        Assert.Equal(30, (int)initial["session_inactivity"]!["timeout_minutes"]!);
+
+        // Customize session inactivity and verify private export carries it while redacted export does not.
+        initial["session_inactivity"] = new JsonObject { ["enabled"] = false, ["timeout_minutes"] = 120 };
+        var (saved, _) = await Post("/api/configuration", initial);
+        Assert.Equal(HttpStatusCode.OK, saved);
+        var privateExport = (await Post("/api/configuration/export?include_private=true")).Body!.AsObject();
+        var redactedExport = (await Post("/api/configuration/export")).Body!.AsObject();
+        Assert.False((bool)privateExport["settings"]!["session_inactivity"]!["enabled"]!);
+        Assert.Equal(120, (int)privateExport["settings"]!["session_inactivity"]!["timeout_minutes"]!);
+        Assert.Null(redactedExport["settings"]!["session_inactivity"]);
+
+        // Legacy v1 package without session_inactivity imports cleanly and preserves current session_inactivity.
+        var legacy = Expected()["redacted"]!.DeepClone().AsObject();
+        Assert.Equal(HttpStatusCode.OK, (await Post("/api/configuration/import", legacy)).Status);
+        var afterLegacy = await Settings();
+        Assert.False((bool)afterLegacy["session_inactivity"]!["enabled"]!);
+        Assert.Equal(120, (int)afterLegacy["session_inactivity"]!["timeout_minutes"]!);
+
+        // Reset restores default session inactivity (enabled=true, 30 minutes).
+        Assert.Equal(HttpStatusCode.OK, (await Post("/api/configuration/reset")).Status);
+        var afterReset = await Settings();
+        Assert.True((bool)afterReset["session_inactivity"]!["enabled"]!);
+        Assert.Equal(30, (int)afterReset["session_inactivity"]!["timeout_minutes"]!);
+
+        // Importing the custom private package restores the saved inactivity setting.
+        Assert.Equal(HttpStatusCode.OK, (await Post("/api/configuration/import", privateExport)).Status);
+        var afterPrivate = await Settings();
+        Assert.False((bool)afterPrivate["session_inactivity"]!["enabled"]!);
+        Assert.Equal(120, (int)afterPrivate["session_inactivity"]!["timeout_minutes"]!);
+    }
 }

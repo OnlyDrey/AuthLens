@@ -132,6 +132,22 @@ public static class AuthLensHost
         Endpoints.Map(app);
         V1Compatibility.Map(app);
         MapSession(app, settings);
+        if (settings.Authentication == AuthenticationMode.Accounts)
+        {
+            app.Lifetime.ApplicationStarted.Register(() =>
+            {
+                try
+                {
+                    var persisted = app.Services.GetRequiredService<V1Settings>().GetAsync(CancellationToken.None).GetAwaiter().GetResult();
+                    if (V1Settings.TryReadSessionInactivity(persisted, out var idleEnabled, out var idleMinutes) && AccountStore.SupportedIdleMinutes.Contains(idleMinutes))
+                        app.Services.GetRequiredService<AccountStore>().SyncInactivityPolicyAsync(idleEnabled, idleMinutes * 60L).GetAwaiter().GetResult();
+                }
+                catch (Exception ex)
+                {
+                    startup.LogWarning(ex, "Session inactivity policy startup sync skipped");
+                }
+            });
+        }
         return app;
     }
 

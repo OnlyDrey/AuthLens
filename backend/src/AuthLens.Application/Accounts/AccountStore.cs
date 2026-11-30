@@ -27,9 +27,13 @@ public sealed partial class AccountStore
     };
     public const int Schema = 1;
     public const int LockAfter = 5, Lock = 30, LockMax = 900, LockIdle = 1800, LimitRows = 4096, DenialRows = 10_000, CodeLifetime = 900;
+    public const long DefaultIdleSeconds = 1800;
+    public static readonly int[] SupportedIdleMinutes = [5, 15, 30, 60, 120, 240, 480, 1440];
+    public static readonly long[] SupportedIdleDurations = [300, 900, 1800, 3600, 7200, 14400, 28800, 86400];
+    private const string IdleEnabledMetaKey = "policy:idle_enabled";
     private static readonly string[] Denials = ["session.login_denied", "bootstrap.rejected", "recovery.rejected"];
     private static readonly string[] PublicFields = ["id", "username", "display_name", "role", "enabled", "revision", "created", "last_login"];
-    private static readonly HashSet<string> AuditFields = ["id", "username", "display_name", "role", "enabled", "revision", "idle", "absolute"];
+    private static readonly HashSet<string> AuditFields = ["id", "username", "display_name", "role", "enabled", "revision", "idle", "absolute", "idle_enabled"];
 
     private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _writes = new(1, 1);
@@ -307,13 +311,16 @@ public sealed partial class AccountStore
         }
     }
 
+    private static bool IdleEnabled(SqliteConnection db) => Scalar(db, "SELECT value FROM meta WHERE key=$1", IdleEnabledMetaKey) as string != "0";
+
     private void Authorize(SqliteConnection db, Principal actor, string permission)
     {
         Require(actor, permission);
         var row = Row(db, "SELECT u.*,s.expires,s.seen,s.created AS session_created,p.idle,p.absolute,s.credential_version AS session_version FROM users u JOIN sessions s ON s.user_id=u.id JOIN policy p ON p.id=1 WHERE u.id=$1 AND s.id=$2", actor.Id, actor.SessionId);
         var now = Now;
+        var idleExpired = row is not null && IdleEnabled(db) && D(row, "seen") + L(row, "idle") <= now;
         if (row is null || L(row, "enabled") == 0 || L(row, "credential_version") != L(row, "session_version")
-            || Math.Min(D(row, "expires"), D(row, "session_created") + L(row, "absolute")) <= now || D(row, "seen") + L(row, "idle") <= now)
+            || Math.Min(D(row, "expires"), D(row, "session_created") + L(row, "absolute")) <= now || idleExpired)
             throw new AuthException("authentication_required", 401);
         if (!Permissions[permission].Contains(S(row, "role"))) throw new AuthException("permission_denied", 403);
     }
@@ -417,9 +424,12 @@ public sealed partial class AccountStore
     {
         if (token is null || token.Length is < 20 or > 128) throw new AuthException("authentication_required", 401);
         var (key, now) = (Digest(token), Now);
-        var row = await Use(false, db => Row(db, "SELECT s.*,u.username,u.display_name,u.role,u.enabled,u.credential_version AS actual_version,p.idle,p.absolute FROM sessions s JOIN users u ON s.user_id=u.id JOIN policy p ON p.id=1 WHERE s.id=$1", key));
+        var (row, idleEnabled) = await Use(false, db => (
+            Row(db, "SELECT s.*,u.username,u.display_name,u.role,u.enabled,u.credential_version AS actual_version,p.idle,p.absolute FROM sessions s JOIN users u ON s.user_id=u.id JOIN policy p ON p.id=1 WHERE s.id=$1", key),
+            IdleEnabled(db)));
         if (row is null || L(row, "enabled") == 0 || L(row, "credential_version") != L(row, "actual_version")
-            || Math.Min(D(row, "expires"), D(row, "created") + L(row, "absolute")) <= now || D(row, "seen") + L(row, "idle") <= now)
+            || Math.Min(D(row, "expires"), D(row, "created") + L(row, "absolute")) <= now
+            || (idleEnabled && D(row, "seen") + L(row, "idle") <= now))
             throw new AuthException("authentication_required", 401);
         if (touch && now - D(row, "seen") >= 60) await Use(true, db => Update(db, "UPDATE sessions SET seen=$1 WHERE id=$2 AND seen<$3", now, key, now - 60));
         return new Principal(S(row, "user_id"), S(row, "username"), S(row, "display_name"), S(row, "role"), key);
@@ -429,13 +439,13 @@ public sealed partial class AccountStore
     /// than the idle lifetime itself (derived, so it always follows the configured policy).</summary>
     public static long WarningSeconds(long idle) => Math.Min(idle, Math.Clamp(idle / 5, 60, 300));
 
-    /// <summary>When the current session ends: by inactivity (last activity + idle) or absolutely (creation + absolute, or the stored expiry),
+    /// <summary>When the current session ends: by inactivity (last activity + idle, when enabled) or absolutely (creation + absolute, or the stored expiry),
     /// whichever comes first. Reading it is passive. Times are Unix seconds from the server clock.</summary>
     public Task<Dictionary<string, object?>> SessionTimingAsync(Principal actor) => Use(false, db =>
     {
         var row = Row(db, "SELECT s.seen,s.created,s.expires,p.idle,p.absolute FROM sessions s JOIN policy p ON p.id=1 WHERE s.id=$1", actor.SessionId)
             ?? throw new AuthException("authentication_required", 401);
-        return Timing(row, Now);
+        return Timing(row, Now, IdleEnabled(db));
     });
 
     /// <summary>Explicit continuation from the inactivity warning: records activity now, if the session is still valid (an expired session was
@@ -447,21 +457,35 @@ public sealed partial class AccountStore
         {
             var row = Row(db, "SELECT s.seen,s.created,s.expires,p.idle,p.absolute FROM sessions s JOIN policy p ON p.id=1 WHERE s.id=$1", actor.SessionId)
                 ?? throw new AuthException("authentication_required", 401);
-            if (D(row, "seen") + L(row, "idle") <= now || Math.Min(D(row, "expires"), D(row, "created") + L(row, "absolute")) <= now) throw new AuthException("authentication_required", 401);
+            var idleEnabled = IdleEnabled(db);
+            if ((idleEnabled && D(row, "seen") + L(row, "idle") <= now) || Math.Min(D(row, "expires"), D(row, "created") + L(row, "absolute")) <= now)
+                throw new AuthException("authentication_required", 401);
             Update(db, "UPDATE sessions SET seen=$1 WHERE id=$2", now, actor.SessionId);
             row["seen"] = now;
-            return Timing(row, now);
+            return Timing(row, now, idleEnabled);
         });
     }
 
-    private static Dictionary<string, object?> Timing(Dictionary<string, object?> row, double now)
+    private static Dictionary<string, object?> Timing(Dictionary<string, object?> row, double now, bool idleEnabled)
     {
         var idle = L(row, "idle");
-        var absoluteEnd = Math.Min(D(row, "expires"), D(row, "created") + L(row, "absolute"));
+        var absolute = L(row, "absolute");
+        var absoluteEnd = Math.Min(D(row, "expires"), D(row, "created") + absolute);
         var idleEnd = D(row, "seen") + idle;
-        return new() { ["now"] = now, ["idle_seconds"] = idle, ["absolute_seconds"] = L(row, "absolute"), ["warning_seconds"] = WarningSeconds(idle),
-            ["idle_expires_at"] = idleEnd, ["absolute_expires_at"] = absoluteEnd, ["expires_at"] = Math.Min(idleEnd, absoluteEnd),
-            ["reason"] = idleEnd <= absoluteEnd ? "inactivity" : "absolute" };
+        var expiresAt = idleEnabled ? Math.Min(idleEnd, absoluteEnd) : absoluteEnd;
+        var warningBase = idleEnabled ? Math.Min(idle, absolute) : absolute;
+        return new()
+        {
+            ["now"] = now,
+            ["idle_enabled"] = idleEnabled,
+            ["idle_seconds"] = idle,
+            ["absolute_seconds"] = absolute,
+            ["warning_seconds"] = WarningSeconds(warningBase),
+            ["idle_expires_at"] = idleEnabled ? idleEnd : null,
+            ["absolute_expires_at"] = absoluteEnd,
+            ["expires_at"] = expiresAt,
+            ["reason"] = idleEnabled && idleEnd <= absoluteEnd ? "inactivity" : "absolute",
+        };
     }
 
     /// <summary>Current-password authorization for one recovery-copy verification. The proof is session-bound,
@@ -585,7 +609,58 @@ public sealed partial class AccountStore
     public Task<Dictionary<string, object?>> PolicyAsync(Principal actor)
     {
         Require(actor, "accounts");
-        return Use(false, db => { Authorize(db, actor, "accounts"); return Row(db, "SELECT idle,absolute,revision FROM policy WHERE id=1")!; });
+        return Use(false, db =>
+        {
+            Authorize(db, actor, "accounts");
+            var row = Row(db, "SELECT idle,absolute,revision FROM policy WHERE id=1")!;
+            row["idle_enabled"] = IdleEnabled(db);
+            return row;
+        });
+    }
+
+    /// <summary>Reads the active inactivity policy without requiring an interactive session (for Settings hydration and startup sync).</summary>
+    public Task<(bool Enabled, long IdleSeconds, long AbsoluteSeconds)> ReadInactivityPolicyAsync() => Use(false, db =>
+    {
+        var row = Row(db, "SELECT idle,absolute FROM policy WHERE id=1")!;
+        return (IdleEnabled(db), L(row, "idle"), L(row, "absolute"));
+    });
+
+    /// <summary>Synchronizes the inactivity policy from persisted Settings on startup when Settings carries an explicit value. Never weakens absolute lifetime.</summary>
+    public Task SyncInactivityPolicyAsync(bool idleEnabled, long idleSeconds)
+    {
+        if (!SupportedIdleDurations.Contains(idleSeconds)) throw new AuthException("invalid_session_policy");
+        return Use(true, db =>
+        {
+            var currentEnabled = IdleEnabled(db);
+            var row = Row(db, "SELECT idle FROM policy WHERE id=1")!;
+            if (currentEnabled == idleEnabled && L(row, "idle") == idleSeconds) return false;
+            Execute(db, "UPDATE policy SET idle=$1,revision=revision+1 WHERE id=1", idleSeconds);
+            Execute(db, "INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", IdleEnabledMetaKey, idleEnabled ? "1" : "0");
+            return true;
+        });
+    }
+
+    /// <summary>SEC-01: Updates session inactivity timeout enabled state and duration live (no service restart required). Preserves the independent
+    /// absolute session lifetime, enforces administrator authorization, and records the change in the security audit log.</summary>
+    public Task<Dictionary<string, object?>> UpdateInactivityPolicyAsync(Principal actor, bool idleEnabled, long idleSeconds)
+    {
+        Require(actor, "accounts");
+        if (!SupportedIdleDurations.Contains(idleSeconds)) throw new AuthException("invalid_session_policy");
+        return Use(true, db =>
+        {
+            if (!string.IsNullOrEmpty(actor.SessionId)) Authorize(db, actor, "accounts");
+            else if (!string.Equals(actor.Provenance, "access-token", StringComparison.Ordinal)) throw new AuthException("authentication_required", 401);
+            var before = Row(db, "SELECT idle,absolute,revision FROM policy WHERE id=1")!;
+            var beforeEnabled = IdleEnabled(db);
+            before["idle_enabled"] = beforeEnabled;
+            if (beforeEnabled == idleEnabled && L(before, "idle") == idleSeconds) return before;
+            Execute(db, "UPDATE policy SET idle=$1,revision=revision+1 WHERE id=1", idleSeconds);
+            Execute(db, "INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", IdleEnabledMetaKey, idleEnabled ? "1" : "0");
+            var after = Row(db, "SELECT idle,absolute,revision FROM policy WHERE id=1")!;
+            after["idle_enabled"] = idleEnabled;
+            Audit(db, actor, "policy.session_inactivity_update", before: before, after: after);
+            return after;
+        });
     }
 
     public Task<Dictionary<string, object?>> UpdatePolicyAsync(Principal actor, long revision, long idle, long absolute)
