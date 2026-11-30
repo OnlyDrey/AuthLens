@@ -1,7 +1,7 @@
 . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
 # Shared release fixtures for the verifier and publication tests: synthetic schema-1 release folders, manifest editing that keeps SHA256SUMS
 # consistent, and a verifier runner that keeps the exit code and raw output (Windows PowerShell turns redirected native stderr into ErrorRecords).
-$script:Verify = (Resolve-Path (Join-Path $PSScriptRoot '..\verify-release.ps1')).Path
+$script:Verify = (Resolve-Path (Join-Path $PSScriptRoot '../verify-release.ps1')).Path
 
 # A complete schema-1 release as build-release.ps1 (win-x64) or build-release.sh (linux-x64) writes it; -Historical is a release built before
 # the rename to AuthLens (product "SAP Lens 2", desktop/SapLens2Prototype.exe, a SAP Lens 1 ui_source_version).

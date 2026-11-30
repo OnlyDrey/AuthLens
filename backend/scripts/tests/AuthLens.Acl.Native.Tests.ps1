@@ -19,7 +19,7 @@ BeforeAll {
     }
 }
 
-Describe 'Windows-native NTFS audit and backup restoration' -Skip:([IO.Path]::DirectorySeparatorChar -ne '\') {
+Describe 'Windows-native NTFS audit and backup restoration' -Tag 'NativeAcceptance' -Skip:([IO.Path]::DirectorySeparatorChar -ne '\') {
     It 'creates a protected DACL atomically and refuses to overwrite a raced path' {
         $parent = Join-Path $TestDrive 'atomic parent'
         New-Item -ItemType Directory $parent | Out-Null

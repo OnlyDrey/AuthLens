@@ -207,10 +207,15 @@ function Get-AuthLensNetworkArguments([string]$Config, [hashtable]$Values, [bool
     $arguments
 }
 
+function Get-AuthLensPowerShellExecutable {
+    $name = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    Join-Path $PSHOME $name
+}
+
 # Runs the installed deployment entry point and returns its machine-readable result (the AUTHLENS-RESULT line).
 function Invoke-AuthLensDeployTool([string]$Deploy, [string[]]$Arguments) {
     $ErrorActionPreference = 'Continue'
-    $output = @(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $Deploy @Arguments 2>&1 | ForEach-Object { "$_" })
+    $output = @(& (Get-AuthLensPowerShellExecutable) -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $Deploy @Arguments 2>&1 | ForEach-Object { "$_" })
     $line = @($output | Where-Object { $_ -like 'AUTHLENS-RESULT: *' }) | Select-Object -Last 1
     if (-not $line) { throw ('The deployment tool returned no result: ' + (($output | Select-Object -Last 3) -join ' ')) }
     ($line.Substring('AUTHLENS-RESULT: '.Length) | ConvertFrom-Json)
@@ -446,7 +451,7 @@ function Assert-AuthLensSimulationSupport([string]$Deploy) {
 
 function Invoke-AuthLensInstallerTool([string]$Installer, [string[]]$Arguments) {
     $ErrorActionPreference = 'Continue'
-    $output = @(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $Installer @Arguments 2>&1 | ForEach-Object { "$_" })
+    $output = @(& (Get-AuthLensPowerShellExecutable) -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $Installer @Arguments 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
     $line = @($output | Where-Object { $_ -like 'AUTHLENS-INSTALLER: *' }) | Select-Object -Last 1
     if ($code -ne 0 -or -not $line) {
@@ -676,7 +681,7 @@ function Invoke-AuthLensRecoveryBundle([string]$Operation, [bool]$Confirmed) {
         $arguments = @('-ConfigFile', $installed.config_file, '-VerifyBundle', $bundle); $marker = 'AUTHLENS-RECOVERY-BUNDLE-VERIFY: '
     }
     $ErrorActionPreference = 'Continue'
-    $output = @(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tool @arguments 2>&1 | ForEach-Object { "$_" })
+    $output = @(& (Get-AuthLensPowerShellExecutable) -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $tool @arguments 2>&1 | ForEach-Object { "$_" })
     $ErrorActionPreference = 'Stop'
     $line = @($output | Where-Object { $_ -like "$marker*" }) | Select-Object -Last 1
     if (-not $line) { throw 'The recovery tooling returned no result; review its report folder.' }

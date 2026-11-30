@@ -54,11 +54,16 @@ Describe 'Service Manager recovery-key destinations' {
         Test-AuthLensDirectoryWritable $script:Target | Should -BeTrue
         @(Get-ChildItem -LiteralPath $script:Target -Force).Count | Should -Be 0 -Because 'the write probe is removed'
         $info = [IO.DirectoryInfo]::new($script:Target)
-        $acl = $info.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)
+        $section = [Security.AccessControl.AccessControlSections]::Access
+        $acl = if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::GetAccessControl($info, $section) } else { $info.GetAccessControl($section) }
         $deny = [Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User, 'CreateFiles', 'Deny')
-        $acl.AddAccessRule($deny); $info.SetAccessControl($acl)
+        $acl.AddAccessRule($deny)
+        if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::SetAccessControl($info, $acl) } else { $info.SetAccessControl($acl) }
         try { Test-AuthLensDirectoryWritable $script:Target | Should -BeFalse }
-        finally { $acl.RemoveAccessRule($deny) | Out-Null; $info.SetAccessControl($acl) }
+        finally {
+            $acl.RemoveAccessRule($deny) | Out-Null
+            if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::SetAccessControl($info, $acl) } else { $info.SetAccessControl($acl) }
+        }
     }
 }
 
@@ -102,7 +107,9 @@ Describe 'Service Manager recovery-key export workflow' {
         Should -Invoke Invoke-AuthLensHost -Times 0
         $script:CreateDirectory = $true
         $null = Invoke-AuthLensLocalAdmin 'ExportKey' '' '' $true 6>&1
-        ([IO.DirectoryInfo]::new($folder)).GetAccessControl().AreAccessRulesProtected | Should -BeTrue
+        $folderInfo = [IO.DirectoryInfo]::new($folder)
+        $folderAcl = if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::GetAccessControl($folderInfo) } else { $folderInfo.GetAccessControl() }
+        $folderAcl.AreAccessRulesProtected | Should -BeTrue
         Test-Path (Join-Path $folder "AuthLens-$($env:COMPUTERNAME)-recovery.key") | Should -BeTrue
     }
     It 'reports a failed verification instead of claiming success' {

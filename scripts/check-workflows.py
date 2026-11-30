@@ -29,7 +29,9 @@ def check(root=ROOT):
             if action := step.get('uses'):
                 assert re.fullmatch(r'actions/[a-z-]+@[a-f0-9]{40}', action), f'Unpinned action: {action}'
             command = step.get('run', '')
-            assert not re.search(r'legacy/v1|scripts/build\.py|requirements-dev\.txt|workflow_dispatch|gh release|docker push', command), f'{name}: obsolete or publishing command'
+            assert not re.search(r'legacy/v1|scripts/build\.py|requirements-dev\.txt|workflow_dispatch|gh release|docker push|Install-AuthLens\.ps1|Deploy-AuthLens\.ps1', command), f'{name}: obsolete, installing or publishing command'
+    backend_runs = '\n'.join(step.get('run', '') for step in data['jobs']['backend']['steps'])
+    assert 'NativeAcceptance' in backend_runs, 'backend: Pester CI runs must exclude NativeAcceptance suites'
     print('Workflow YAML, main-only triggers, pinned actions, read-only permissions and .NET job contracts passed.')
 
 

@@ -48,7 +48,9 @@ Describe 'Recovery audit metadata (G-004)' {
         $record.config_sha256 | Should -Be ((Get-FileHash $file).Hash.ToLowerInvariant())
         $record.operator | Should -Be ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
         $record.operator_source | Should -Be 'windows_process_token'
-        $record.recorded_utc | Should -Match '^\d{4}-\d{2}-\d{2}T'
+        $recordedUtc = if ($record.recorded_utc -is [datetime]) { $record.recorded_utc.ToUniversalTime().ToString('o') } else { [string]$record.recorded_utc }
+        $recordedUtc | Should -Match '^\d{4}-\d{2}-\d{2}T'
+        (Get-Content (Get-ALRecoveryAuditPath $config) -Raw) | Should -Match '"recorded_utc"\s*:\s*"\d{4}-\d{2}-\d{2}T'
         $history = @((Read-ALJournal $config).history)
         @($history | ForEach-Object { $_.phase }) | Should -Be @('starting', 'manual_recovery_required', 'complete')
         $history[0].PSObject.Properties['recovery_action'] | Should -BeNullOrEmpty -Because 'original entries are unchanged'

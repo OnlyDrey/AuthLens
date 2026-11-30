@@ -21,7 +21,7 @@ Describe 'Local TLS generation and import (synthetic private test material)' {
         $certificate=[Security.Cryptography.X509Certificates.X509Certificate2]::new($result.certificate,$password,[Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
         try{
             $certificate.HasPrivateKey|Should -BeTrue
-            $certificate.PublicKey.Key.KeySize|Should -Be 3072
+            [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($certificate).KeySize|Should -Be 3072
             ($certificate.NotAfter-$certificate.NotBefore).TotalDays|Should -BeGreaterThan 364
             $certificate.Subject|Should -Be $certificate.Issuer
             @($certificate.Extensions|Where-Object{$_.Oid.Value -eq '2.5.29.17'}).Count|Should -Be 1

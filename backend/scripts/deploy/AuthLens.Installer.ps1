@@ -166,8 +166,10 @@ function Assert-ALInstallerUpgradeIdentity($Previous, $Next) {
     $comparison=if ($Previous.PSObject.Properties['version'] -and $Next.PSObject.Properties['version']) { Compare-ALProductVersion $Next.version $Previous.version } else { ([version](@($Next.file_version) -join '.')).CompareTo([version](@($Previous.file_version) -join '.')) }
     if ($comparison -lt 0) { Stop-AL 'Installer downgrades are not supported; use a separately authorized compatible rollback/recovery plan.' }
     if ($comparison -eq 0 -and $Previous.source_sha -ne $Next.source_sha) {
-        if (-not $Previous.PSObject.Properties['build_timestamp_utc'] -or -not $Next.PSObject.Properties['build_timestamp_utc'] -or
-            [datetime]::Parse($Next.build_timestamp_utc).ToUniversalTime() -le [datetime]::Parse($Previous.build_timestamp_utc).ToUniversalTime()) { Stop-AL 'Same-version update requires a newer verified build identity; silent replacement is refused.' }
+        if (-not $Previous.PSObject.Properties['build_timestamp_utc'] -or -not $Next.PSObject.Properties['build_timestamp_utc']) { Stop-AL 'Same-version update requires a newer verified build identity; silent replacement is refused.' }
+        $prevStamp = if ($Previous.build_timestamp_utc -is [datetime]) { $Previous.build_timestamp_utc.ToUniversalTime() } else { [datetime]::Parse([string]$Previous.build_timestamp_utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
+        $nextStamp = if ($Next.build_timestamp_utc -is [datetime]) { $Next.build_timestamp_utc.ToUniversalTime() } else { [datetime]::Parse([string]$Next.build_timestamp_utc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() }
+        if ($nextStamp -le $prevStamp) { Stop-AL 'Same-version update requires a newer verified build identity; silent replacement is refused.' }
     }
 }
 

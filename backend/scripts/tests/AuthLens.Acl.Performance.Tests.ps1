@@ -20,7 +20,7 @@ BeforeAll {
     }
 }
 
-Describe 'Bounded scalable Windows ACL operations' -Skip:([IO.Path]::DirectorySeparatorChar -ne '\') {
+Describe 'Bounded scalable Windows ACL operations' -Tag 'NativeAcceptance' -Skip:([IO.Path]::DirectorySeparatorChar -ne '\') {
     It 'backs up and validates a thousand-file tree with zero native process launches' {
         $root = New-PerformanceFixture 1000
         $snapshot = @(Get-ALAclSnapshot $root)

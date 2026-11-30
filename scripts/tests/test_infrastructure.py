@@ -29,7 +29,8 @@ class WorkflowContracts(unittest.TestCase):
     def test_forbidden_triggers_and_permissions_fail_closed(self):
         original = (ROOT / '.github/workflows/validate.yml').read_text()
         for before, after in [('branches: [main]', 'branches: [work]'), ('push:', 'pull_request:'),
-                              ('push:\n    branches: [main]', 'workflow_dispatch: {}'), ('contents: read', 'contents: write')]:
+                              ('push:\n    branches: [main]', 'workflow_dispatch: {}'), ('contents: read', 'contents: write'),
+                              ("ExcludeTag = @('NativeAcceptance')", "ExcludeTag = @()")]:
             with self.subTest(after=after), tempfile.TemporaryDirectory() as directory:
                 target = Path(directory) / '.github/workflows'
                 target.mkdir(parents=True)

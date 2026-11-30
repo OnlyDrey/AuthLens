@@ -17,7 +17,7 @@ BeforeAll {
     }
 }
 
-Describe 'Bounded source releases/current junction' -Skip:([IO.Path]::DirectorySeparatorChar -ne '\') {
+Describe 'Bounded source releases/current junction' -Tag 'NativeAcceptance' -Skip:([IO.Path]::DirectorySeparatorChar -ne '\') {
     BeforeEach {
         $script:Links = [Collections.Generic.List[string]]::new()
         $script:Root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))

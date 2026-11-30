@@ -23,13 +23,18 @@ public sealed class ServerSourceBrowserTests : IDisposable
         Directory.CreateDirectory(data);
         return new() { DataDirectory = data, SourceRoots = roots, AccessToken = "synthetic-browse-token-0123456789abcdef" };
     }
+    private static readonly string HiddenFileName = OperatingSystem.IsWindows() ? "hidden.csv" : ".hidden.csv";
+
     private string Exports()
     {
         var exports = Directory.CreateDirectory(Path.Combine(_root, "exports")).FullName;
         File.WriteAllText(Path.Combine(exports, "users.csv"), "a,b\n1,2\n");
         File.WriteAllText(Path.Combine(exports, "Roles.CSV"), "a\n1\n");
         File.WriteAllText(Path.Combine(exports, "notes.txt"), "x");
-        var hidden = Path.Combine(exports, "hidden.csv"); File.WriteAllText(hidden, "x"); File.SetAttributes(hidden, FileAttributes.Hidden);
+        // Windows hides files via FileAttributes.Hidden; POSIX hides dot-prefixed entries (File.SetAttributes(Hidden) is a no-op on Linux).
+        var hidden = Path.Combine(exports, HiddenFileName);
+        File.WriteAllText(hidden, "x");
+        if (OperatingSystem.IsWindows()) File.SetAttributes(hidden, FileAttributes.Hidden);
         Directory.CreateDirectory(Path.Combine(exports, "2026", "november"));
         File.WriteAllText(Path.Combine(exports, "2026", "november", "employees.csv"), "a\n1\n");
         return exports;
@@ -49,7 +54,7 @@ public sealed class ServerSourceBrowserTests : IDisposable
         Assert.Equal(new[] { "exports", "2026", "november" }, nested.Breadcrumbs.Select(c => c.Name));
         var all = ServerSourceBrowser.Browse(Host(exports), exports, allFiles: true);
         Assert.Contains(all.Entries, e => e.Name == "notes.txt" && !e.Supported);
-        Assert.DoesNotContain(all.Entries, e => e.Name == "hidden.csv");
+        Assert.DoesNotContain(all.Entries, e => e.Name == HiddenFileName);
         Assert.Equal(new[] { "users.csv" }, ServerSourceBrowser.Browse(Host(exports), exports, "USER").Entries.Select(e => e.Name));
     }
 
@@ -61,9 +66,11 @@ public sealed class ServerSourceBrowserTests : IDisposable
         Assert.Equal(SourcePolicyFailure.Authorization, Assert.Throws<SourcePolicyException>(() => ServerSourceBrowser.Browse(Host(exports), sibling)).Failure);
         // A folder that does not exist outside the roots: refused by policy, not by the filesystem (it was never looked at).
         Assert.Equal(SourcePolicyFailure.Authorization, Assert.Throws<SourcePolicyException>(() => ServerSourceBrowser.Browse(Host(exports), Path.Combine(_root, "never-created"))).Failure);
-        // An unapproved UNC folder fails at once on policy: no DNS lookup or SMB request is made (TEST-NET address that would time out).
+        // An unapproved Windows UNC folder fails at once before any DNS lookup or SMB request (TEST-NET address that would time out):
+        // on Windows by Authorization policy; on Linux lexically as InvalidPath because Windows UNC syntax is not a rooted POSIX path.
         var started = DateTime.UtcNow;
-        Assert.Equal(SourcePolicyFailure.Authorization, Assert.Throws<SourcePolicyException>(() => ServerSourceBrowser.Browse(Host(exports), @"\\192.0.2.10\share\exports")).Failure);
+        var expectedUncFailure = OperatingSystem.IsWindows() ? SourcePolicyFailure.Authorization : SourcePolicyFailure.InvalidPath;
+        Assert.Equal(expectedUncFailure, Assert.Throws<SourcePolicyException>(() => ServerSourceBrowser.Browse(Host(exports), @"\\192.0.2.10\share\exports")).Failure);
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(2));
         Assert.Throws<SourcePolicyException>(() => ServerSourceBrowser.Browse(Host(exports), Path.Combine(exports, "..", Path.GetFileName(sibling))));
         Assert.Throws<SourcePolicyException>(() => ServerSourceBrowser.Browse(Host(exports), exports + ":stream"));

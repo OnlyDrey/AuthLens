@@ -3,7 +3,7 @@ BeforeAll {
     Import-TestDeploymentModule
     $iscc="${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 }
-Describe 'Native Inno metadata timing on a disposable per-user probe' {
+Describe 'Native Inno metadata timing on a disposable per-user probe' -Tag 'NativeAcceptance' {
     It 'hashes actual Inno uninstall files at ssPostInstall using the production callback' {
         if(-not(Test-Path $iscc)){Set-ItResult -Skipped -Because 'Inno Setup is required for native metadata timing acceptance';return}
         $base=Join-Path $TestDrive 'metadata-probe';New-Item -ItemType Directory $base|Out-Null
