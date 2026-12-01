@@ -185,13 +185,17 @@ test('an expanded Role Assignment Review row keeps its status and decision icons
   }
 })
 
-test('the Overview Reviews and Remediation sections share a two-column row at 800px', async ({ page }) => {
+test('the Overview Remediation and Review period sections share a two-column row at 800px', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 900 })
   await openSod(page)
-  const sections = page.locator('.sod-overview-cards > .dashboard-section')
-  await expect(sections).toHaveCount(2)
-  const [a, b] = await Promise.all([0, 1].map(async index => (await sections.nth(index).boundingBox())!))
-  expect(Math.abs(a.y - b.y)).toBeLessThan(2) // Reviews and Remediation share one balanced row
+  const remediation = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Remediation', exact: true }) })
+  const periods = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Review period and approval', exact: true }) })
+  await expect(remediation).toBeVisible()
+  await expect(periods).toBeVisible()
+  const [a, b] = await Promise.all([remediation.boundingBox(), periods.boundingBox()])
+  expect(a).not.toBeNull()
+  expect(b).not.toBeNull()
+  expect(Math.abs(a!.y - b!.y)).toBeLessThan(2) // Remediation and Review period share one balanced two-column row at 800px
 })
 
 test('one review context bar sits beneath the module navigation on every SoD, Reviews and Reports page', async ({ page }) => {

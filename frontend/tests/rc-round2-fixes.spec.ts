@@ -401,3 +401,122 @@ test('RC-BUG-13: automatic Dashboard filtering prevents stale out-of-order overw
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('STAB-02: non-administrators retain My Profile, personal theme, Saved Filters, logo navigation, empty-data Dashboard startup, and graceful privilege loss', async ({
+  page,
+  request,
+}) => {
+  await resetConfiguration(request)
+  let currentUser: typeof VIEWER | typeof ADMIN = VIEWER
+  let themePosts = 0
+  await page.route('**/api/auth/state', route => route.fulfill({ json: { provider: 'local-sessions', setup_required: false } }))
+  await page.route('**/api/auth/me', route => route.fulfill({ json: currentUser }))
+  await page.route('**/api/auth/preferences/theme', route => {
+    themePosts += 1
+    return route.fulfill({ json: { ok: true, theme: 'light' } })
+  })
+  await page.route('**/api/auth/session', route =>
+    route.fulfill({
+      json: {
+        now: 1_000_000, idle_enabled: true, idle_seconds: 1800, absolute_seconds: 43200,
+        warning_seconds: 300, idle_expires_at: 1_001_800, absolute_expires_at: 1_043_200, expires_at: 1_001_800, reason: 'inactivity',
+      },
+    }),
+  )
+  try {
+    // 1. Empty-data startup (has_usable_data: false): ordinary user stays cleanly on Dashboard with no Settings redirect loop
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.goto(sessionUrl)
+    await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'AuthLens settings', exact: true })).toHaveCount(0)
+
+    // 2. Personal functionality: My Profile popover -> Profile & sessions modal (password & personal theme) + header theme toggle work without admin permission
+    await page.getByRole('button', { name: 'My Profile', exact: true }).click()
+    const profileMenu = page.getByRole('dialog', { name: 'My Profile', exact: true })
+    await expect(profileMenu.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible()
+    await profileMenu.getByRole('button', { name: 'Profile & sessions', exact: true }).click()
+    const profileDialog = page.getByRole('dialog', { name: 'My Profile', exact: true })
+    await expect(profileDialog).toBeVisible()
+    await expect(profileDialog.getByText(/Change password|Current password|Password/i).first()).toBeVisible()
+    await expect(profileDialog.getByText(/Personal theme/i)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(profileDialog).toHaveCount(0)
+
+    await page.getByRole('button', { name: /Switch to (light|dark) mode/ }).click()
+    await expect.poll(() => themePosts).toBeGreaterThanOrEqual(1)
+
+    // 3. Navigate to Role Lookup and back to Dashboard via clickable company logo
+    await goTo(page, 'Role Lookup')
+    await expect(page.getByRole('heading', { name: 'Role Lookup', exact: true })).toBeVisible()
+    await page.getByRole('link', { name: 'Go to Dashboard', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+
+    // 4. Privilege loss while Settings is open: admin opens Settings, then session downgrades to viewer on window focus refresh
+    currentUser = ADMIN
+    await page.reload()
+    await page.getByRole('button', { name: 'Open settings', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'AuthLens settings', exact: true })).toBeVisible()
+
+    currentUser = VIEWER
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(page.getByRole('region', { name: 'AuthLens settings', exact: true })).toHaveCount(0)
+    await expect(page.getByText(/Administrator access is required/i)).toBeVisible()
+  } finally {
+    await page.unrouteAll({ behavior: 'wait' })
+    await resetConfiguration(request)
+  }
+})
+
+test('STAB-05: User Directory disables selection and export actions while keepPreviousData displays stale rows during pending filter updates', async ({
+  page,
+  request,
+}) => {
+  const { dir } = await seedRound2Dataset(request)
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(sessionUrl)
+    await goTo(page, 'Users')
+    await expandFilterSection(page, 'Assignments')
+
+    const table = page.getByRole('region', { name: 'User directory table', exact: true })
+    await expect(table).toContainText('U_TODAY')
+
+    let releasePending!: () => void
+    const pendingGate = new Promise<void>(resolve => {
+      releasePending = resolve
+    })
+    let held = false
+    await page.route('**/api/access/users?*', async route => {
+      const url = new URL(route.request().url())
+      if (!held && url.searchParams.get('valid_to_preset') === 'expired') {
+        held = true
+        const response = await route.fetch()
+        await pendingGate
+        await route.fulfill({ response })
+        return
+      }
+      await route.continue()
+    })
+
+    // Trigger Valid to = Expired while response is held: stale rows remain visible but actions are safely disabled
+    await page.getByRole('combobox', { name: 'Valid to', exact: true }).selectOption('expired')
+    await expect.poll(() => held).toBe(true)
+    await expect(table).toHaveAttribute('aria-busy', 'true')
+    await expect(page.getByRole('checkbox', { name: 'Select all users on this page', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: /^Select all \d+ matching$/ })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Export CSV', exact: true })).toBeDisabled()
+
+    // Release pending response: new results render and actions re-enable
+    releasePending()
+    await expect(table).not.toHaveAttribute('aria-busy', 'true')
+    await expect(table).toContainText('U_EXPIRED')
+    await expect(table).not.toContainText('U_TODAY')
+    await expect(page.getByRole('checkbox', { name: 'Select all users on this page', exact: true })).toBeEnabled()
+    await expect(page.getByRole('button', { name: /^Select all \d+ matching$/ })).toBeEnabled()
+    await expect(page.getByRole('button', { name: 'Export CSV', exact: true })).toBeEnabled()
+  } finally {
+    await page.unrouteAll({ behavior: 'wait' })
+    await resetConfiguration(request)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

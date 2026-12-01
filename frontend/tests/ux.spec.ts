@@ -97,10 +97,14 @@ for (const theme of ['AuthLens Default', 'Light']) {
    await page.getByRole('tab',{name:'Appearance & Branding'}).click()
    await page.getByRole('button',{name:theme,exact:true}).click()
    const apply = page.getByRole('button',{name:'Apply settings',exact:true})
-   if (await apply.isEnabled()) {
+   if (theme === 'Light') {
+    await expect(apply).toBeEnabled()
     await apply.click()
     await expect(page.getByText('Settings saved successfully.')).toHaveCount(1)
+    await expect(page.getByText('All changes saved')).toBeVisible()
     await expect(settings(page)).toBeVisible()
+   } else {
+    await expect(page.getByText('All changes saved')).toBeVisible()
    }
    await page.getByRole('button',{name:'Back to AuthLens',exact:true}).click()
    await expect(settings(page)).toBeHidden()

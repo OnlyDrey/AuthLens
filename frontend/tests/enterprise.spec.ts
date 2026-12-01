@@ -124,6 +124,9 @@ test('registry customization preserves custom mappings, CSV modules and transact
     await page.getByLabel('FI hexadecimal color visual selection',{exact:true}).fill('#123456')
     await page.getByRole('button',{name:'Apply module changes',exact:true}).click()
     await page.getByRole('button',{name:'Apply settings',exact:true}).click()
+    await expect(page.getByText('Settings saved successfully.')).toBeVisible()
+    await expect(page.getByRole('button',{name:'Apply settings',exact:true})).toBeDisabled()
+    await page.getByRole('button',{name:'Back to AuthLens',exact:true}).click()
     await expect(page.getByRole('region',{name:'AuthLens settings',exact:true})).toBeHidden()
     const badge=page.getByRole('article',{name:'DEMO_ROOT',exact:true}).locator('.module-badge');await expect(badge).toHaveAttribute('title','Synthetic accounting');await expect(badge).toContainText('FI');await expect(badge).toHaveCSS('--module-color','#123456')
     const registry=(await (await request.get('/api/registry/modules',{headers})).json()).modules
