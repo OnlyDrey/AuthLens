@@ -10,7 +10,7 @@ import { PageHeader, SectionHeader, StatusBadge, Toolbar } from '@/components/Sh
 import { ModeBadge } from '@/components/Shared/StatusBadges'
 import { RefreshCw, AlertTriangle, Loader2, CircleDashed, LayoutDashboard, ShieldAlert, ShieldCheck, HeartPulse, BarChart3, SlidersHorizontal, UsersRound as ConflictUsers, Layers, ExternalLink, Eraser } from 'lucide-react'
 import { formatTimestamp } from '@/lib/dateFormat'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   ArrowUpRight,
   ClipboardCheck,
@@ -55,13 +55,13 @@ function dashboardLifecycle({ fetching, failed, loading, hasValidatedData, hasEn
   if (loading) return 'refreshing'
   return hasValidatedData ? 'ready' : 'unavailable'
 }
-function DataLifecycleStatus({ state, validatedAt, warning, onConfigure }: { state: Lifecycle; validatedAt?: string | null; warning?: string | null; onConfigure: () => void }) {
+function DataLifecycleStatus({ state, validatedAt, warning, onConfigure, canAdmin }: { state: Lifecycle; validatedAt?: string | null; warning?: string | null; onConfigure: () => void; canAdmin: boolean }) {
   const stamp = validatedAt ? formatTimestamp(validatedAt) : null
   if (state === 'no-source') return (
     <div className="dashboard-status" data-state={state} role="status">
       <Database size={18} aria-hidden="true" />
-      <p><strong>No SAP source is configured yet.</strong> Connect a role catalogue and a user access export to see metrics; nothing is shown as zero until data exists.</p>
-      <Button size="compact" onClick={onConfigure}><Database size={14} aria-hidden="true"/>Configure data sources</Button>
+      <p><strong>No SAP source is configured yet.</strong> {canAdmin ? 'Connect a role catalogue and a user access export to see metrics; nothing is shown as zero until data exists.' : 'Contact an administrator to configure SAP data sources.'}</p>
+      {canAdmin && <Button size="compact" onClick={onConfigure}><Database size={14} aria-hidden="true"/>Configure data sources</Button>}
     </div>
   )
   const text: Record<Exclude<Lifecycle, 'no-source'>, string> = {
@@ -69,7 +69,7 @@ function DataLifecycleStatus({ state, validatedAt, warning, onConfigure }: { sta
     'initial-load': 'Loading and validating SAP data…',
     refreshing: `Refreshing in the background. Showing data validated ${stamp ?? 'earlier'}.`,
     'refresh-failed': `The latest refresh did not complete. Showing previously validated data${stamp ? ` from ${stamp}` : ''}${warning ? `: ${warning}` : '.'}`,
-    unavailable: 'Source data is unavailable. Review Health & Diagnostics.',
+    unavailable: canAdmin ? 'Source data is unavailable. Review Health & Diagnostics.' : 'Source data is currently unavailable.',
     ready: stamp ? `Data validated ${stamp}.` : '',
   }
   if (!text[state]) return null
@@ -104,18 +104,19 @@ export function Dashboard() {
     { loading } = useApplicationData()
   const [filters,setFilters]=useState<DashboardFilterValue>(emptyDashboardFilters)
   const subjectParameters=dashboardFilterParams(filters).toString(),activeCount=activeFilterCount(filters),filtered=activeCount>0
-  const sourceEvidence=useSourceEvidence('roles')
+  const sourceEvidence=useSourceEvidence('roles', canAdmin)
   const configuration=useQuery({queryKey:['configuration'],queryFn:fetchConfiguration})
   const sodEnabled=configuration.data?.settings.features?.sod===true
-  const sodSummary=useQuery({queryKey:['sod-overview',subjectParameters],enabled:sodEnabled,queryFn:()=>apiRequest<{governance:{available:boolean;reason?:string|null;missing?:string[];users_with_conflicts?:number;user_risk_findings?:number;activities?:Record<string,number>;acceptance?:Record<string,number>;review_coverage?:Record<string,{total:number;reviewed:number}>;remediation?:{open_actions:number;overdue:number}}}>('/api/sod/overview'+(subjectParameters?'?'+subjectParameters:''))})
+  const sodSummary=useQuery({queryKey:['sod-overview',subjectParameters],enabled:sodEnabled,placeholderData:keepPreviousData,queryFn:({signal})=>apiRequest<{governance:{available:boolean;reason?:string|null;missing?:string[];users_with_conflicts?:number;user_risk_findings?:number;activities?:Record<string,number>;acceptance?:Record<string,number>;review_coverage?:Record<string,{total:number;reviewed:number}>;remediation?:{open_actions:number;overdue:number}}}>('/api/sod/overview'+(subjectParameters?'?'+subjectParameters:''),'GET',undefined,signal)})
   const openSod=(sodView:'overview'|'risk-matrix'|'activity-matrix'|'reviews')=>change({page:'sod',sodView,settings:false,detailRole:null,sodFilters:{...view.sodFilters,shared:{...view.sodFilters?.shared,...subjectFilters}}})
   const openReviews=(reviewsView:'overview'|'queue'|'remediation')=>change({page:'reviews',reviewsView,settings:false,detailRole:null,sodFilters:{...view.sodFilters,shared:{...view.sodFilters?.shared,...subjectFilters}}})
   const query = useQuery({
     queryKey: ['dashboard',subjectParameters],
-    queryFn: () =>
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) =>
       apiRequest<{
         metrics: Metric[]
-        sources?: Source[]
+        sources?: Source[] | null
         role_distribution?:Record<string,number>|null
         assignment_distribution?:Record<string,number>|null
         review_population?:number|null
@@ -125,7 +126,7 @@ export function Dashboard() {
         last_successful_refresh?: string | null
         source_warning?: string | null
         notice: string
-      }>('/api/dashboard'+(subjectParameters?'?'+subjectParameters:'')),
+      }>('/api/dashboard'+(subjectParameters?'?'+subjectParameters:''), 'GET', undefined, signal),
   })
   type DashboardData = NonNullable<typeof query.data>
   /** Drill-down context. Dimensions that only the dashboard knows are carried as the resolved usernames (up to 500); otherwise the organization filters travel as they are. */
@@ -147,7 +148,7 @@ export function Dashboard() {
           detailRole: null,
         })
       : metric.destination === 'employees'
-        ? change({ settings: true, settingsTarget: 'employees' })
+        ? (canAdmin ? change({ settings: true, settingsTarget: 'employees' }) : undefined)
         : change({
             page: metric.destination,
             accessSubjectFilters: metric.destination==='users'||metric.destination==='releases'?subjectFilters:undefined,
@@ -193,7 +194,9 @@ export function Dashboard() {
     failed: query.isError || !!query.data?.source_warning,
     loading,
     hasValidatedData: !!query.data?.metrics.some(metric => metric.value !== null),
-    hasEnabledSource: !query.data?.sources || query.data.sources.some(source => source.configured && source.enabled),
+    hasEnabledSource: canAdmin
+      ? (!query.data?.sources || query.data.sources.some(source => source.configured && source.enabled))
+      : Boolean(configuration.data?.has_usable_data || query.data?.metrics.some(metric => metric.value !== null)),
   })
   const metricOf = (d: DashboardData, id: string) => d.metrics.find(m => m.id === id)
   const list = (d: DashboardData, ids: readonly string[]) => ids.map(id => metricOf(d, id)).filter((m): m is Metric => !!m)
@@ -419,8 +422,9 @@ export function Dashboard() {
     )
   }
 
-  /** I. Data Sources & Configuration: one compact card per relevant source with honest load state and separate import vs refresh timestamps. */
+  /** I. Data Sources & Configuration (RC-BUG-11: administrator-only; omitted completely for non-administrators). */
   const renderSources = (d: DashboardData) => {
+    if (!canAdmin) return null
     const relevant = (sourceEvidence.data?.sources ?? []).filter(source => source.enabled !== false || source.configured)
     const records = (source: NonNullable<typeof sourceEvidence.data>['sources'][number]) => {
       if (source.records === undefined) return null
@@ -489,7 +493,7 @@ export function Dashboard() {
           : 'Global overview: all users in the validated SAP data.'}</p></div>}>{filtered&&<Button size="compact" variant="ghost" onClick={()=>setFilters(emptyDashboardFilters())}><Eraser size={14} aria-hidden="true"/>Reset filters</Button>}</PageToolbar>}
         sidebar={<DashboardFilterControls value={filters} onApply={setFilters}/>}>
       <DashboardFilterSummary value={filters} onChange={setFilters}/>
-      <DataLifecycleStatus state={lifecycle} validatedAt={query.data?.last_successful_refresh} warning={query.data?.source_warning} onConfigure={()=>change({settings:true,settingsTarget:'roles'})}/>
+      <DataLifecycleStatus state={lifecycle} validatedAt={query.data?.last_successful_refresh} warning={query.data?.source_warning} onConfigure={()=>change({settings:true,settingsTarget:'roles'})} canAdmin={canAdmin}/>
       {query.data && (
         <div className="dashboard-workspace grid min-w-0 gap-4">
           {renderPrimaryKpis(query.data)}

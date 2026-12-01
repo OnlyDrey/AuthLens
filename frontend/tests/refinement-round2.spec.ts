@@ -106,8 +106,8 @@ for (const { theme, width } of layoutMatrix([375,800,1280,1600]))test(`task 30 f
  await panel.screenshot({path:info.outputPath('first-open-date-controls.png')})
  await page.setViewportSize({width,height:1200});await trigger.scrollIntoViewIfNeeded();const inResizedViewport=async()=>{const a=(await trigger.boundingBox())!,p=(await panel.boundingBox())!;return Math.min(Math.abs(p.y-a.y-a.height),Math.abs(a.y-p.y-p.height))<10&&p.y>=7&&p.y+p.height<=1193&&p.x>=7&&p.x+p.width<=width-7};await expect.poll(inResizedViewport).toBeTruthy();await page.evaluate(()=>window.scrollBy(0,32));await expect.poll(inResizedViewport).toBeTruthy();await page.setViewportSize({width,height:2200})
  await page.keyboard.press('Escape');await expect(trigger).toBeFocused();await trigger.click();await expect.poll(async()=>{const box=await anchored();return box.ok}).toBeTruthy()
- await panel.getByText('Advanced interval filtering',{exact:true}).click();await panel.getByLabel('Start date from',{exact:true}).fill('01.01.2000');await panel.getByRole('button',{name:'Apply date filters',exact:true}).click();await expect(panel).toBeHidden()
- const active=detail.getByRole('button',{name:'Assignment date filters (1 active)',exact:true});await active.click();await panel.getByRole('button',{name:'Clear date filters',exact:true}).click();await panel.getByRole('button',{name:'Cancel date changes',exact:true}).click();await expect(active).toBeVisible()
+ await panel.getByText('Advanced interval filtering',{exact:true}).click();await panel.getByLabel('Start date from',{exact:true}).fill('01.01.2000');await page.keyboard.press('Escape');await expect(panel).toBeHidden()
+ const active=detail.getByRole('button',{name:'Assignment date filters (1 active)',exact:true});await expect(active).toBeVisible();await active.click();await panel.getByRole('button',{name:'Clear date filters',exact:true}).click();await page.keyboard.press('Escape');await expect(detail.getByRole('button',{name:'Assignment date filters',exact:true})).toBeVisible()
 })
 
 test('task 30 shared dropdown and calendar follow anchor layout changes',async({page})=>{

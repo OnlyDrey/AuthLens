@@ -50,8 +50,8 @@ export function SourceTechnicalFacts({source}:{source:SourceEvidence}) {
   {label:'File availability',value:sourceAvailability(source.availability)},
  ]}/>
 }
-export function useSourceEvidence(source:string) {
- const query=useQuery({queryKey:['diagnostics'],queryFn:()=>apiRequest<{sources:SourceEvidence[]}>('/api/diagnostics')})
+export function useSourceEvidence(source:string, enabled = true) {
+ const query=useQuery({queryKey:['diagnostics'],queryFn:()=>apiRequest<{sources:SourceEvidence[]}>('/api/diagnostics'),enabled})
  return {...query,source:query.data?.sources.find(item=>item.id===source)}
 }
 export function SourceStatusSummary({source}:{source:string}) {

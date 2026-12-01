@@ -60,11 +60,11 @@ test('organizational and exact filters combine, follow SoD views and constrain e
 
 test('population filters are available across user views and fit the narrow layout',async({page})=>{
  await page.goto('/#session=browser-test-session');await goTo(page,'Dashboard')
- // WP30/BUG-014: dashboard filters live in the shared, closed-by-default filter sidebar (drawer on narrow screens) and take effect on Apply.
+ // WP30/BUG-014/RC-BUG-13: dashboard filters live in the shared, closed-by-default filter sidebar and apply automatically on change.
  await page.getByRole('toolbar',{name:'Page actions',exact:true}).getByRole('button',{name:/^Filters/}).click()
  const dashboardFilters=page.getByRole('group',{name:'Dashboard filters',exact:true})
  await choose(dashboardFilters,page,'Functional Group',groupName)
- await dashboardFilters.getByRole('button',{name:'Apply filters',exact:true}).first().click()
+ await expect(page.getByRole('group',{name:'Applied dashboard filters',exact:true})).toContainText(groupName)
  await page.getByRole('button',{name:/^SAP users/}).click()
  await expect(page.getByRole('group',{name:'Selected Functional Group',exact:true})).toContainText(groupName)
  await page.getByRole('navigation',{name:'Main navigation',exact:true}).getByRole('link',{name:'Reviews',exact:true}).click();await page.getByRole('navigation',{name:'Review views',exact:true}).getByRole('link',{name:'Account Review',exact:true}).click()

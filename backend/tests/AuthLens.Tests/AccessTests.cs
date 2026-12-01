@@ -144,4 +144,181 @@ public sealed class AccessTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, (await Get("/api/user-comparison?user_a=USER0001&user_b=NOBODY")).Status);
         Assert.Equal((HttpStatusCode)422, (await Get("/api/user-comparison?user_a=USER0001&user_b=USER0002&kind=packages")).Status);
     }
+
+    [Fact]
+    public void AssignmentDateFilter_enforces_inclusive_validity_boundaries_missing_and_open_ended_dates()
+    {
+        var today = new DateOnly(2026, 6, 15);
+
+        var expired = new AuthLens.Domain.Roles.AssignmentDateFilter(ValidToPreset: "expired");
+        Assert.True(expired.HasFilter);
+        Assert.True(expired.IncludesExpired(today));
+        Assert.True(expired.Matches("2020-01-01", "2026-06-14", today));
+        Assert.False(expired.Matches("2020-01-01", "2026-06-15", today)); // inclusive end date: active on today
+        Assert.False(expired.Matches("2020-01-01", "2026-06-20", today));
+        Assert.False(expired.Matches("2020-01-01", null, today));
+        Assert.False(expired.Matches("2020-01-01", "9999-12-31", today));
+
+        var exp7 = new AuthLens.Domain.Roles.AssignmentDateFilter(ValidToPreset: "expiring_7");
+        Assert.False(exp7.IncludesExpired(today));
+        Assert.False(exp7.Matches("2020-01-01", "2026-06-14", today));
+        Assert.True(exp7.Matches("2020-01-01", "2026-06-15", today));
+        Assert.True(exp7.Matches("2020-01-01", "2026-06-22", today));
+        Assert.False(exp7.Matches("2020-01-01", "2026-06-23", today));
+        Assert.False(exp7.Matches("2020-01-01", null, today));
+        Assert.False(exp7.Matches("2020-01-01", "9999-12-31", today));
+
+        var exp30 = new AuthLens.Domain.Roles.AssignmentDateFilter(ValidToPreset: "expiring_30");
+        Assert.True(exp30.Matches("2020-01-01", "2026-07-15", today));
+        Assert.False(exp30.Matches("2020-01-01", "2026-07-16", today));
+        Assert.False(exp30.Matches("2020-01-01", "2026-06-14", today));
+        Assert.False(exp30.Matches("2020-01-01", "9999-12-31", today));
+
+        var exp90 = new AuthLens.Domain.Roles.AssignmentDateFilter(ValidToPreset: "expiring_90");
+        Assert.True(exp90.Matches("2020-01-01", "2026-09-13", today));
+        Assert.False(exp90.Matches("2020-01-01", "2026-09-14", today));
+        Assert.False(exp90.Matches("2020-01-01", "9999-12-31", today));
+
+        var customExcludingMissing = new AuthLens.Domain.Roles.AssignmentDateFilter(
+            ValidToPreset: "custom",
+            ToMin: new DateOnly(2026, 6, 1),
+            ToMax: new DateOnly(2026, 6, 30),
+            IncludeMissingEnd: false);
+        Assert.True(customExcludingMissing.IncludesExpired(today));
+        Assert.True(customExcludingMissing.Matches("2020-01-01", "2026-06-01", today));
+        Assert.True(customExcludingMissing.Matches("2020-01-01", "2026-06-14", today));
+        Assert.True(customExcludingMissing.Matches("2020-01-01", "2026-06-30", today));
+        Assert.False(customExcludingMissing.Matches("2020-01-01", "2026-05-31", today));
+        Assert.False(customExcludingMissing.Matches("2020-01-01", "2026-07-01", today));
+        Assert.False(customExcludingMissing.Matches("2020-01-01", null, today));
+        Assert.False(customExcludingMissing.Matches("2020-01-01", "9999-12-31", today));
+
+        var customFutureWithMissing = new AuthLens.Domain.Roles.AssignmentDateFilter(
+            ValidToPreset: "custom",
+            ToMin: new DateOnly(2026, 6, 20),
+            ToMax: new DateOnly(2026, 6, 30),
+            IncludeMissingEnd: true);
+        Assert.False(customFutureWithMissing.IncludesExpired(today));
+        Assert.True(customFutureWithMissing.Matches("2020-01-01", null, today));
+        Assert.True(customFutureWithMissing.Matches("2020-01-01", "2026-06-25", today));
+        Assert.False(customFutureWithMissing.Matches("2020-01-01", "2026-06-19", today));
+    }
+
+    [Fact]
+    public async Task Access_users_and_detail_support_valid_to_presets_custom_ranges_and_role_categories()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        static string Sap(DateOnly d) => d.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);
+        static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+        var tempDir = Directory.CreateTempSubdirectory("authlens-access-rc12-").FullName;
+        var token = HostSettings.NewToken();
+        var app = AuthLensHost.Build(new HostSettings { DataDirectory = Path.Combine(tempDir, "data"), Port = 0, AccessToken = token, JsonConsoleLogging = false });
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+        client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, token);
+        try
+        {
+            async Task<(HttpStatusCode Status, JsonNode Body)> LocalGet(string path)
+            {
+                var resp = await client.GetAsync(path);
+                return (resp.StatusCode, JsonNode.Parse(await resp.Content.ReadAsStringAsync())!);
+            }
+
+            var rolesCsv = Csv.RolesHeader + "\n" + string.Join('\n',
+                "FI;ZC:FI:BIZ_1;Finance Business 1;;;;;FB01;Post Document",
+                "FI;ZC:FI:BIZ_2;Finance Business 2;;;;;FB03;Display Document",
+                "MM;ZO:MM:M:PR_REL_ST_G1_N1:ALL;PR Release G1;;;;;ME54N;Release PR",
+                "MM;ZO:MM:M:PO_REL_ST_G2_N2:ALL;PO Release G2;;;;;ME29N;Release PO",
+                "BASIS;ZT:CUSTOM:OTHER_1;Custom Other 1;;;;;SU53;Auth Check",
+                "BASIS;ZT:CUSTOM:OTHER_2;Custom Other 2;;;;;SM37;Job Overview") + "\n";
+
+            var usersCsv = Csv.UsersHeader + "\n" + string.Join('\n',
+                $"U_EXPIRED;ZC:FI:BIZ_1;GRP_A;Exp;User;exp@example.test;20200101;99991231;20200101;{Sap(today.AddDays(-2))};;A",
+                $"U_TODAY;ZC:FI:BIZ_1;GRP_A;Today;User;today@example.test;20200101;99991231;20200101;{Sap(today)};;A",
+                $"U_D5;ZO:MM:M:PR_REL_ST_G1_N1:ALL;GRP_B;Five;User;d5@example.test;20200101;99991231;20200101;{Sap(today.AddDays(5))};;A",
+                $"U_D20;ZC:FI:BIZ_2;GRP_B;Twenty;User;d20@example.test;20200101;99991231;20200101;{Sap(today.AddDays(20))};;A",
+                $"U_OTHER_D25;ZT:CUSTOM:OTHER_1;GRP_B;Other;User;other@example.test;20200101;99991231;20200101;{Sap(today.AddDays(25))};;A",
+                $"U_D60;ZC:FI:BIZ_2;GRP_A;Sixty;User;d60@example.test;20200101;99991231;20200101;{Sap(today.AddDays(60))};;A",
+                $"U_D120;ZC:FI:BIZ_2;GRP_A;Long;User;d120@example.test;20200101;99991231;20200101;{Sap(today.AddDays(120))};;A",
+                "U_OPEN;ZT:CUSTOM:OTHER_2;GRP_B;Open;User;open@example.test;20200101;99991231;20200101;99991231;;A",
+                "U_MISSING;ZO:MM:M:PO_REL_ST_G2_N2:ALL;GRP_B;Missing;User;missing@example.test;20200101;99991231;20200101;00000000;;A",
+                $"U_MULTI;ZC:FI:BIZ_1;GRP_A;Multi;User;multi@example.test;20200101;99991231;20200101;{Sap(today.AddDays(-5))};;A",
+                $"U_MULTI;ZO:MM:M:PR_REL_ST_G1_N1:ALL;GRP_A;Multi;User;multi@example.test;20200101;99991231;20200101;{Sap(today.AddDays(3))};;A",
+                $"U_MULTI;ZT:CUSTOM:OTHER_1;GRP_A;Multi;User;multi@example.test;20200101;99991231;20200101;{Sap(today.AddDays(25))};;A",
+                "U_MULTI;ZC:FI:BIZ_2;GRP_A;Multi;User;multi@example.test;20200101;99991231;20200101;99991231;;A") + "\n";
+
+            foreach (var (source, csv) in new[] { ("roles", rolesCsv), ("users", usersCsv) })
+            {
+                var importResp = await client.PostAsync($"/api/v1/imports/{source}", new StringContent(csv, Encoding.UTF8, "text/csv"));
+                Assert.True(importResp.IsSuccessStatusCode, await importResp.Content.ReadAsStringAsync());
+                var job = JsonNode.Parse(await importResp.Content.ReadAsStringAsync())!;
+                string status = "";
+                for (var i = 0; i < 200; i++)
+                {
+                    status = (string)JsonNode.Parse(await client.GetStringAsync($"/api/v1/jobs/{(long)job["id"]!}"))!["status"]!;
+                    if (status is "Completed" or "Failed") break;
+                    await Task.Delay(50);
+                }
+                Assert.Equal("Completed", status);
+            }
+
+            async Task<string[]> Usernames(string query) =>
+                (await LocalGet($"/api/access/users?{query}")).Body["items"]!.AsArray().Select(u => (string)u!["username"]!).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+
+            // Valid to presets (expired auto-includes expired assignments without requiring show_expired=true)
+            Assert.Equal(["U_EXPIRED", "U_MULTI"], await Usernames("valid_to_preset=expired"));
+            Assert.Equal(["U_D5", "U_MULTI", "U_TODAY"], await Usernames("valid_to_preset=expiring_7"));
+            Assert.Equal(["U_D20", "U_D5", "U_MULTI", "U_TODAY"], await Usernames("valid_to_preset=expiring_30"));
+            Assert.Equal(["U_D20", "U_D5", "U_D60", "U_MULTI", "U_TODAY"], await Usernames("valid_to_preset=expiring_90"));
+
+            // Custom date range excluding missing end dates (default All roles = business + release)
+            Assert.Equal(
+                ["U_D20", "U_D60"],
+                await Usernames($"valid_to_min={Iso(today.AddDays(15))}&valid_to_max={Iso(today.AddDays(70))}&include_missing_end=false"));
+
+            // Role categories across business (ZC:*), release (ZO:*), and other (ZT:*)
+            Assert.Equal(["U_D120", "U_D20", "U_D60", "U_EXPIRED", "U_MULTI", "U_TODAY"], await Usernames("role_category=business&show_expired=true"));
+            Assert.Equal(["U_D5", "U_MISSING", "U_MULTI"], await Usernames("role_category=release&show_expired=true"));
+            Assert.Equal(["U_MULTI", "U_OPEN", "U_OTHER_D25"], await Usernames("role_category=other&show_expired=true"));
+
+            // Combined filters: category + Valid to preset + selection + CSV export consistency
+            Assert.Equal(["U_MULTI", "U_OTHER_D25"], await Usernames("role_category=other&valid_to_preset=expiring_30"));
+            var selection = (await LocalGet("/api/access/users-selection?role_category=other&valid_to_preset=expiring_30")).Body;
+            Assert.Equal(["U_MULTI", "U_OTHER_D25"], selection["usernames"]!.AsArray().Select(u => (string)u!).OrderBy(x => x, StringComparer.Ordinal).ToArray());
+
+            var exportResponse = await client.GetAsync("/api/access/exports/users?role_category=other&valid_to_preset=expiring_30");
+            Assert.Equal(HttpStatusCode.OK, exportResponse.StatusCode);
+            var exportCsv = await exportResponse.Content.ReadAsStringAsync();
+            Assert.Contains("ZT:CUSTOM:OTHER_1", exportCsv);
+            Assert.DoesNotContain("ZC:FI:BIZ_2", exportCsv);
+            Assert.DoesNotContain("U_OPEN", exportCsv);
+
+            // User details: scope=other, valid_to_preset=expired, and combined scope+preset
+            var otherDetail = (await LocalGet("/api/access/users/U_MULTI?scope=other")).Body;
+            Assert.Equal(1, (int)otherDetail["total"]!);
+            Assert.Equal("ZT:CUSTOM:OTHER_1", (string)otherDetail["items"]![0]!["role_name"]!);
+            Assert.Equal("other", (string)otherDetail["items"]![0]!["scope"]!);
+
+            var expiredDetail = (await LocalGet("/api/access/users/U_MULTI?valid_to_preset=expired")).Body;
+            Assert.Equal(1, (int)expiredDetail["total"]!);
+            Assert.Equal("ZC:FI:BIZ_1", (string)expiredDetail["items"]![0]!["role_name"]!);
+
+            var combinedDetail = (await LocalGet("/api/access/users/U_MULTI?scope=release&valid_to_preset=expiring_7")).Body;
+            Assert.Equal(1, (int)combinedDetail["total"]!);
+            Assert.Equal("ZO:MM:M:PR_REL_ST_G1_N1:ALL", (string)combinedDetail["items"]![0]!["role_name"]!);
+
+            // Validation rejects unsupported presets and categories with 422
+            Assert.Equal((HttpStatusCode)422, (await LocalGet("/api/access/users?valid_to_preset=unknown")).Status);
+            Assert.Equal((HttpStatusCode)422, (await LocalGet("/api/access/users?role_category=invalid")).Status);
+            Assert.Equal((HttpStatusCode)422, (await LocalGet("/api/access/users/U_MULTI?valid_to_preset=unknown")).Status);
+        }
+        finally
+        {
+            await app.StopAsync();
+            await app.DisposeAsync();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
 }

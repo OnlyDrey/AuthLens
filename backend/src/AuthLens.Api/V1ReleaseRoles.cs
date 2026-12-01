@@ -19,20 +19,13 @@ public static class V1ReleaseRoles
 
     private static IResult Detail(int status, string detail) => Results.Json(new { detail }, statusCode: status);
 
-    /// <summary>assignment_filters.assignment_dates: inclusive bounds on the role validity dates; valid_to 9999-12-31 is "open ended".</summary>
-    public sealed record DateFilter(DateOnly? FromMin, DateOnly? FromMax, DateOnly? ToMin, DateOnly? ToMax, string OpenEnded, bool IncludeMissingEnd)
+    /// <summary>assignment_filters.assignment_dates + RC-BUG-12 Valid-to presets: delegates to domain AssignmentDateFilter.</summary>
+    public sealed record DateFilter(AssignmentDateFilter Inner)
     {
-        public bool Within(Assignment a)
-        {
-            var from = SapDates.Parse(a.ValidFrom);
-            if ((FromMin is not null || FromMax is not null) && (from is null || from < FromMin || from > FromMax)) return false;
-            var to = SapDates.Parse(a.ValidTo);
-            if (to is null) { if (!IncludeMissingEnd) return false; }
-            else if ((ToMin is not null || ToMax is not null) && (to < ToMin || to > ToMax)) return false;
-            if (OpenEnded == "only" && a.ValidTo != "9999-12-31") return false;
-            if (OpenEnded == "exclude" && a.ValidTo == "9999-12-31") return false;
-            return true;
-        }
+        public bool HasFilter => Inner.HasFilter;
+        public string ValidToPreset => Inner.ValidToPreset;
+        public bool IncludesExpired(DateOnly today) => Inner.IncludesExpired(today);
+        public bool Within(Assignment a, DateOnly today) => Inner.Matches(a.ValidFrom, a.ValidTo, today);
     }
 
     public static (DateFilter? Filter, IResult? Error) Dates(IQueryCollection q)
@@ -46,11 +39,17 @@ public static class V1ReleaseRoles
             return null;
         }
         var invalid = false;
-        var filter = new DateFilter(Date("valid_from_min", ref invalid), Date("valid_from_max", ref invalid), Date("valid_to_min", ref invalid), Date("valid_to_max", ref invalid),
-            q["open_ended"].FirstOrDefault() ?? "", q["include_missing_end"].FirstOrDefault() is not ("false" or "False" or "0"));
-        if (invalid || filter.OpenEnded is not ("" or "only" or "exclude")) return (null, Detail(422, "Assignment dates must be YYYY-MM-DD and open_ended '', 'only' or 'exclude'."));
-        if (filter.FromMin > filter.FromMax || filter.ToMin > filter.ToMax) return (null, Detail(422, "Earliest assignment dates must not follow their latest dates."));
-        return (filter, null);
+        var preset = (q["valid_to_preset"].FirstOrDefault() ?? "").Trim();
+        var inner = new AssignmentDateFilter(
+            Date("valid_from_min", ref invalid), Date("valid_from_max", ref invalid),
+            Date("valid_to_min", ref invalid), Date("valid_to_max", ref invalid),
+            q["open_ended"].FirstOrDefault() ?? "",
+            q["include_missing_end"].FirstOrDefault() is not ("false" or "False" or "0"),
+            preset == "all" ? "" : preset);
+        if (invalid || inner.OpenEnded is not ("" or "only" or "exclude") || !AssignmentDateFilter.SupportedPresets.Contains(preset))
+            return (null, Detail(422, "Assignment dates must be YYYY-MM-DD, open_ended '', 'only' or 'exclude', and valid_to_preset a supported expiration option."));
+        if (inner.FromMin > inner.FromMax || inner.ToMin > inner.ToMax) return (null, Detail(422, "Earliest assignment dates must not follow their latest dates."));
+        return (new DateFilter(inner), null);
     }
 
     /// <summary>user_access.release_area: the first character of a well-formed release group (E2 -> E).</summary>
@@ -72,8 +71,13 @@ public static class V1ReleaseRoles
         return terms.Count == 0 || terms.Any(t => TextMatching.TextMatches(value, t));
     }
 
-    private static bool Relevant(Assignment a, string status, DateOnly today) =>
-        status == "all" || SapDates.IntervalStatus(a.ValidFrom, a.ValidTo, today) == status;
+    private static bool Relevant(Assignment a, string status, DateOnly today, DateFilter? dates = null)
+    {
+        if (status == "all") return true;
+        var interval = SapDates.IntervalStatus(a.ValidFrom, a.ValidTo, today);
+        if (dates is not null && dates.IncludesExpired(today) && status == "active") return interval == "expired";
+        return interval == status;
+    }
 
     private static int Ordinal(string? a, string? b) => string.CompareOrdinal(a, b);
 
@@ -117,7 +121,7 @@ public static class V1ReleaseRoles
         foreach (var a in users.Assignments)
         {
             if (f.Subjects is not null && !f.Subjects.Contains(SubjectSelection.Key(a.Username))) continue;
-            if (a.Scope != "release" || !f.Dates.Within(a)) continue;
+            if (a.Scope != "release" || !f.Dates.Within(a, today)) continue;
             var r = a.Release ?? new ReleaseRole(false, null, null, null);
             if (f.UserGroups.Count > 0 && !f.UserGroups.Contains(a.UserGroup)) continue;
             if (f.DocumentType.Length > 0 && (r.DocumentType ?? "Unparsed") != f.DocumentType) continue;
@@ -128,7 +132,7 @@ public static class V1ReleaseRoles
             if (f.Strategies.Count > 0 && (r.ReleaseStrategy is null || !strategies.Contains(r.ReleaseStrategy))) continue;
             if (f.Username.Length > 0 && !TextMatchesAny(a.Username, f.Username)) continue;
             if (f.Role.Length > 0 && !TextMatchesAny(a.RoleName, f.Role)) continue;
-            if (!Relevant(a, f.Status, today)) continue;
+            if (!Relevant(a, f.Status, today, f.Dates)) continue;
             yield return a;
         }
     }
@@ -235,7 +239,7 @@ public static class V1ReleaseRoles
             var values = new HashSet<string>(StringComparer.Ordinal);
             foreach (var a in snapshot.Users.Assignments)
             {
-                if (a.Scope != "release" || !dates!.Within(a) || !Relevant(a, status, today)) continue;
+                if (a.Scope != "release" || !dates!.Within(a, today) || !Relevant(a, status, today, dates)) continue;
                 var r = a.Release ?? new ReleaseRole(false, null, null, null);
                 var kind = r.DocumentType ?? "Unparsed";
                 if (rank > 0 && userGroups.Count > 0 && !userGroups.Contains(a.UserGroup)) continue;
@@ -473,7 +477,7 @@ public static class V1ReleaseRoles
             var entries = snapshot.Users.Assignments.Where(a =>
             {
                 if (selectedNames is not null && !selectedNames.Contains(SubjectSelection.Key(a.Username))) return false;
-                if (a.Scope != "release" || !dates!.Within(a)) return false;
+                if (a.Scope != "release" || !dates!.Within(a, today)) return false;
                 var r = a.Release ?? new ReleaseRole(false, null, null, null);
                 if (username.Length > 0 && !TextMatchesAny(a.Username, username)) return false;
                 if (roleSearch.Length > 0 && !TextMatchesAny(a.RoleName, roleSearch)) return false;
@@ -486,7 +490,7 @@ public static class V1ReleaseRoles
                 if (parsedOnly && !r.Parsed) return false;
                 if (groups.Count > 0 && (r.ReleaseGroup is null || !groups.Contains(r.ReleaseGroup))) return false;
                 if (areas.Count > 0 && (ReleaseArea(r.ReleaseGroup) is not { } area || !areas.Contains(area))) return false;
-                return Relevant(a, status, today);
+                return Relevant(a, status, today, dates);
             }).ToList();
             entries.Sort((x, y) =>
             {

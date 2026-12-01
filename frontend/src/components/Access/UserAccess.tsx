@@ -20,7 +20,7 @@ import { SavedFilters } from '@/components/Shared/SavedFilters'
 import { UsersNavigation } from './UsersNavigation'
 import { AccountStatus } from '@/components/Shared/AccountStatus'
 import { useApplicationData } from '@/state/ApplicationData'
-import { AssignmentDateFilters, emptyDates, dateParams, datesActive } from '@/components/Shared/AssignmentDateFilters'
+import { AssignmentDateFilters, VALID_TO_PRESET_LABELS, emptyDates, dateParams, datesActive, type AssignmentDates } from '@/components/Shared/AssignmentDateFilters'
 import { UserProfile } from './UserProfile'
 import { TransactionFilter, TransactionFilterGroups, useTransactionFilter } from '@/components/Shared/TransactionFilter';
 import { FilterLayout, FilterSection, PageToolbar, SortControl } from '@/components/Shared/FilterLayout';
@@ -30,7 +30,7 @@ import { formatDate } from '@/lib/dateFormat';
 import { getAppScrollTop, setAppScrollTop } from '@/lib/appScroll';
 import { exportAssignments } from '@/lib/accessExport';
 import { announceExport } from '@/lib/exportNotice'
-import { ArrowLeftRight, ArrowRight, Briefcase, Download, FileCheck2, Layers, UsersRound, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Briefcase, Download, FileCheck2, Layers, Tag, UsersRound, X } from 'lucide-react';
 import { useHistoryValue, useViewHistory } from '@/hooks/useViewHistory';
 import { useRecordNavigation, type RecordNavigationState } from "@/hooks/useRecordNavigation";
 import { DetailNavigation, LockStatus, AssignmentStatus } from "@/components/Shared/InvestigationNavigation";
@@ -38,7 +38,7 @@ import { MultiSelectFilter } from '@/components/Shared/MultiSelectFilter';
 import { ClassificationPill } from './FunctionalGroupPanel';
 import { OrganizationFilter, useOrganizationLabel } from '@/components/Shared/OrganizationFilter';
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   accessQuery,
   type Page,
@@ -107,7 +107,15 @@ export function UserAccess({
     [selected, setSelected] = useHistoryValue('user');
   const { change: changeView } = useViewHistory();
   const [roles, setRoles] = useState<string[]>(initialRole ? [initialRole] : []),
-    [expired, setExpired] = useState(false);
+    [expired, setExpired] = useState(false),
+    [roleCategory, setRoleCategory] = useState<'' | 'business' | 'release' | 'other'>(''),
+    [assignmentDates, setAssignmentDates] = useState<AssignmentDates>(() => ({ ...emptyDates }));
+  const assignmentDateKey = JSON.stringify(assignmentDates);
+  const ROLE_CATEGORY_LABELS: Record<'business' | 'release' | 'other', string> = {
+    business: 'Business Roles — ZC:*',
+    release: 'Release Roles — ZO:*',
+    other: 'Other Roles',
+  };
   const [roleSearch, setRoleSearch] = useState(''), [roleTerm, setRoleTerm] = useState('')
   useEffect(() => { const timer = setTimeout(() => setRoleTerm(roleSearch), 200); return () => clearTimeout(timer) }, [roleSearch])
   const roleOptions = useRoles(undefined, roleTerm)
@@ -120,7 +128,7 @@ export function UserAccess({
   const excludeTransaction = useTransactionFilter()
   const [excludeMode,setExcludeMode] = useState<'any'|'all'>('any')
   const transactionGroups = { include: directoryTransaction, includeMode: transactionMode, setIncludeMode: setTransactionMode, exclude: excludeTransaction, excludeMode, setExcludeMode }
-  const activeFilterCount = [groups.length, functionalGroups.length, managers.length, roles.length, expired, assignmentBand, missingRoles.length, directoryTransaction.codes.length, excludeTransaction.codes.length].filter(Boolean).length
+  const activeFilterCount = [groups.length, functionalGroups.length, managers.length, roles.length, expired, assignmentBand, roleCategory, datesActive(assignmentDates), missingRoles.length, directoryTransaction.codes.length, excludeTransaction.codes.length].filter(Boolean).length
   useEffect(()=>{ directoryTransaction.setChips(initialTcode ? [initialTcode.trim().toUpperCase()] : []) },[initialTcode])
   useEffect(()=>{ if (!directoryTransaction.codes.length) setTransactionMode('and') },[directoryTransaction.key])
   const clearEvidence = () => {setRoles([]); directoryTransaction.clear(); setTransactionMode('and'); excludeTransaction.clear(); setExcludeMode('any'); setMissingRoles([]); setMissingMode('any')}
@@ -139,16 +147,35 @@ export function UserAccess({
     const t = setTimeout(() => setTerm(search), 250);
     return () => clearTimeout(t);
   }, [search]);
-  const scopeKey = JSON.stringify([term, groups, roles, directoryTransaction.deferredKey, transactionMode, excludeTransaction.deferredKey, excludeMode, missingRoles, missingMode, expired, assignmentBand, functionalGroups, managers, usernames]);
+  const scopeKey = JSON.stringify([term, groups, roles, roleCategory, assignmentDateKey, directoryTransaction.deferredKey, transactionMode, excludeTransaction.deferredKey, excludeMode, missingRoles, missingMode, expired, assignmentBand, functionalGroups, managers, usernames]);
   useEffect(() => { setPicked(new Set()); setSelectionNote('') }, [scopeKey]);
   useEffect(() => {
     setOffset(0);
-  }, [term, groups, sort, descending, roles, directoryTransaction.deferredKey, transactionMode, excludeTransaction.deferredKey, excludeMode, missingRoles, missingMode, expired, assignmentBand, functionalGroups, managers, usernames]);
-  const filters = { usernames, assignment_band:assignmentBand, search: term, groups, functional_groups: functionalGroups, managers, sort, descending, roles, tcodes: directoryTransaction.deferredCodes, transaction_mode: transactionMode, exclude_tcodes: excludeTransaction.deferredCodes, exclude_mode: excludeMode, missing_roles: missingRoles, missing_mode: missingMode, show_expired: expired };
+  }, [term, groups, sort, descending, roles, roleCategory, assignmentDateKey, directoryTransaction.deferredKey, transactionMode, excludeTransaction.deferredKey, excludeMode, missingRoles, missingMode, expired, assignmentBand, functionalGroups, managers, usernames]);
+  const filters = {
+    usernames,
+    assignment_band: assignmentBand,
+    ...(roleCategory ? { role_category: roleCategory } : {}),
+    ...dateParams(assignmentDates),
+    search: term,
+    groups,
+    functional_groups: functionalGroups,
+    managers,
+    sort,
+    descending,
+    roles,
+    tcodes: directoryTransaction.deferredCodes,
+    transaction_mode: transactionMode,
+    exclude_tcodes: excludeTransaction.deferredCodes,
+    exclude_mode: excludeMode,
+    missing_roles: missingRoles,
+    missing_mode: missingMode,
+    show_expired: expired,
+  };
   const navigation = useRecordNavigation('users', filters, selected, setSelected);
   const result = useQuery({
     queryKey: [
-      "access-users", assignmentBand, usernames,
+      "access-users", assignmentBand, usernames, roleCategory, assignmentDates,
       term,
       groups,
       functionalGroups,
@@ -166,8 +193,9 @@ export function UserAccess({
       expired,
       pageSize,
     ],
-    queryFn: () =>
-      accessQuery<Page<UserRow>>("users", { ...filters, offset, limit: pageSize }),
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) =>
+      accessQuery<Page<UserRow>>("users", { ...filters, offset, limit: pageSize }, signal),
   });
   const pageNames = (result.data?.items ?? []).map((u) => u.username);
   const pageAll = pageNames.length > 0 && pageNames.every((u) => picked.has(u));
@@ -209,15 +237,15 @@ export function UserAccess({
         navigation={navigation}
       />
     );
-  const clearAll=()=>{setUsernames('');setUsernameDraft('');setAssignmentBand('');setSearch('');setGroups([]);setFunctionalGroups([]);setManagers([]);setSort('username');setDescending(false);setRoles([]);directoryTransaction.clear();setTransactionMode('and');excludeTransaction.clear();setExcludeMode('any');setExpired(false);setTerm('');setMissingRoles([]);setMissingMode('any');clearEvidence()}
-  const clearDisabled=!activeFilterCount&&!search&&!roles.length&&!groups.length&&!functionalGroups.length&&!managers.length&&!expired&&!missingRoles.length&&sort==='username'&&!descending
+  const clearAll=()=>{setUsernames('');setUsernameDraft('');setAssignmentBand('');setRoleCategory('');setAssignmentDates({...emptyDates});setSearch('');setGroups([]);setFunctionalGroups([]);setManagers([]);setSort('username');setDescending(false);setRoles([]);directoryTransaction.clear();setTransactionMode('and');excludeTransaction.clear();setExcludeMode('any');setExpired(false);setTerm('');setMissingRoles([]);setMissingMode('any');clearEvidence()}
+  const clearDisabled=!activeFilterCount&&!search&&!roles.length&&!groups.length&&!functionalGroups.length&&!managers.length&&!expired&&!roleCategory&&!datesActive(assignmentDates)&&!missingRoles.length&&sort==='username'&&!descending
   return (
     <section aria-label="Users" className="space-y-4">
       {modeButtons}<PageHeader title="Users" icon={<PageIcon size={22} aria-hidden="true"/>}/>
       <EvidenceNote />
 
       <FilterLayout workspace="user-directory" label="Filters" activeCount={activeFilterCount} onClear={clearAll} clearDisabled={clearDisabled}
-        utility={<SavedFilters showClear={false} view="users" state={{usernames,assignmentBand,search,groups,sort,descending,roles,tcodes:directoryTransaction.codes,transactionMode,excludeTcodes:excludeTransaction.codes,excludeMode,missingRoles,missingMode,expired}} apply={s=>{if(typeof s.usernames==='string'){setUsernames(s.usernames.slice(0,12000));setUsernameDraft(s.usernames.slice(0,12000))};setMissingRoles(Array.isArray(s.missingRoles)?s.missingRoles.filter((name:unknown):name is string=>typeof name==='string').slice(0,20):[]);setMissingMode(s.missingMode==='all'?'all':'any');setAssignmentBand(typeof s.assignmentBand==='string'?s.assignmentBand:'');if(typeof s.search==='string')setSearch(s.search);if(Array.isArray(s.groups))setGroups(s.groups.filter((v:unknown):v is string=>typeof v==='string').slice(0,50));else if(typeof s.group==='string'&&s.group)setGroups([s.group]);if(typeof s.sort==='string'&&['username','group','first_name','last_name','email','account_status','relevant_roles'].includes(s.sort))setSort(s.sort);if(typeof s.descending==='boolean')setDescending(s.descending);if(Array.isArray(s.roles))setRoles(s.roles.filter((v:unknown):v is string=>typeof v==='string').slice(0,50));else if(typeof s.role==='string'&&s.role)setRoles([s.role]);if(Array.isArray(s.tcodes)){directoryTransaction.setInput('');directoryTransaction.setChips(s.tcodes)};if(s.transactionMode==='and'||s.transactionMode==='or')setTransactionMode(s.transactionMode);if(Array.isArray(s.excludeTcodes)){excludeTransaction.setInput('');excludeTransaction.setChips(s.excludeTcodes)}else excludeTransaction.clear();setExcludeMode(s.excludeMode==='all'?'all':'any');if(typeof s.expired==='boolean')setExpired(s.expired)}} clear={clearAll}/>}
+        utility={<SavedFilters showClear={false} view="users" state={{usernames,assignmentBand,roleCategory,validToPreset:assignmentDates.valid_to_preset??'',validFromMin:assignmentDates.valid_from_min,validFromMax:assignmentDates.valid_from_max,validToMin:assignmentDates.valid_to_min,validToMax:assignmentDates.valid_to_max,includeMissingEnd:assignmentDates.include_missing_end,search,groups,sort,descending,roles,tcodes:directoryTransaction.codes,transactionMode,excludeTcodes:excludeTransaction.codes,excludeMode,missingRoles,missingMode,expired}} apply={s=>{if(typeof s.usernames==='string'){setUsernames(s.usernames.slice(0,12000));setUsernameDraft(s.usernames.slice(0,12000))};setMissingRoles(Array.isArray(s.missingRoles)?s.missingRoles.filter((name:unknown):name is string=>typeof name==='string').slice(0,20):[]);setMissingMode(s.missingMode==='all'?'all':'any');setAssignmentBand(typeof s.assignmentBand==='string'?s.assignmentBand:'');setRoleCategory(s.roleCategory==='business'||s.roleCategory==='release'||s.roleCategory==='other'?s.roleCategory:'');setAssignmentDates({valid_from_min:typeof s.validFromMin==='string'?s.validFromMin:'',valid_from_max:typeof s.validFromMax==='string'?s.validFromMax:'',valid_to_min:typeof s.validToMin==='string'?s.validToMin:'',valid_to_max:typeof s.validToMax==='string'?s.validToMax:'',include_missing_end:s.includeMissingEnd!==false,valid_to_preset:s.validToPreset==='expired'||s.validToPreset==='expiring_7'||s.validToPreset==='expiring_30'||s.validToPreset==='expiring_90'||s.validToPreset==='custom'?s.validToPreset:''});if(typeof s.search==='string')setSearch(s.search);if(Array.isArray(s.groups))setGroups(s.groups.filter((v:unknown):v is string=>typeof v==='string').slice(0,50));else if(typeof s.group==='string'&&s.group)setGroups([s.group]);if(typeof s.sort==='string'&&['username','group','first_name','last_name','email','account_status','relevant_roles'].includes(s.sort))setSort(s.sort);if(typeof s.descending==='boolean')setDescending(s.descending);if(Array.isArray(s.roles))setRoles(s.roles.filter((v:unknown):v is string=>typeof v==='string').slice(0,50));else if(typeof s.role==='string'&&s.role)setRoles([s.role]);if(Array.isArray(s.tcodes)){directoryTransaction.setInput('');directoryTransaction.setChips(s.tcodes)};if(s.transactionMode==='and'||s.transactionMode==='or')setTransactionMode(s.transactionMode);if(Array.isArray(s.excludeTcodes)){excludeTransaction.setInput('');excludeTransaction.setChips(s.excludeTcodes)}else excludeTransaction.clear();setExcludeMode(s.excludeMode==='all'?'all':'any');if(typeof s.expired==='boolean')setExpired(s.expired)}} clear={clearAll}/>}
         toolbar={<PageToolbar>
           <SortControl label="Sort users" value={sort} options={USER_SORTS} descending={descending} onChange={setSort} onDescending={setDescending} />
         </PageToolbar>}
@@ -275,6 +303,15 @@ export function UserAccess({
             <TransactionFilterGroups subject="users" groups={transactionGroups} includeLabel="Filter users by transaction" excludeLabel="Exclude users by transaction" />
           </FilterSection>
           <FilterSection title="Assignments" defaultOpen={false}>
+            <Filter label="Role category">
+              <Select aria-label="Role category" className={inputClass} value={roleCategory} onChange={event => setRoleCategory(event.target.value as '' | 'business' | 'release' | 'other')}>
+                <option value="">All roles</option>
+                <option value="business">Business Roles — ZC:*</option>
+                <option value="release">Release Roles — ZO:*</option>
+                <option value="other">Other Roles</option>
+              </Select>
+            </Filter>
+            <AssignmentDateFilters inline showChips={false} value={assignmentDates} onChange={setAssignmentDates} />
             <Filter label="Currently valid roles">
               <Select aria-label="Currently valid roles" className={inputClass} value={assignmentBand} onChange={event => setAssignmentBand(event.target.value)}>
                 <option value="">Any number of roles</option>
@@ -286,7 +323,22 @@ export function UserAccess({
           </FilterSection>
         </div>}>
       <div className="grid min-w-0 gap-4">
-      {(assignmentBand || roles.length > 0 || groups.length > 0 || functionalGroups.length > 0 || managers.length > 0 || search || usernames || expired) && <div className="active-filter-row" aria-label="Active user filters">
+      {(assignmentBand || roleCategory || datesActive(assignmentDates) || roles.length > 0 || groups.length > 0 || functionalGroups.length > 0 || managers.length > 0 || search || usernames || expired) && <div className="active-filter-row" aria-label="Active user filters">
+        {roleCategory && <FilterChip removeLabel={`Remove role category filter (${ROLE_CATEGORY_LABELS[roleCategory]})`} onRemove={() => setRoleCategory('')}>Role category: {ROLE_CATEGORY_LABELS[roleCategory]}</FilterChip>}
+        {assignmentDates.valid_to_preset && assignmentDates.valid_to_preset !== 'custom' && (
+          <FilterChip removeLabel={`Remove Valid to filter (${VALID_TO_PRESET_LABELS[assignmentDates.valid_to_preset]})`} onRemove={() => setAssignmentDates({ ...assignmentDates, valid_to_preset: '' })}>Valid to: {VALID_TO_PRESET_LABELS[assignmentDates.valid_to_preset]}</FilterChip>
+        )}
+        {assignmentDates.valid_to_min && (!assignmentDates.valid_to_preset || assignmentDates.valid_to_preset === 'custom') && (
+          <FilterChip removeLabel="Remove End date from filter" onRemove={() => setAssignmentDates({ ...assignmentDates, valid_to_min: '', valid_to_preset: assignmentDates.valid_to_max ? 'custom' : '' })}>End date from: {formatDate(assignmentDates.valid_to_min)}</FilterChip>
+        )}
+        {assignmentDates.valid_to_max && (!assignmentDates.valid_to_preset || assignmentDates.valid_to_preset === 'custom') && (
+          <FilterChip removeLabel="Remove End date to filter" onRemove={() => setAssignmentDates({ ...assignmentDates, valid_to_max: '', valid_to_preset: assignmentDates.valid_to_min ? 'custom' : '' })}>End date to: {formatDate(assignmentDates.valid_to_max)}</FilterChip>
+        )}
+        {assignmentDates.valid_from_min && <FilterChip removeLabel="Remove Start date from filter" onRemove={() => setAssignmentDates({ ...assignmentDates, valid_from_min: '' })}>Start date from: {formatDate(assignmentDates.valid_from_min)}</FilterChip>}
+        {assignmentDates.valid_from_max && <FilterChip removeLabel="Remove Start date to filter" onRemove={() => setAssignmentDates({ ...assignmentDates, valid_from_max: '' })}>Start date to: {formatDate(assignmentDates.valid_from_max)}</FilterChip>}
+        {!assignmentDates.include_missing_end && (!assignmentDates.valid_to_preset || assignmentDates.valid_to_preset === 'custom') && (
+          <FilterChip removeLabel="Remove missing end date filter" onRemove={() => setAssignmentDates({ ...assignmentDates, include_missing_end: true })}>Missing end dates excluded</FilterChip>
+        )}
         {assignmentBand&&<FilterChip removeLabel="Remove assignment count filter" onRemove={()=>setAssignmentBand('')}>{assignmentBand} currently valid roles</FilterChip>}
         {expired && <FilterChip removeLabel="Remove expired assignment filter" onRemove={()=>setExpired(false)}>Include Expired Assignments</FilterChip>}
         {roles.map(name => <FilterChip key={`role-${name}`} removeLabel={`Remove role filter ${name}`} onRemove={()=>setRoles(roles.filter(value=>value!==name))}>Role: {name}</FilterChip>)}
@@ -438,7 +490,7 @@ export function UserDetails({
   useEffect(() => { exportGeneration.current++;  return () => { exportGeneration.current++ } }, [username, scope, status, transaction.key, transactionMode, dateKey]);
 
   useEffect(() => { setAssignmentDates({ ...emptyDates }); setTransactionMode('and'); setAccountOffset(0); setNameOffset(0); setEmailOffset(0) }, [username]);
-  const result = useQuery({
+  const result = useQuery<UserDetail>({
     queryKey: [
       "access-user",
       transactionCodes,
@@ -453,7 +505,7 @@ export function UserDetails({
       emailOffset,
     ],
     placeholderData: previous => previous?.username === username ? previous : undefined,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       accessQuery<UserDetail>(`users/${encodeURIComponent(username)}`, {
         scope,
         ...dateParams(assignmentDates),
@@ -465,7 +517,7 @@ export function UserDetails({
         account_offset: accountOffset,
         name_offset: nameOffset,
         email_offset: emailOffset,
-      }),
+      }, signal),
   });
   const user = result.isError ? undefined : result.data;
   return (
@@ -506,7 +558,7 @@ export function UserDetails({
             Validity evaluated on {formatDate(user.as_of)}. {user.retained_assignments}{" "}
             assignment records retained.
           </p>
-          <ContentTabs label="User role sections" value={scope} onChange={setScope} items={[{value:'all',label:'All roles',icon:<Layers size={16} aria-hidden="true"/>},{value:'business',label:'Business Roles — ZC:*',icon:<Briefcase size={16} aria-hidden="true"/>},{value:'release',label:'Release Roles — ZO:*',icon:<FileCheck2 size={16} aria-hidden="true"/>}]}>
+          <ContentTabs label="User role sections" value={scope} onChange={setScope} items={[{value:'all',label:'All roles',icon:<Layers size={16} aria-hidden="true"/>},{value:'business',label:'Business Roles — ZC:*',icon:<Briefcase size={16} aria-hidden="true"/>},{value:'release',label:'Release Roles — ZO:*',icon:<FileCheck2 size={16} aria-hidden="true"/>},{value:'other',label:'Other Roles',icon:<Tag size={16} aria-hidden="true"/>}]}>
           <form aria-label="User role toolbar" className="user-role-toolbar" onSubmit={event => event.preventDefault()}>
             <Filter label="Assignment status">
               <Select aria-label="Assignment status"

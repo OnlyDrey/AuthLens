@@ -10,7 +10,7 @@ import { ExportNotice } from '@/components/Shared/ExportNotice'
 import { RefreshBanner } from '@/components/Shared/RefreshReport'
 import { useApplicationData } from '@/state/ApplicationData'
 import { Notification } from '@/components/Shared/Notification'
-import { useHistoryValue, pageHref } from '@/hooks/useViewHistory'
+import { useHistoryValue, useViewHistory, pageHref } from '@/hooks/useViewHistory'
 import { type ReactNode, lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { RefreshCw, Sun, Moon, Settings, Loader2, Database, Menu, UserRound, LogOut } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
@@ -68,8 +68,15 @@ export function AppLayout({
     staleTime: Infinity
   })
   const [savedFeedback, setSavedFeedback] = useState(false)
+  const [accessDeniedNotice, setAccessDeniedNotice] = useState(false)
+  const { change: changeView } = useViewHistory()
   const [settingsOpen, setSettingsOpen] = useHistoryValue('settings')
-  useEffect(()=>{if(!auth.can('admin')&&settingsOpen)setSettingsOpen(false)},[auth,settingsOpen,setSettingsOpen])
+  useEffect(()=>{
+    if(!auth.can('admin')&&settingsOpen){
+      setAccessDeniedNotice(true)
+      changeView({settings:false,settingsTarget:undefined},true)
+    }
+  },[auth,settingsOpen,changeView])
   // Settings is large but must exist early (it opens itself on first launch and listens for the native bridge). It loads as its own chunk right after the first render instead of inside the entry bundle, and then stays mounted so drafts survive.
   const [settingsMounted, setSettingsMounted] = useState(false)
   useEffect(() => { setSettingsMounted(true) }, [])
@@ -171,6 +178,7 @@ export function AppLayout({
         </div>
 
         {savedFeedback && !settingsOpen && <Notification variant="success" onDismiss={()=>setSavedFeedback(false)}>Settings saved successfully.</Notification>}
+        {accessDeniedNotice && !auth.canAdmin && <Notification variant="warning" onDismiss={()=>setAccessDeniedNotice(false)}>Administrator access is required to open Settings and Data Sources &amp; Configuration.</Notification>}
         {err && <Notification variant="error" onDismiss={()=>setErr(null)}>{err}</Notification>}
       </header>
 
@@ -218,14 +226,16 @@ export function AppLayout({
             className="p-4 rounded-lg border border-[var(--warning)] text-[var(--text)] flex flex-wrap items-center gap-3"
           >
             <span className="text-sm mr-auto">{configuration.error}</span>
-            <button
-              type="button"
-              onClick={reviewDataSource}
-              className="settings-secondary-button data-source-action"
-            >
-              <Database size={16} aria-hidden="true" className="shrink-0"/>
-              Review data source
-            </button>
+            {auth.canAdmin && (
+              <button
+                type="button"
+                onClick={reviewDataSource}
+                className="settings-secondary-button data-source-action"
+              >
+                <Database size={16} aria-hidden="true" className="shrink-0"/>
+                Review data source
+              </button>
+            )}
           </div>
           </div>
         )}
@@ -249,8 +259,8 @@ export function AppLayout({
           <div className="w-full max-w-screen-2xl mx-auto px-4 sm:px-6 mt-4">
             <div role="status" className="service-notice">
               <Loader2 size={20} className="animate-spin shrink-0" aria-hidden="true"/>
-              <div><h2 className="font-semibold">Loading CSV data…</h2><p className="text-sm text-[var(--muted)]">Previous data remains visible while replacements are validated. Review or cancel a slow read in Settings.</p></div>
-              <button className="settings-secondary-button" onClick={reviewDataSource}>Review data source</button>
+              <div><h2 className="font-semibold">Loading CSV data…</h2><p className="text-sm text-[var(--muted)]">Previous data remains visible while replacements are validated.{auth.canAdmin ? ' Review or cancel a slow read in Settings.' : ''}</p></div>
+              {auth.canAdmin && <button className="settings-secondary-button" onClick={reviewDataSource}>Review data source</button>}
             </div>
           </div>
         )}
@@ -258,7 +268,7 @@ export function AppLayout({
           className="flex-1 min-w-0 max-w-screen-2xl mx-auto w-full px-4 sm:px-6 py-5"
           id="main-content" tabIndex={-1}
         >
-          {dataState.report&&<RefreshBanner report={dataState.report} onDismiss={dataState.dismissReport}/>}
+          {auth.canAdmin&&dataState.report&&<RefreshBanner report={dataState.report} onDismiss={dataState.dismissReport}/>}
           {children}
         </main>
         <ApplicationFooter version={application?.version} mode={application?.mode} note={organization?.footer}/>

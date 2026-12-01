@@ -331,13 +331,7 @@ test('floating Norwegian calendar stays outside layout, handles maximum dates, E
   expect(bannerBox.y + 2).toBeLessThan(panelBox.y)
   await page.getByRole('banner').click({position:{x:2,y:2}})
   await expect(calendar).toHaveCount(0)
-  // Outside dismissal cancels the staged dates. Reopen and apply explicitly.
-  await page.getByRole('button',{name:'Assignment date filters',exact:true}).click()
-  await page.getByText('Advanced interval filtering',{exact:true}).click()
-  await page.getByLabel('End date to',{exact:true}).fill('31.12.9999')
-  await page
-    .getByRole('button', { name: 'Apply date filters', exact: true })
-    .click()
+  // Valid date input applies automatically without a manual Apply button.
   await expect(
     page.getByLabel('Active assignment date filters', { exact: true }),
   ).toContainText('31.12.9999')
@@ -458,7 +452,7 @@ for (const theme of ['light', 'dark'])
       if (width < 1024) {
         const filters = page.getByRole('dialog', { name: 'Filters', exact: true })
         await expect(filters.getByRole('dialog', { name: 'Assignment date controls', exact: true })).toBeVisible()
-        await dateControls.getByRole('button', { name: 'Apply date filters', exact: true }).focus()
+        await dateControls.getByRole('button', { name: 'Clear date filters', exact: true }).focus()
         await page.keyboard.press('Tab')
         expect(await filters.evaluate(element => element.contains(document.activeElement))).toBe(true)
       }

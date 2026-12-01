@@ -116,6 +116,74 @@ public sealed class AccountReviewTests : IAsyncLifetime
         Assert.NotNull(full["coverage_total"]);
     }
 
+    [Fact]
+    public async Task Data_sources_and_configuration_are_restricted_to_administrators_while_presentation_stays_safe()
+    {
+        // RC-BUG-11: Data Sources & Configuration endpoints and sensitive configuration fields are administrator-only;
+        // ordinary authenticated users receive only safe runtime/presentation fields via /api/presentation and initialize Dashboard normally.
+        await Import("roles", Csv.Roles(3));
+        await Import("users", Users());
+        string[] sensitiveKeys =
+        [
+            "data_csv_path", "user_csv_path", "sod_csv_path", "employee_csv_path", "employee_snapshot_id",
+            "import_profiles", "user_import_profiles", "sod_import", "active_import", "active_user_import",
+            "source_modes", "data_lifecycle", "refresh_schedule", "import_checks", "desktop",
+            "session_inactivity", "unlicensed_user_groups",
+        ];
+        string[] adminOnlyEndpoints =
+        [
+            "/api/configuration", "/api/settings", "/api/diagnostics", "/api/data-health",
+            "/api/data-sources/history", "/api/data-sources/roles/preview",
+            "/api/refresh-schedule", "/api/employees/status", "/api/server/sources/roles",
+        ];
+
+        // 1. Unauthenticated requests are rejected with 401.
+        using var anonymous = new HttpClient { BaseAddress = _base };
+        foreach (var path in adminOnlyEndpoints.Concat(["/api/presentation", "/api/dashboard"]))
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path)).StatusCode);
+
+        // 2. Non-administrators (viewer & reviewer) are forbidden from administrative endpoints and receive sanitized presentation & dashboard payloads.
+        foreach (var name in new[] { "viewer1", "reviewer1" })
+        {
+            var session = await SignIn(name);
+            foreach (var path in adminOnlyEndpoints)
+                Assert.Equal(HttpStatusCode.Forbidden, (await session.Client.GetAsync(path)).StatusCode);
+
+            var presResponse = await session.Client.GetAsync("/api/presentation");
+            Assert.Equal(HttpStatusCode.OK, presResponse.StatusCode);
+            var presentation = JsonNode.Parse(await presResponse.Content.ReadAsStringAsync())!;
+            Assert.True((bool)presentation["has_usable_data"]!);
+            Assert.NotNull(presentation["data_revision"]);
+            Assert.NotNull(presentation["instance_id"]);
+            var safeSettings = presentation["settings"]!.AsObject();
+            foreach (var required in new[] { "organization", "theme", "theme_colors", "module_overrides", "features" })
+                Assert.True(safeSettings.ContainsKey(required), $"presentation.settings.{required}");
+            foreach (var secret in sensitiveKeys)
+                Assert.False(safeSettings.ContainsKey(secret), $"presentation.settings must not expose {secret}");
+
+            var dashboard = await session.Get("/api/dashboard");
+            Assert.Null(dashboard["sources"]);
+            Assert.Null(dashboard["last_successful_refresh"]);
+            Assert.Null(dashboard["coverage_total"]);
+            Assert.DoesNotContain("Feature Settings", dashboard.ToJsonString());
+            var metricIds = dashboard["metrics"]!.AsArray().Select(m => (string)m!["id"]!).ToArray();
+            Assert.DoesNotContain("employees", metricIds);
+            Assert.Contains("users", metricIds);
+            Assert.Contains("roles", metricIds);
+        }
+
+        // 3. Administrators retain full access to configuration, data sources, diagnostics, and Dashboard source status.
+        var admin = await SignIn("admin");
+        foreach (var path in new[] { "/api/configuration", "/api/diagnostics", "/api/data-sources/history", "/api/refresh-schedule", "/api/employees/status" })
+            Assert.Equal(HttpStatusCode.OK, (await admin.Client.GetAsync(path)).StatusCode);
+        var adminConfig = await admin.Get("/api/configuration");
+        Assert.True((bool)adminConfig["has_usable_data"]!);
+        Assert.True(adminConfig["settings"]!.AsObject().ContainsKey("data_csv_path"));
+        var adminDashboard = await admin.Get("/api/dashboard");
+        Assert.NotNull(adminDashboard["sources"]);
+        Assert.Contains("employees", adminDashboard["metrics"]!.AsArray().Select(m => (string)m!["id"]!));
+    }
+
     private async Task<Session> SignIn(string username)
     {
         var cookies = new CookieContainer();

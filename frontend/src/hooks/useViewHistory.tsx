@@ -80,13 +80,19 @@ export function hasExplicitInitialRoute(): boolean {
 function readView(): View {
  const stored=history.state?.authLensView as View|undefined
  const segments=location.hash.slice(2).split('?')[0].split('/')
- // BUG-08: legacy or direct bookmarks to Settings -> User Management / Users & Security open Settings on section 12.
- const settingsUsersLink = segments[0] === 'settings' && (segments[1] === 'user-management' || segments[1] === 'users-security' || segments[1] === 'users')
+ // BUG-08 / RC-BUG-11: parse direct bookmarks to Settings routes so administrators land on the requested section and non-administrators are redirected gracefully.
+ const isSettingsRoute = segments[0] === 'settings'
+ const settingsUsersLink = isSettingsRoute && (segments[1] === 'user-management' || segments[1] === 'users-security' || segments[1] === 'users')
+ const settingsDirectTarget: View['settingsTarget'] = settingsUsersLink ? 'users-security'
+  : isSettingsRoute && (segments[1] === 'data-sources' || segments[1] === 'roles') ? 'roles'
+  : isSettingsRoute && segments[1] === 'diagnostics' ? 'diagnostics'
+  : isSettingsRoute && segments[1] === 'features' ? 'features'
+  : undefined
  // `#/users/release-access` is the Release Access page; `#/user-access` and `#/release-roles` are the legacy forms of Users and Release Access.
  const releaseAccess=segments[0]==='users'&&segments[1]==='release-access'
  const page=(releaseAccess?'releases':Object.entries(paths).find(([,value])=>value===segments[0])?.[0]??legacyPaths[segments[0]]) as View['page']|undefined
  const base=stored&&['dashboard','roles','users','releases','sod','reviews','reports'].includes(stored.page)?{...defaults,...stored}:{...defaults,page:page||'dashboard'}
- if(settingsUsersLink){base.settings=true;base.settingsTarget='users-security'}
+ if(isSettingsRoute){base.settings=true;if(settingsDirectTarget)base.settingsTarget=settingsDirectTarget}
  if(page)base.page=page
  if(page==='sod'){
   const part=segments[1],views:SodView[]=['risk-matrix','activity-matrix','explorer','reviews','periods','reports']

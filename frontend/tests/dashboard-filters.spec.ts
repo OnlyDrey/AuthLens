@@ -22,7 +22,7 @@ test.afterEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   rmSync(directory, { recursive: true, force: true })
 })
-const usersValue = (page: Page) => page.locator('[data-metric="users"] .info-row-value')
+const usersValue = (page: Page) => page.locator('[data-metric="users"] strong')
 const sidebar = (page: Page) => page.getByRole('complementary', { name: 'Filters', exact: true })
 const toggle = (page: Page) => page.getByRole('toolbar', { name: 'Page actions', exact: true }).getByRole('button', { name: /^(Hide )?[Ff]ilters/ })
 // Card columns follow the width the workspace actually has (container query) within the viewport breakpoints; no card gets cramped.
@@ -69,10 +69,10 @@ for (const scheme of ['light', 'dark'] as const) test(`desktop: the left sidebar
   expect(beside.columns).toBeLessThan(full.columns + 1)
   expect(beside.narrowest).toBeGreaterThanOrEqual(260)
   expect(await noPageOverflow(page)).toBe(true)
+  await expect(panel.getByRole('button', { name: 'Apply filters', exact: true })).toHaveCount(0) // RC-BUG-13: filters apply automatically
   await choose(panel, page, 'SAP user group', /^G2 \(2\)$/)
+  await expect(usersValue(page)).toHaveText('2')                                             // applies immediately on selection
   await choose(panel, page, 'Role name', /^ZC:MM:A/)
-  await expect(usersValue(page)).toHaveText('3')                                             // nothing changes before Apply
-  await panel.getByRole('button', { name: 'Apply filters', exact: true }).first().click()
   await expect(usersValue(page)).toHaveText('1')                                             // G2 AND ZC:MM:A: DEMO_TWO only
   await expect(toggle(page)).toContainText('2')
   await expect(page.getByRole('status', { name: 'Dashboard scope' })).toContainText('Filtered overview')
@@ -87,7 +87,6 @@ for (const scheme of ['light', 'dark'] as const) test(`desktop: the left sidebar
   await page.getByRole('button', { name: 'Remove Role name: ZC:MM:A (2)', exact: true }).click()
   await expect(usersValue(page)).toHaveText('2')                                             // OR remains: the whole G2 group
   await choose(panel, page, 'Role name', /^ZC:MM:A/)
-  await panel.getByRole('button', { name: 'Apply filters', exact: true }).first().click()
   await expect(usersValue(page)).toHaveText('1')
   await page.getByRole('button', { name: /^SAP users/ }).click()
   await expect(page.getByRole('link', { name: 'DEMO_TWO', exact: true })).toBeVisible()      // drill-down carries the population
@@ -96,12 +95,10 @@ for (const scheme of ['light', 'dark'] as const) test(`desktop: the left sidebar
   await expect(usersValue(page)).toHaveText('3')
   await expect(sidebar(page)).toBeVisible()                                                  // the dashboard remembers its own open/closed choice
   await choose(sidebar(page), page, 'SAP user group', /^G2 \(2\)$/)
-  await sidebar(page).getByRole('button', { name: 'Apply filters', exact: true }).first().click()
   await expect(usersValue(page)).toHaveText('2')
   await page.getByRole('button', { name: 'Reset filters', exact: true }).click()             // toolbar Reset
   await expect(usersValue(page)).toHaveText('3')
   await choose(sidebar(page), page, 'SAP user group', /^G2 \(2\)$/)
-  await sidebar(page).getByRole('button', { name: 'Apply filters', exact: true }).first().click()
   await expect(usersValue(page)).toHaveText('2')
   await sidebar(page).getByRole('button', { name: 'Reset dashboard filters', exact: true }).click()   // sidebar Clear
   await expect(usersValue(page)).toHaveText('3')
@@ -114,8 +111,7 @@ test('saved dashboard filters round-trip through the integrated sidebar', async 
   await toggle(page).click()
   const panel = sidebar(page), name = `Dashboard G1 ${Date.now()}`
   await choose(panel, page, 'SAP user group', /^G1 /)
-  await panel.getByRole('button', { name: 'Apply filters', exact: true }).first().click()
-  await expect(usersValue(page)).toHaveText('1')                                             // G1: DEMO_ONE
+  await expect(usersValue(page)).toHaveText('1')                                             // G1: DEMO_ONE (auto-applied)
   await panel.getByRole('button', { name: /^Saved filters/ }).click()
   const menu = page.getByRole('dialog', { name: 'dashboard saved filters', exact: true })
   await menu.getByLabel('Saved filter name', { exact: true }).fill(name)
@@ -144,7 +140,6 @@ for (const scheme of ['light', 'dark'] as const) test(`mobile: filters use the s
   await expect(drawer).toBeVisible()
   await choose(drawer, page, 'SAP user group', /^G1 /)
   await choose(drawer, page, 'Assigned transaction', /^VA03/)
-  await drawer.getByRole('button', { name: 'Apply filters', exact: true }).first().click()
   await expect(usersValue(page)).toHaveText('0')
   const box = (await drawer.boundingBox())!
   expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(376)
@@ -164,13 +159,10 @@ test('access matching mode requires one assignment to match every access filter'
   const panel = sidebar(page)
   await choose(panel, page, 'Role name', /^ZC:MM:A/)
   await choose(panel, page, 'Assigned transaction', /^ME21N/)
-  await panel.getByRole('button', { name: 'Apply filters', exact: true }).first().click()
   await expect(usersValue(page)).toHaveText('1')                                             // DEMO_ONE: MM:A and ME21N through different roles
   await expandFilterSection(panel, 'Access matching') // FLT-02: a secondary group, collapsed by default
   await panel.getByRole('radio', { name: /^Matching access/ }).check()
-  await panel.getByRole('button', { name: 'Apply filters', exact: true }).first().click()
   await expect(usersValue(page)).toHaveText('0')                                             // no single assignment carries both
   await panel.getByRole('radio', { name: /^User population/ }).check()
-  await panel.getByRole('button', { name: 'Apply filters', exact: true }).first().click()
   await expect(usersValue(page)).toHaveText('1')
 })
