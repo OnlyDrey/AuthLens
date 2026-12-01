@@ -495,7 +495,7 @@ export function Dashboard() {
       <DashboardFilterSummary value={filters} onChange={setFilters}/>
       <DataLifecycleStatus state={lifecycle} validatedAt={query.data?.last_successful_refresh} warning={query.data?.source_warning} onConfigure={()=>change({settings:true,settingsTarget:'roles'})} canAdmin={canAdmin}/>
       {query.data && (
-        <div className="dashboard-workspace grid min-w-0 gap-4">
+        <div className="dashboard-workspace grid min-w-0 gap-4" aria-busy={query.isPlaceholderData || undefined}>
           {renderPrimaryKpis(query.data)}
           <div className="dashboard-cards">
             {DASHBOARD_CARDS.map(id => <Fragment key={id}>{cards[id](query.data!)}</Fragment>)}

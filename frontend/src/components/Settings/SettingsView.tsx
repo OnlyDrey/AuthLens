@@ -21,6 +21,7 @@ import {SourceManager} from './SourceManager'
 import {ApprovedFoldersAdmin} from './ApprovedFoldersAdmin'
 import {SodImportEditor} from './SodImportEditor'
 import {rebaseSourceDraft,type CSVSource,type SourceActivation} from '@/api/sources'
+import {settingsEqual} from '@/lib/sourceDraft'
 import { MappingField, ImportPreview } from './ImportControls'
 import { RefreshHistory } from '@/components/Shared/RefreshReport'
 import { ImportSection } from './ImportSection'
@@ -244,6 +245,8 @@ export function SettingsView({
       if (!open && !hasExplicitInitialRoute() && (!hasUsableData || invalidNotice)) {
         setSection(invalidNotice ? 4 : 1)
         onOpen()
+      } else if (open && !settingsTarget && (config.data.error || invalidNotice)) {
+        setSection(invalidNotice ? 4 : 1)
       }
     }
   }, [config.data])
@@ -283,6 +286,7 @@ export function SettingsView({
         (k) =>
           JSON.stringify(previous[k]) !== JSON.stringify(result.settings[k])
       )
+    await qc.cancelQueries({ queryKey: ['configuration'] })
     setDraft(structuredClone(result.settings))
     setImportResult(null)
     qc.setQueryData(['configuration'], result)
@@ -297,7 +301,7 @@ export function SettingsView({
   const dirty = Boolean(
     draft &&
     config.data &&
-    JSON.stringify(draft) !== JSON.stringify(config.data.settings)
+    !settingsEqual(draft, config.data.settings)
   )
   useEffect(() => { setSettingsDirty(dirty && open); return () => setSettingsDirty(false) }, [dirty, open])
   const show = (value: boolean) => {

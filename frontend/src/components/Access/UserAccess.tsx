@@ -20,6 +20,7 @@ import { SavedFilters } from '@/components/Shared/SavedFilters'
 import { UsersNavigation } from './UsersNavigation'
 import { AccountStatus } from '@/components/Shared/AccountStatus'
 import { useApplicationData } from '@/state/ApplicationData'
+import { useAuthentication } from '@/components/Auth/Authentication'
 import { AssignmentDateFilters, VALID_TO_PRESET_LABELS, emptyDates, dateParams, datesActive, type AssignmentDates } from '@/components/Shared/AssignmentDateFilters'
 import { UserProfile } from './UserProfile'
 import { TransactionFilter, TransactionFilterGroups, useTransactionFilter } from '@/components/Shared/TransactionFilter';
@@ -92,6 +93,7 @@ export function UserAccess({
   const [accessMode,setAccessMode]=useHistoryValue('accessMode');
   const modeButtons=<UsersNavigation current={accessMode==='compare'?'compare':'directory'} onSelect={()=>setCompareInitial('')}/>;
   const {loading:dataLoading}=useApplicationData();
+  const { canAdmin } = useAuthentication();
   const listScroll = useRef(0);
   const originUser = useRef(initialUser || "");
   const restoreList = useRef(false);
@@ -197,6 +199,7 @@ export function UserAccess({
     queryFn: ({ signal }) =>
       accessQuery<Page<UserRow>>("users", { ...filters, offset, limit: pageSize }, signal),
   });
+  const stale = result.isPlaceholderData;
   const pageNames = (result.data?.items ?? []).map((u) => u.username);
   const pageAll = pageNames.length > 0 && pageNames.every((u) => picked.has(u));
   const pageSome = pageNames.some((u) => picked.has(u));
@@ -351,8 +354,9 @@ export function UserAccess({
       <QueryState loading={result.isLoading || (dataLoading && !result.data?.loaded)} error={result.error} />
       {result.data && !result.data.loaded && !dataLoading && (
         <p>
-          No User Access CSV loaded. Choose the second source in Settings → Data
-          Source &amp; Import.
+          {canAdmin
+            ? 'No User Access CSV loaded. Choose the second source in Settings → Data Source & Import.'
+            : 'No User Access dataset is loaded.'}
         </p>
       )}
       {result.data?.loaded && !result.data.catalogue_loaded && (
@@ -364,17 +368,17 @@ export function UserAccess({
       {result.data && (
         <>
           <div className="results-toolbar">
-            <h2 className="text-base font-semibold">User directory <span className="text-sm font-normal text-[var(--muted)]">{result.data.total.toLocaleString()} matching{picked.size>0?` · ${picked.size.toLocaleString()} selected`:''}</span></h2>
+            <h2 className="text-base font-semibold">User directory <span className="text-sm font-normal text-[var(--muted)]">{result.data.total.toLocaleString()} matching{picked.size>0?` · ${picked.size.toLocaleString()} selected`:''}{stale ? ' · Updating…' : ''}</span></h2>
             <div className="results-toolbar-actions">
-              {result.data.total>0&&picked.size<result.data.total&&<Button variant="outline" disabled={selectionBusy} onClick={async()=>{
+              {result.data.total>0&&picked.size<result.data.total&&<Button variant="outline" disabled={selectionBusy||stale||result.isFetching} onClick={async()=>{
                 setSelectionBusy(true);setSelectionNote('')
                 try{const all=await accessQuery<{usernames:string[];total:number;truncated:boolean;limit:number}>('users-selection',{...filters});setPicked(new Set(all.usernames));if(all.truncated)setSelectionNote(`Only the first ${all.limit.toLocaleString()} of ${all.total.toLocaleString()} matching users were selected.`)}
                 catch(error){setSelectionNote(error instanceof Error?error.message:'The matching users could not be selected.')}
                 finally{setSelectionBusy(false)}}}>Select all {result.data.total.toLocaleString()} matching</Button>}
-              {picked.size>0&&<Button variant="primary" onClick={()=>setAssignOpen(true)}><UsersRound size={16} aria-hidden="true"/>Assign group</Button>}
-              {picked.size>0&&<Button variant="outline" onClick={()=>setPicked(new Set())}><X size={16} aria-hidden="true"/>Clear selection</Button>}
+              {picked.size>0&&<Button variant="primary" disabled={stale||result.isFetching} onClick={()=>setAssignOpen(true)}><UsersRound size={16} aria-hidden="true"/>Assign group</Button>}
+              {picked.size>0&&<Button variant="outline" disabled={stale} onClick={()=>setPicked(new Set())}><X size={16} aria-hidden="true"/>Clear selection</Button>}
               <OpenInReviewsButton scope={{ functional_groups: functionalGroups, managers, usernames: parseUsernameList(usernames) }} />
-              <ExportCSVButton loading={assignmentExport.busy} disabled={dataLoading||result.isFetching||search!==term||directoryTransaction.settling||!exportRows||(assignmentScope==='all_assignments'&&allAssignments.isFetching)||(exportUserScope==='selected'&&!picked.size)} title="Export assignments for the chosen users and assignment scope, across pages. MATCHED_FILTER marks filter evidence. See Export scope." onClick={()=>void assignmentExport.download()}/>
+              <ExportCSVButton loading={assignmentExport.busy} disabled={dataLoading||stale||result.isFetching||search!==term||directoryTransaction.settling||!exportRows||(assignmentScope==='all_assignments'&&allAssignments.isFetching)||(exportUserScope==='selected'&&!picked.size)} title="Export assignments for the chosen users and assignment scope, across pages. MATCHED_FILTER marks filter evidence. See Export scope." onClick={()=>void assignmentExport.download()}/>
             </div>
           </div>
           <UsernameFeedback feedback={result.data.username_filter}/>
@@ -392,11 +396,11 @@ export function UserAccess({
             <p className="ui-description">{!roles.length?'No role filter is active: exports all imported assignments for the chosen users.':assignmentScope==='matching'?'Exports only assignments matching the selected role filters.':'Exports every assignment of the chosen users, including roles outside the role filters; MATCHED_FILTER marks the matching ones.'} {exportRows===undefined?'Counting assignment rows…':`${exportRows.toLocaleString()} assignment rows for all matching users.`} {expired?'Expired assignments are included.':'Expired assignments are excluded while Show expired assignments is off.'} All active user filters still apply, including when exporting selected users. All matching users covers every page. MATCHED_FILTER identifies contributing evidence; it does not expand the exported role scope. Role-derived transactions do not prove effective SAP authorization.</p>
           </div></details>
 
-          <TableRegion className="access-table user-directory-table" tabIndex={0} role="region" aria-label="User directory table" toolbar={<PageSizeControl label="User pages" limit={pageSize} onPageSize={setPageSize} />}>
+          <TableRegion className="access-table user-directory-table" tabIndex={0} role="region" aria-label="User directory table" aria-busy={stale || undefined} toolbar={<PageSizeControl label="User pages" limit={pageSize} onPageSize={setPageSize} />}>
             <ConfigurableTable aria-label="User directory">
               <thead>
                 <tr>
-                  <th className="col-select ud-sticky-1"><input type="checkbox" aria-label="Select all users on this page" checked={pageAll} ref={el=>{if(el)el.indeterminate=pageSome&&!pageAll}} onChange={()=>setPicked(prev=>{const n=new Set(prev);if(pageAll)pageNames.forEach(u=>n.delete(u));else pageNames.forEach(u=>n.add(u));return n})}/></th>
+                  <th className="col-select ud-sticky-1"><input type="checkbox" aria-label="Select all users on this page" disabled={stale} checked={pageAll} ref={el=>{if(el)el.indeterminate=pageSome&&!pageAll}} onChange={()=>setPicked(prev=>{const n=new Set(prev);if(pageAll)pageNames.forEach(u=>n.delete(u));else pageNames.forEach(u=>n.add(u));return n})}/></th>
                   <th className="ud-sticky-2" data-column-key="Username">SAP username</th>
                   {<th data-column-key="Full name">Employee</th>}
                   {<th>Job title</th>}
@@ -415,7 +419,7 @@ export function UserAccess({
                   const group=user.groups.map((g) => g || "Unknown group").join(", ") || "Unknown"
                   return (
                   <tr key={user.user_key} data-selected={picked.has(user.username)?'':undefined}>
-                    <td className="col-select ud-sticky-1"><input type="checkbox" aria-label={`Select ${user.username}`} checked={picked.has(user.username)} onChange={()=>setPicked(prev=>{const n=new Set(prev);if(n.has(user.username))n.delete(user.username);else n.add(user.username);return n})}/></td>
+                    <td className="col-select ud-sticky-1"><input type="checkbox" aria-label={`Select ${user.username}`} disabled={stale} checked={picked.has(user.username)} onChange={()=>setPicked(prev=>{const n=new Set(prev);if(n.has(user.username))n.delete(user.username);else n.add(user.username);return n})}/></td>
                     <td className="ud-sticky-2">
                       <SAPUserLink username={user.username} copyLabel="username" onOpen={()=>openUser(user.username)} openLabel={user.username}/>
                     </td>
@@ -585,7 +589,7 @@ export function UserDetails({
 
             <TransactionFilter label="Find roles by transaction" filter={transaction} mode={transactionMode} onModeChange={setTransactionMode}/>
           <AssignmentDateFilters value={assignmentDates} onChange={setAssignmentDates}/>
-            <Button type="button" className="settings-secondary-button user-export-button" title="Exports every assignment matching the selected role view, validity, date bounds and transaction matching mode." disabled={exporting || result.isFetching || transaction.settling || !user.total} onClick={async () => {
+            <Button type="button" className="settings-secondary-button user-export-button" title="Exports every assignment matching the selected role view, validity, date bounds and transaction matching mode." disabled={exporting || result.isPlaceholderData || result.isFetching || transaction.settling || !user.total} onClick={async () => {
               const generation = exportGeneration.current;
               setExporting(true);
               try { const saved = await exportAssignments(user, scope, status, () => generation === exportGeneration.current, transactionCodes, dateParams(assignmentDates), transactionMode);
@@ -594,9 +598,9 @@ export function UserDetails({
               finally { setExporting(false); }
             }}><Download size={15} aria-hidden="true"/>{exporting ? 'Exporting…' : 'Export CSV'}</Button>
           </form>
-          <div className="assignment-results-summary"><strong>{user.total.toLocaleString()} matching assignments</strong><span className="ui-description">Validity evaluated on {formatDate(user.as_of)}.</span></div>
+          <div className="assignment-results-summary"><strong>{user.total.toLocaleString()} matching assignments</strong><span className="ui-description">Validity evaluated on {formatDate(user.as_of)}.{result.isPlaceholderData ? ' Updating…' : ''}</span></div>
           {transactionCodes.length > 0 && (!user.mapping_available || Boolean(user.unmapped_assignments)) && <details className="compact-evidence-warning"><summary>Catalogue coverage may be incomplete</summary><p>{user.mapping_available ? `${user.unmapped_assignments} assignment records have unresolved or unavailable catalogue mappings.` : 'No role catalogue is loaded.'} Transaction coverage is role-derived evidence, not effective SAP authorization.</p></details>}
-          <TableRegion className="access-table user-assignment-table" role="region" aria-label="User role assignments" tabIndex={0}>
+          <TableRegion className="access-table user-assignment-table" role="region" aria-label="User role assignments" aria-busy={result.isPlaceholderData || undefined} tabIndex={0}>
             <ConfigurableTable aria-label="User assignments">
               <thead>
                 <tr>

@@ -219,7 +219,7 @@ export function AppLayout({
             <SessionNotice onRetry={() => void configurationQuery.refetch()} retrying={configurationQuery.isFetching} />
           </div>
         )}
-        {configuration?.error && !configuration.loading && (
+        {configuration?.error && !configuration.loading && !settingsOpen && (
           <div className="w-full max-w-screen-2xl mx-auto px-4 sm:px-6 mt-4">
           <div
             role="alert"
