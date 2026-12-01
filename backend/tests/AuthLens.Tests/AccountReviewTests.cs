@@ -154,6 +154,7 @@ public sealed class AccountReviewTests : IAsyncLifetime
         [
             "/api/configuration", "/api/settings", "/api/diagnostics", "/api/data-health",
             "/api/data-sources/history", "/api/data-sources/roles/preview",
+            "/api/data-sources/reports/abc", "/api/data-sources/reports/abc/export",
             "/api/refresh-schedule", "/api/employees/status",
             "/api/server/sources/roles", "/api/server/sources/roots",
             "/api/backups", "/api/storage/status", "/api/retention",
@@ -231,10 +232,13 @@ public sealed class AccountReviewTests : IAsyncLifetime
             var resp = await admin.Client.GetAsync(path);
             Assert.True(resp.StatusCode == HttpStatusCode.OK, $"Admin GET {path} returned {resp.StatusCode}");
         }
-        // Server-mode-only routes are not refused with 401/403 for administrators (they pass authorization even when host is Desktop mode).
-        var serverRootsStatus = (await admin.Client.GetAsync("/api/server/sources/roots")).StatusCode;
-        Assert.NotEqual(HttpStatusCode.Unauthorized, serverRootsStatus);
-        Assert.NotEqual(HttpStatusCode.Forbidden, serverRootsStatus);
+        // Server-mode-only routes and nonexistent refresh report IDs pass administrator authorization (never 401/403).
+        foreach (var path in new[] { "/api/server/sources/roots", "/api/data-sources/reports/abc", "/api/data-sources/reports/abc/export" })
+        {
+            var status = (await admin.Client.GetAsync(path)).StatusCode;
+            Assert.NotEqual(HttpStatusCode.Unauthorized, status);
+            Assert.NotEqual(HttpStatusCode.Forbidden, status);
+        }
         var adminConfig = await admin.Get("/api/configuration");
         Assert.True((bool)adminConfig["has_usable_data"]!);
         Assert.True(adminConfig["settings"]!.AsObject().ContainsKey("data_csv_path"));
