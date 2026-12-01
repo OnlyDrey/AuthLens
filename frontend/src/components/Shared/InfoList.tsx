@@ -22,7 +22,9 @@ export function InfoRow({ label, value, icon, note, tone = 'neutral', onClick, a
       {icon && <span className="info-row-icon" aria-hidden="true">{icon}</span>}
       <span className="info-row-label">{label}{note && <small>{note}</small>}</span>
       <strong className="info-row-value">{value}</strong>
-      {onClick && navigates && <ArrowUpRight size={14} aria-hidden="true" className="info-row-arrow" />}
+      <span className="info-row-arrow-slot" aria-hidden="true">
+        {onClick && navigates && <ArrowUpRight size={14} className="info-row-arrow" />}
+      </span>
       {progress && <progress className="info-row-progress" data-tone={progress.tone} aria-label={progress.label} max={Math.max(progress.max, 1)} value={Math.min(progress.value, Math.max(progress.max, 1))} />}
     </>
   )

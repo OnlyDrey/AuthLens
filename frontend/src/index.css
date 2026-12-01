@@ -18,7 +18,7 @@
   }
 
   #root { min-height:100dvh; }
-  body:has(.settings-workspace:not(.hidden)) { overflow:hidden; }
+  body:has(.app-shell), body:has(.settings-workspace:not(.hidden)) { overflow:hidden; }
   body {
     font-family:var(--font-ui);
     background-color: var(--bg);
@@ -45,11 +45,20 @@
   .skip-link:focus { top: 8px; border-radius: 8px; }
 
   ::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
-  ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
-  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--scrollbar-radius); }
+  ::-webkit-scrollbar-track { background: var(--scrollbar-track); border-radius: var(--scrollbar-radius); }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--scrollbar-radius); border: 2px solid transparent; background-clip: content-box; min-height: 36px; min-width: 36px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover, var(--accent2)); border: 2px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-corner { background: transparent; }
   /* Engines without ::-webkit-scrollbar get the standard properties with the same tokens. */
-  @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track); } }
+  @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: auto; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track); } }
 }
+/* Persistent header application shell: vertical scrollbar begins immediately below the main navigation header. */
+.app-shell { height:100dvh; overflow:hidden; display:flex; min-width:0; flex-direction:column; background:var(--bg); }
+.app-header { border-bottom:1px solid color-mix(in srgb,var(--on-primary) 14%,transparent); }
+.app-scroll-region { flex:1 1 0%; min-height:0; min-width:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior-y:contain; scrollbar-gutter:stable; display:flex; flex-direction:column; }
+.app-brand-link { display:flex; min-width:0; align-items:center; gap:var(--space-3); padding:4px 8px 4px 4px; margin-left:-4px; border-radius:var(--radius-control); text-decoration:none; color:inherit; cursor:pointer; transition:background-color .14s ease; }
+.app-brand-link:hover { background:color-mix(in srgb,var(--on-primary) 12%,transparent); }
+.app-brand-link:focus-visible { outline:2px solid var(--on-primary); outline-offset:2px; }
 /* A single administration workspace; only its content pane scrolls. */
 .settings-workspace { display:flex; flex:1 1 0%; overflow:hidden; width:100%; min-height:0; color:var(--text); background:var(--bg); }
 .settings-sidebar { width:280px; flex-shrink:0; display:flex; flex-direction:column; min-height:0; padding:24px 16px 16px; border-right:1px solid var(--border); background:var(--surface); overflow:hidden; }

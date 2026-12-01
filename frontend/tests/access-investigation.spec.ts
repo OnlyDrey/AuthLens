@@ -257,6 +257,11 @@ test("user CSV detection preview and independent custom preset create rename dup
   await page
     .getByRole("button", { name: "Apply settings", exact: true })
     .click();
+  await expect(page.getByText("Settings saved successfully.")).toHaveCount(1);
+  await expect(
+    page.getByRole("region", { name: "AuthLens settings", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Back to AuthLens", exact: true }).click();
   await expect(
     page.getByRole("region", { name: "AuthLens settings", exact: true }),
   ).toBeHidden();

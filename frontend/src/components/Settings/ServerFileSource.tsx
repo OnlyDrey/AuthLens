@@ -59,10 +59,13 @@ export function ServerFileSource({source,revision,profile,disabled,onActivate}:{
  return <section aria-label="Host file configuration" className="space-y-3">
   {description.isError&&<p role="alert">The configured source could not be described. Existing configuration and data are retained.</p>}
   <div className="host-source-path">
-   <FormField label={`File on ${host||'the AuthLens host'}`} description="Local path (D:\Exports\users.csv) or network path (\\fileserver\share\users.csv).">
+   <FormField
+    label={`File on ${host||'the AuthLens host'}`}
+    description="Local path (D:\Exports\users.csv) or network path (\\fileserver\share\users.csv)."
+    action={<Button disabled={disabled||busy} onClick={()=>setPicking(true)}><FolderOpen size={16} aria-hidden="true"/>Browse host…</Button>}
+   >
     <Input value={path} maxLength={4096} spellCheck={false} autoCapitalize="off" autoCorrect="off" disabled={disabled||busy} placeholder="D:\Exports\users.csv" onChange={event=>reset(event.target.value)}/>
    </FormField>
-   <Button disabled={disabled||busy} onClick={()=>setPicking(true)}><FolderOpen size={16} aria-hidden="true"/>Browse host…</Button>
   </div>
   {chosen&&<p className="flex flex-wrap items-center gap-2 text-sm">{network?<StatusBadge tone="info"><Network size={12} aria-hidden="true"/> Network file</StatusBadge>:<StatusBadge><HardDrive size={12} aria-hidden="true"/> Local file on the host</StatusBadge>}{changed?<span className="ui-description">Not saved yet: validate to use this file.</span>:<span className="ui-description">Configured file.</span>}</p>}
   {authority&&authority!=='not_applicable'&&!changed&&<p role="note" className="ui-description" data-authorization={authority}>Authorization: {AUTHORITY[authority]}</p>}

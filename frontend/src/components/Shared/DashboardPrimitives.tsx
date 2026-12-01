@@ -60,8 +60,8 @@ export function DashboardSection({ title, icon, scope, scopeLabel, scopeTitle, t
         {(scope || tip || actions) && (
           <div className="dashboard-section-meta">
             {scope && <ScopeBadge kind={scope} label={scopeLabel} title={scopeTitle} />}
-            {actions}
             {tip && <InfoTip label={`About ${title}`}>{tip}</InfoTip>}
+            {actions}
           </div>
         )}
       </SectionHeader>

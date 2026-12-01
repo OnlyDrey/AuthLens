@@ -27,6 +27,7 @@ import { FilterLayout, FilterSection, PageToolbar, SortControl } from '@/compone
 import { ClearFilterButton } from '@/components/Shared/ClearFilterButton';
 import { Select } from '@/components/Shared/Select';
 import { formatDate } from '@/lib/dateFormat';
+import { getAppScrollTop, setAppScrollTop } from '@/lib/appScroll';
 import { exportAssignments } from '@/lib/accessExport';
 import { announceExport } from '@/lib/exportNotice'
 import { ArrowLeftRight, ArrowRight, Briefcase, Download, FileCheck2, Layers, UsersRound, X } from 'lucide-react';
@@ -94,7 +95,7 @@ export function UserAccess({
   const listScroll = useRef(0);
   const originUser = useRef(initialUser || "");
   const restoreList = useRef(false);
-  const openUser = (username: string) => { listScroll.current = window.scrollY; originUser.current = username; changeView({ user: username, userTrail: [] }) };
+  const openUser = (username: string) => { listScroll.current = getAppScrollTop(); originUser.current = username; changeView({ user: username, userTrail: [] }) };
   const [search, setSearch] = useState(""),
     [sort, setSort] = useState("username"),
     [descending, setDescending] = useState(false);
@@ -192,7 +193,7 @@ export function UserAccess({
       const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-user]')];
       const original = buttons.find(button => button.dataset.user === originUser.current) || buttons[0];
       original?.focus({ preventScroll: true });
-      window.scrollTo(0, listScroll.current);
+      setAppScrollTop(listScroll.current);
     });
     return () => cancelAnimationFrame(frame);
   }, [selected, result.data, result.isFetching]);

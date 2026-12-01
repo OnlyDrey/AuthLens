@@ -58,15 +58,15 @@ const REPORT_CATEGORIES: { key: 'review' | 'access' | 'sod'; title: string; icon
 
 function ReportIcon({ name }: { name?: string }) {
   switch (name) {
-    case 'file-check': return <FileCheck2 size={18} aria-hidden="true" />
-    case 'wrench': return <Wrench size={18} aria-hidden="true" />
-    case 'user-check': return <UserCheck size={18} aria-hidden="true" />
-    case 'file-spreadsheet': return <FileSpreadsheet size={18} aria-hidden="true" />
-    case 'grid': return <Grid3x3 size={18} aria-hidden="true" />
-    case 'search': return <Search size={18} aria-hidden="true" />
-    case 'shield-alert': return <ShieldAlert size={18} aria-hidden="true" />
-    case 'archive': return <Archive size={18} aria-hidden="true" />
-    default: return <FileText size={18} aria-hidden="true" />
+    case 'file-check': return <FileCheck2 size={22} aria-hidden="true" />
+    case 'wrench': return <Wrench size={22} aria-hidden="true" />
+    case 'user-check': return <UserCheck size={22} aria-hidden="true" />
+    case 'file-spreadsheet': return <FileSpreadsheet size={22} aria-hidden="true" />
+    case 'grid': return <Grid3x3 size={22} aria-hidden="true" />
+    case 'search': return <Search size={22} aria-hidden="true" />
+    case 'shield-alert': return <ShieldAlert size={22} aria-hidden="true" />
+    case 'archive': return <Archive size={22} aria-hidden="true" />
+    default: return <FileText size={22} aria-hidden="true" />
   }
 }
 
@@ -296,7 +296,10 @@ function ReportTile({ report, onConfigure }: { report: ReportDefinition; onConfi
         aria-label={`${report.title} report`}
         onClick={onConfigure}
       >
-        <span className="report-tile-icon"><ReportIcon name={report.icon} /></span>
+        <span className="report-tile-top">
+          <span className="report-tile-icon"><ReportIcon name={report.icon} /></span>
+          <ChevronRight size={18} className="report-tile-chevron" aria-hidden="true" />
+        </span>
         <span className="report-tile-body">
           <span className="report-tile-title-row">
             <span className="report-tile-title">{report.title}</span>
@@ -304,7 +307,6 @@ function ReportTile({ report, onConfigure }: { report: ReportDefinition; onConfi
           </span>
           {supporting && <span className="report-tile-desc">{supporting}</span>}
         </span>
-        <ChevronRight size={16} className="report-tile-chevron" aria-hidden="true" />
       </button>
     </div>
   )

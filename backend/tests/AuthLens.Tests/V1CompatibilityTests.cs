@@ -84,6 +84,7 @@ public sealed class V1CompatibilityTests : IAsyncLifetime
             Assert.True(settings.TryGetProperty(key, out _), $"settings.{key}");
         Assert.False(configuration.GetProperty("loading").GetBoolean());
         Assert.Equal(JsonValueKind.Null, configuration.GetProperty("error").ValueKind);
+        Assert.False(configuration.GetProperty("has_usable_data").GetBoolean());
         Assert.Equal(V1Compatibility.Boot, configuration.GetProperty("instance_id").GetString());
         Assert.Equal(revision, configuration.GetProperty("data_revision").GetString());
 
@@ -150,5 +151,48 @@ public sealed class V1CompatibilityTests : IAsyncLifetime
         Assert.Equal("not_migrated", body.GetProperty("code").GetString());
         Assert.Contains("not available in the .NET server yet", body.GetProperty("detail").GetString());
         Assert.Equal(0, (await Get("/api/v1/datasets")).GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Configuration_reports_has_usable_data_for_single_and_optional_sources()
+    {
+        // Fresh installation with no active datasets -> false (onboarding is appropriate).
+        Assert.False((await Get("/api/configuration")).GetProperty("has_usable_data").GetBoolean());
+
+        // Single optional Employee Directory dataset while feature is disabled -> still false.
+        var employeeCsv = string.Join(';', AuthLens.Domain.Directory.EmployeeDirectory.Headers) + "\n"
+            + string.Join(';', "HQ", "Alice Example", "ALICE", "alice@example.invalid", "alice@example.invalid", "Finance", "Analyst", "True", "CN=Alice,OU=Staff", "", "", "", "", "", "", "Resolved") + "\n";
+        await Import("employees", employeeCsv);
+        var afterDisabledOptional = await Get("/api/configuration");
+        Assert.False(afterDisabledOptional.GetProperty("settings").GetProperty("features").GetProperty("employee_directory").GetBoolean());
+        Assert.False(afterDisabledOptional.GetProperty("has_usable_data").GetBoolean());
+
+        // Enabling employee_directory makes the loaded employee directory dataset usable -> true.
+        var settingsJson = JsonSerializer.Deserialize<Dictionary<string, object?>>(afterDisabledOptional.GetProperty("settings").GetRawText())!;
+        var features = JsonSerializer.Deserialize<Dictionary<string, bool>>(afterDisabledOptional.GetProperty("settings").GetProperty("features").GetRawText())!;
+        features["employee_directory"] = true;
+        settingsJson["features"] = features;
+        using (var post = new HttpRequestMessage(HttpMethod.Post, "/api/configuration") { Content = JsonContent.Create(settingsJson) })
+        {
+            post.Headers.Add("Origin", _client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+            var saved = await _client.SendAsync(post);
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        }
+        Assert.True((await Get("/api/configuration")).GetProperty("has_usable_data").GetBoolean());
+
+        // Importing Role Catalogue alone (with employee_directory disabled again) -> true even without other optional sources.
+        var afterEnable = await Get("/api/configuration");
+        var resetSettings = JsonSerializer.Deserialize<Dictionary<string, object?>>(afterEnable.GetProperty("settings").GetRawText())!;
+        features["employee_directory"] = false;
+        resetSettings["features"] = features;
+        using (var post = new HttpRequestMessage(HttpMethod.Post, "/api/configuration") { Content = JsonContent.Create(resetSettings) })
+        {
+            post.Headers.Add("Origin", _client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+            Assert.Equal(HttpStatusCode.OK, (await _client.SendAsync(post)).StatusCode);
+        }
+        Assert.False((await Get("/api/configuration")).GetProperty("has_usable_data").GetBoolean());
+
+        await Import("roles", Csv.Roles(5));
+        Assert.True((await Get("/api/configuration")).GetProperty("has_usable_data").GetBoolean());
     }
 }

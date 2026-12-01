@@ -11,7 +11,8 @@ import { FormField, controlClass } from '@/components/Shared/Controls'
 import { ContentTabList } from '@/components/Shared/Navigation'
 import { DataHealth } from './DataHealth'
 import { About } from './About'
-import { useHistoryValue, useViewHistory } from '@/hooks/useViewHistory'
+import { Notification } from '@/components/Shared/Notification'
+import { hasExplicitInitialRoute, useHistoryValue, useViewHistory } from '@/hooks/useViewHistory'
 import { DirectoryDiagnostics, DirectorySnapshotRecovery, EmployeeBrowser, FeatureSettings } from './EmployeeDirectory'
 import {SodRiskSettings} from './SodRiskSettings'
 import {FunctionalGroupSettings} from './FunctionalGroupSettings'
@@ -84,7 +85,7 @@ const sections = [
   'Runtime & Scheduling',
   'Backup & Restore',
   'Functional Groups',
-  'User Management'
+  'Users & Security'
 ]
 /** Sidebar groups (section indexes into `sections`). About AuthLens (6) is the sidebar footer. The order of this list is the visual, DOM and
  *  arrow-key order; User Management (12) is listed only for administrators of a sign-in server. */
@@ -162,7 +163,7 @@ export function SettingsView({
   const [error, setError] = useState<string | null>(null)
   const [settingsTarget] = useHistoryValue('settingsTarget')
   const {change: changeSettingsTarget} = useViewHistory()
-  useEffect(()=>{if(open && settingsTarget) {setSection(settingsTarget === 'diagnostics' ? 4 : settingsTarget === 'features' ? 5 : 1); if(['roles','users','employees','sod'].includes(settingsTarget)) setImportSource(settingsTarget as CSVSource); changeSettingsTarget({settingsTarget:undefined},true)}},[open,settingsTarget])
+  useEffect(()=>{if(open && settingsTarget) {setSection(settingsTarget === 'diagnostics' ? 4 : settingsTarget === 'features' ? 5 : settingsTarget === 'users-security' || settingsTarget === 'user-management' ? 12 : 1); if(['roles','users','employees','sod'].includes(settingsTarget)) setImportSource(settingsTarget as CSVSource); changeSettingsTarget({settingsTarget:undefined},true)}},[open,settingsTarget])
   const [message, setMessage] = useState<string | null>(null)
   const [columns, setColumns] = useState<string[]>([])
   const [inspectionMessage, setInspectionMessage] = useState('')
@@ -228,12 +229,20 @@ export function SettingsView({
       setDraft((previous) => previous || structuredClone(config.data.settings))
     if (config.data && !autoOpened.current) {
       autoOpened.current = true
-      if (
-        !(config.data.settings.data_csv_path || config.data.settings.user_csv_path) ||
-        config.data.error ||
-        config.data.notice?.includes('invalid')
-      ) {
-        setSection(config.data.notice?.includes('invalid') ? 4 : 1)
+      // BUG-10: Open directly to Dashboard when any relevant data source has authoritative usable activated data,
+      // or when the user navigated to an explicit deep link. Only auto-open Settings for first-run onboarding
+      // when no usable activated data exists (or when configuration explicitly reports an invalid notice).
+      const hasUsableData =
+        typeof config.data.has_usable_data === 'boolean'
+          ? config.data.has_usable_data
+          : Boolean(
+              config.data.settings.data_csv_path ||
+              config.data.settings.user_csv_path ||
+              (config.data.data_revision && /[1-9]/.test(config.data.data_revision.split('.').slice(1).join('.')))
+            )
+      const invalidNotice = Boolean(config.data.notice?.includes('invalid'))
+      if (!open && !hasExplicitInitialRoute() && (!hasUsableData || invalidNotice)) {
+        setSection(invalidNotice ? 4 : 1)
         onOpen()
       }
     }
@@ -312,9 +321,10 @@ export function SettingsView({
         return
       }
       document.getElementById('settings-heading')?.focus()
-      return
     }
-    if (config.data) setDraft(structuredClone(config.data.settings))
+  }, [open, dataSourceRequest])
+  useEffect(() => {
+    if (!open && config.data) setDraft(structuredClone(config.data.settings))
   }, [open, config.data?.settings.revision])
   useEffect(() => {
     if (!dirty || !open) return
@@ -625,9 +635,9 @@ export function SettingsView({
               </div>
             )}
             {error && (
-              <p role="alert" className="text-[var(--error)] text-sm mb-3">
-                {error}
-              </p>
+              <div className="mb-3">
+                <Notification variant="error" onDismiss={() => setError(null)}>{error}</Notification>
+              </div>
             )}
             {config.isError && (
               <p role="alert" className="text-[var(--error)]">
@@ -636,9 +646,9 @@ export function SettingsView({
               </p>
             )}
             {message && (
-              <p role="status" className="text-[var(--success)] text-sm mb-3">
-                {message}
-              </p>
+              <div className="mb-3">
+                <Notification variant="success" onDismiss={() => setMessage(null)}>{message}</Notification>
+              </div>
             )}
             <div
               role="tabpanel"
@@ -646,7 +656,7 @@ export function SettingsView({
               aria-labelledby={`settings-tab-${section}`}
               className="space-y-5 min-w-0"
             >
-              {section === 12 ? <UserManagement draft={draft} onChange={setDraft}/> : section === 10 ? <BackupRestore/> : !draft ? (
+              {section === 12 ? <UserManagement draft={draft} saved={config.data?.settings} onChange={setDraft}/> : section === 10 ? <BackupRestore/> : !draft ? (
                 <p>Loading settings…</p>
               ) : (
                 <>
@@ -1111,7 +1121,7 @@ export function SettingsView({
             </div>
           </div>
         </div>
-        <div className={section===7||section===8||section===10||section===11?'hidden':'settings-actions'}>
+        <div className={(!dirty && (section===7||section===8||section===10||section===11))?'hidden':'settings-actions'}>
           <p role="status" className="text-xs text-[var(--muted)] mr-auto">
             {draft &&
             (['dark', 'light'] as const).some(
@@ -1167,7 +1177,6 @@ export function SettingsView({
                 await accepted(await saveConfiguration(draft))
                 setMessage('Settings saved successfully.')
                 onSaved()
-                onClose()
               })
             }
           >

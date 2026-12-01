@@ -51,7 +51,8 @@ for (const descending of [false, true]) test(`user global navigation crosses bou
   await page.evaluate(username => {
     const capture = (event: MouseEvent) => {
       if ((event.target as Element).closest<HTMLElement>('[data-user]')?.dataset.user !== username) return
-      ;(window as Window & { originScroll?: number }).originScroll = window.scrollY
+      const scroller = document.querySelector<HTMLElement>('[data-app-scroll-container="true"]')
+      ;(window as Window & { originScroll?: number }).originScroll = scroller ? scroller.scrollTop : window.scrollY
       document.removeEventListener('click', capture, true)
     }
     document.addEventListener('click', capture, true)
@@ -70,7 +71,10 @@ for (const descending of [false, true]) test(`user global navigation crosses bou
   await page.getByRole('button', { name: 'Back to users', exact: true }).click()
   await expect(list.getByRole('navigation', { name: 'User pages' })).toContainText('1–50 of 125')
   await expect(selected).toBeFocused()
-  await expect.poll(async () => Math.abs(await page.evaluate(() => window.scrollY) - scroll)).toBeLessThan(5)
+  await expect.poll(async () => Math.abs(await page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>('[data-app-scroll-container="true"]')
+    return scroller ? scroller.scrollTop : window.scrollY
+  }) - scroll)).toBeLessThan(5)
   await expect(list.getByLabel('Search users', { exact: true })).toHaveValue('DEMO_')
   await expect(list.getByRole('button', { name: 'Remove SAP user group GROUP_KEEP', exact: true })).toBeVisible()
   await list.getByRole('link', { name: user(descending ? 124 : 0), exact: true }).click()

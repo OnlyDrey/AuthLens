@@ -75,10 +75,10 @@ test('empty organization fallback, icon search and keyboard selection', { tag: '
  await page.getByRole('tab',{name:'Organization & SAP System'}).click()
  await page.getByLabel('Organization name',{exact:true}).fill('')
  await page.getByRole('button',{name:'Apply settings',exact:true}).click()
- // The header stays clickable during saving; wait for the async close before reopening.
- await expect(settings(page)).toBeHidden()
+ await expect(page.getByText('Settings saved successfully.')).toHaveCount(1)
+ await expect(settings(page)).toBeVisible()
+ await expect(page.getByRole('button',{name:'Apply settings',exact:true})).toBeDisabled()
  await expect(page.getByRole('banner').getByText('AuthLens',{exact:true})).toBeVisible()
- await page.getByRole('button',{name:'Open settings'}).click()
  await page.getByRole('tab',{name:'SAP Modules'}).click()
  await page.getByRole('button',{name:'Edit FI — Financial Accounting',exact:true}).click()
  await page.getByLabel('Find an icon',{exact:true}).fill('layer')
@@ -97,8 +97,12 @@ for (const theme of ['AuthLens Default', 'Light']) {
    await page.getByRole('tab',{name:'Appearance & Branding'}).click()
    await page.getByRole('button',{name:theme,exact:true}).click()
    const apply = page.getByRole('button',{name:'Apply settings',exact:true})
-   if (await apply.isEnabled()) await apply.click()
-   else await page.getByRole('button',{name:'Cancel',exact:true}).click()
+   if (await apply.isEnabled()) {
+    await apply.click()
+    await expect(page.getByText('Settings saved successfully.')).toHaveCount(1)
+    await expect(settings(page)).toBeVisible()
+   }
+   await page.getByRole('button',{name:'Back to AuthLens',exact:true}).click()
    await expect(settings(page)).toBeHidden()
    await page.getByRole('button',{name:'Open settings'}).click()
    await expect(settings(page)).toBeVisible()

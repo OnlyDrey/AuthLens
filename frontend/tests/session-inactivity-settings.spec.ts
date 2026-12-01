@@ -61,7 +61,8 @@ test('SEC-01: administrator configures inactivity timeout, retains duration when
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/#session=browser-test-session')
     await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-    await page.getByRole('tab', { name: 'User Management', exact: true }).click()
+    await page.getByRole('tab', { name: 'Users & Security', exact: true }).click()
+    await page.getByRole('tab', { name: 'Session Management', exact: true }).click()
 
     const section = page.getByRole('region', { name: 'Session Management', exact: true })
     await expect(section).toBeVisible()
@@ -104,13 +105,18 @@ test('SEC-01: administrator configures inactivity timeout, retains duration when
     await toggle.click()
     const beforeReads = tracker.getSessionReads()
     await page.getByRole('button', { name: 'Apply settings', exact: true }).click()
-    await expect(page.getByText('Settings saved successfully.').first()).toBeVisible()
+    // BUG-08 / BUG-09: exactly one success notification, Settings remains open on the same tab.
+    await expect(page.getByText('Settings saved successfully.')).toHaveCount(1)
+    await expect(page.getByRole('region', { name: 'AuthLens settings', exact: true })).toBeVisible()
+    await expect(section).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Apply settings', exact: true })).toBeDisabled()
     await expect.poll(() => tracker.getSessionReads()).toBeGreaterThan(beforeReads)
 
     // Reload and verify persisted settings hydrate into Session Management.
     await page.reload()
     await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-    await page.getByRole('tab', { name: 'User Management', exact: true }).click()
+    await page.getByRole('tab', { name: 'Users & Security', exact: true }).click()
+    await page.getByRole('tab', { name: 'Session Management', exact: true }).click()
     await expect(section.getByRole('switch', { name: 'Enable inactivity timeout', exact: true })).toHaveAttribute('aria-checked', 'false')
     await expect(section.getByLabel('Inactivity timeout duration', { exact: true })).toBeDisabled()
     await expect(section.getByLabel('Inactivity timeout duration', { exact: true })).toHaveValue('120')

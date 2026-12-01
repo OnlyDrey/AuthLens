@@ -225,9 +225,18 @@ public static class V1Compatibility
         {
             settings["session_inactivity"] = V1Settings.DefaultSessionInactivity();
         }
+        var features = settings["features"] as JsonObject;
+        var mappingEnabled = (bool?)features?["user_role_mapping"] ?? true;
+        var employeesEnabled = (bool?)features?["employee_directory"] ?? false;
+        var sodEnabled = (bool?)features?["sod"] ?? false;
+        var hasUsableData = ids.Roles is not null
+            || (mappingEnabled && ids.Users is not null)
+            || (employeesEnabled && ids.Employees is not null)
+            || (sodEnabled && ids.Sod is not null);
         return new JsonObject
         {
             ["settings"] = settings,
+            ["has_usable_data"] = hasUsableData,
             ["notice"] = null,
             ["error"] = null, ["loading"] = false, ["progress"] = null, ["analysis"] = new JsonObject(),
             ["data_revision"] = V1Access.Revision(ids), ["instance_id"] = Boot,

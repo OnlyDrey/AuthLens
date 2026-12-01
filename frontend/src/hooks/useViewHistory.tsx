@@ -16,7 +16,7 @@ export const REPORTS_VIEWS: ReportsView[] = ['catalog','evidence','templates','r
 export type UsersMode = 'directory'|'compare'
 type Page = 'dashboard' | 'roles' | 'users' | 'releases' | 'sod' | 'reviews' | 'reports'
 export type SodExplorerTable = 'user_risk'|'user_activity'|'access_list'|'lookup'|'roles'
-type View = { accessSubjectFilters?:{functional_groups:string[];managers:string[];usernames:string[]};bulkSelectMatching?:boolean; /** NAV-8: the exact assignments selected in Access Explorer, handed to Bulk Review once */ bulkPicks?:AssignmentPick[];userTrail?:string[]; sodView?:SodView; reviewsView?:ReviewsView; reportsView?:ReportsView; sodFilters?:Record<string,SodFilterState>; sodContext?:string; sodSubject?:{user:string;risk?:string;activity?:string;role?:string}|null; sodExplorer?:SodExplorerTable; sodReviews?:'queue'|'bulk'|'remediation'; /** Work Queue user-progress filter (WP37 drill-down from the Reviews Overview). */ queueProgress?:''|'outstanding'|'complete'|'removal'; assignmentBand?:string; catalogueArea?:string; accountReviewFilters?:{search:string;licenses:string[];states:string[];sort:string;descending:boolean;groups?:string[];managers?:string[];usernames?:string[]}; userComparison?:{sort?:string;descending?:boolean;a:string;b:string;validity:string;kind:string;difference:string;search:string;areas:string[]}; accessMode?: 'directory'|'review'|'positions'|'compare'; reviewFindings?: string[]; kpiNavigation?: Partial<Record<'roles'|'users'|'releases',number>>; settingsTarget?: 'roles' | 'users' | 'employees' | 'sod' | 'diagnostics' | 'features'; page: Page; user: string; release: ReleaseDrill | null; detailRole: string | null; comparison: boolean; settings: boolean; releaseContext: string; userContext: { role?: string; tcode?: string } }
+type View = { accessSubjectFilters?:{functional_groups:string[];managers:string[];usernames:string[]};bulkSelectMatching?:boolean; /** NAV-8: the exact assignments selected in Access Explorer, handed to Bulk Review once */ bulkPicks?:AssignmentPick[];userTrail?:string[]; sodView?:SodView; reviewsView?:ReviewsView; reportsView?:ReportsView; sodFilters?:Record<string,SodFilterState>; sodContext?:string; sodSubject?:{user:string;risk?:string;activity?:string;role?:string}|null; sodExplorer?:SodExplorerTable; sodReviews?:'queue'|'bulk'|'remediation'; /** Work Queue user-progress filter (WP37 drill-down from the Reviews Overview). */ queueProgress?:''|'outstanding'|'complete'|'removal'; assignmentBand?:string; catalogueArea?:string; accountReviewFilters?:{search:string;licenses:string[];states:string[];sort:string;descending:boolean;groups?:string[];managers?:string[];usernames?:string[]}; userComparison?:{sort?:string;descending?:boolean;a:string;b:string;validity:string;kind:string;difference:string;search:string;areas:string[]}; accessMode?: 'directory'|'review'|'positions'|'compare'; reviewFindings?: string[]; kpiNavigation?: Partial<Record<'roles'|'users'|'releases',number>>; settingsTarget?: 'roles' | 'users' | 'employees' | 'sod' | 'diagnostics' | 'features' | 'users-security' | 'user-management'; page: Page; user: string; release: ReleaseDrill | null; detailRole: string | null; comparison: boolean; settings: boolean; releaseContext: string; userContext: { role?: string; tcode?: string } }
 /** Canonical first path segments per page (NAV-1). Release Access is a Users page: `#/users/release-access`. */
 const paths = { dashboard: 'dashboard', roles: 'role-lookup', users: 'users', releases: 'users/release-access', sod:'sod', reviews:'reviews', reports:'reports' }
 /** Legacy first segments that still open their page (bookmarks and deep links from before NAV-1). */
@@ -69,13 +69,24 @@ function viewUrl(view:View) {
  const query=location.hash.startsWith('#/')?location.hash.split('?').slice(1).join('?'):''
  return base+(query?'?'+query:'')
 }
+/** True when the initial URL hash explicitly targeted a non-default destination (deep link), so startup onboarding must not hijack it (BUG-10). */
+const initialHashPath = typeof window !== 'undefined' && window.location.hash.startsWith('#/')
+  ? window.location.hash.slice(2).split('?')[0].replace(/\/+$/, '')
+  : ''
+export function hasExplicitInitialRoute(): boolean {
+  return initialHashPath !== '' && initialHashPath !== 'dashboard'
+}
+
 function readView(): View {
  const stored=history.state?.authLensView as View|undefined
  const segments=location.hash.slice(2).split('?')[0].split('/')
+ // BUG-08: legacy or direct bookmarks to Settings -> User Management / Users & Security open Settings on section 12.
+ const settingsUsersLink = segments[0] === 'settings' && (segments[1] === 'user-management' || segments[1] === 'users-security' || segments[1] === 'users')
  // `#/users/release-access` is the Release Access page; `#/user-access` and `#/release-roles` are the legacy forms of Users and Release Access.
  const releaseAccess=segments[0]==='users'&&segments[1]==='release-access'
  const page=(releaseAccess?'releases':Object.entries(paths).find(([,value])=>value===segments[0])?.[0]??legacyPaths[segments[0]]) as View['page']|undefined
  const base=stored&&['dashboard','roles','users','releases','sod','reviews','reports'].includes(stored.page)?{...defaults,...stored}:{...defaults,page:page||'dashboard'}
+ if(settingsUsersLink){base.settings=true;base.settingsTarget='users-security'}
  if(page)base.page=page
  if(page==='sod'){
   const part=segments[1],views:SodView[]=['risk-matrix','activity-matrix','explorer','reviews','periods','reports']

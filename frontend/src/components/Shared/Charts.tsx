@@ -15,7 +15,7 @@ export function BarChart({ label, data, empty = 'No data', max: scale, layout = 
             <span className="chart-label">{item.label}</span>
             <span className="chart-track" aria-hidden="true"><span className="chart-fill" style={{ width: `${Math.min(100, (item.value / max) * 100)}%` }} /></span>
             <span className="chart-value"><strong>{item.value.toLocaleString()}</strong>{item.note && <small>{item.note}</small>}</span>
-            {item.onOpen && <ArrowUpRight size={14} aria-hidden="true" className="chart-arrow" />}
+            <span className="chart-arrow-slot" aria-hidden="true">{item.onOpen && <ArrowUpRight size={14} className="chart-arrow" />}</span>
           </>
         )
         return (
@@ -44,7 +44,7 @@ export function StackedBar({ label, segments, total, caption, inline, trailing }
       </div>
       <ul className="chart-legend" aria-label={`${label} legend`}>
         {segments.map(item => {
-          const body = <><span className="chart-swatch" data-tone={item.tone} aria-hidden="true" /><span className="chart-label">{item.label}</span><strong className="chart-value">{item.value.toLocaleString()}{item.note && <small>{item.note}</small>}</strong>{item.onOpen && <ArrowUpRight size={14} aria-hidden="true" className="chart-arrow" />}</>
+          const body = <><span className="chart-swatch" data-tone={item.tone} aria-hidden="true" /><span className="chart-label">{item.label}</span><strong className="chart-value">{item.value.toLocaleString()}{item.note && <small>{item.note}</small>}</strong><span className="chart-arrow-slot" aria-hidden="true">{item.onOpen && <ArrowUpRight size={14} className="chart-arrow" />}</span></>
           return <li key={item.key}>{item.onOpen ? <button type="button" className="chart-row" aria-label={`${item.label}: ${item.value.toLocaleString()}`} aria-pressed={item.active} data-active={item.active || undefined} title={item.title} onClick={item.onOpen}>{body}</button> : <div className="chart-row">{body}</div>}</li>
         })}
         {trailing && <li className="chart-trailing">{trailing}</li>}
@@ -102,7 +102,7 @@ export function DonutChart({ label, segments, total, centerValue, centerLabel, c
                 <span className="chart-swatch" data-tone={item.tone} aria-hidden="true" />
                 <span className="chart-label">{item.label}</span>
                 <strong className="chart-value">{item.value.toLocaleString()}{item.note ? <small>{item.note}</small> : share ? <small>{share}</small> : null}</strong>
-                {item.onOpen && <ArrowUpRight size={14} aria-hidden="true" className="chart-arrow" />}
+                <span className="chart-arrow-slot" aria-hidden="true">{item.onOpen && <ArrowUpRight size={14} className="chart-arrow" />}</span>
               </>
             )
             return (

@@ -1,5 +1,7 @@
 import { SourceEssentials, SourceTechnicalFacts, SourceDetailsDialog, type SourceEvidence } from './SourceStatus'
+import { SourceBadge } from '@/components/Shared/SourceBadge'
 import { EnabledBadge } from '@/components/Shared/StatusBadges'
+import { StatusBadge } from '@/components/Shared/Presentation'
 import { StatusCard } from '@/components/Shared/InvestigationPatterns'
 import { RefreshHistory } from '@/components/Shared/RefreshReport'
 import { Button } from '@/components/Shared/Button'
@@ -239,16 +241,21 @@ export function Diagnostics({
   )
 }
 
-/** One source card: essentials, then Technical details (toggle) and Review source side by side; the technical facts open beneath the buttons. */
+/** One source card (BUG-07): full-width title, dedicated status row (Enabled + Loaded together), aligned essentials and actions. */
 function SourceHealthCard({ source, onDetail, onSource }: { source: SourceEvidence; onDetail: () => void; onSource?: (source: 'roles' | 'users' | 'employees' | 'sod') => void }) {
   const [open, setOpen] = useState(false), id = useId()
   return (
     <section className="settings-card source-health-card" aria-label={source.name}>
       <header className="source-health-header">
         <h3 className="font-semibold">{SOURCE_ICONS[source.id] || <FileText size={18} aria-hidden="true"/>}{source.name}</h3>
-        {source.enabled !== undefined && <EnabledBadge enabled={!!source.enabled} />}
+        <div className="source-health-statuses">
+          {source.enabled !== undefined && <EnabledBadge enabled={!!source.enabled} />}
+          {source.enabled === false
+            ? <StatusBadge tone="neutral">{source.loaded ? 'Retained data' : 'Not loaded'}</StatusBadge>
+            : <SourceBadge loaded={source.loaded} loading={source.loading} error={source.error} />}
+        </div>
       </header>
-      <SourceEssentials source={source}/>
+      <SourceEssentials source={source} hideStatus />
       <div className="source-health-actions">
         <Button aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><DisclosureChevron open={open} />Technical details</Button>
         <Button onClick={() => onSource?.(source.id as 'roles' | 'users' | 'employees' | 'sod')}><Eye size={16} aria-hidden="true"/>Review source</Button>

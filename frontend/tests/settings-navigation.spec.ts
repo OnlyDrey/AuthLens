@@ -26,6 +26,7 @@ test('settings navigation is grouped, ordered, and every section opens with its 
   await expect(nav.locator('.settings-nav-category')).toHaveText(groups.map(([label]) => label))
   for (const [label, tabs] of groups) await expect(nav.locator('.settings-nav-group').filter({ hasText: label }).getByRole('tab')).toHaveText(tabs)
   await expect(nav.locator('.settings-nav-footer').getByRole('tab')).toHaveText(['About AuthLens'])
+  await expect(nav.getByRole('tab', { name: 'Users & Security', exact: true })).toHaveCount(0)
   await expect(nav.getByRole('tab', { name: 'User Management', exact: true })).toHaveCount(0)
   // Back to AuthLens stays first, outside the tab list.
   const back = page.getByRole('button', { name: 'Back to AuthLens', exact: true })

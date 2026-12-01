@@ -35,8 +35,8 @@ export function SourceHealthSummary({source,compact=false,includeSnapshot=true}:
  ]}/>{source.availability&&<p className="ui-description">{sourceAvailability(source.availability)}</p>}{source.error&&source.enabled!==false&&<StatusBadge tone={source.loaded?'warning':'error'}>{source.loaded?'Warning':'Error'}</StatusBadge>}{source.error&&source.enabled!==false&&<p className="text-sm text-[var(--warning)]">Last load attempt: {source.error.replace(/_/g,' ')}. {source.loaded?'Previously validated data is retained.':'No prior valid data is available.'}</p>}</div>
 }
 /** Essential operational facts of one source: load status, record count and last import. Mode, snapshot and check evidence live in SourceTechnicalFacts. */
-export function SourceEssentials({source}:{source:SourceEvidence}) {
- return <div className="source-essentials"><div className="ui-toolbar">{source.enabled===false?<StatusBadge>Disabled · retained data</StatusBadge>:<SourceBadge loaded={source.loaded} loading={source.loading} error={source.error}/>}</div><MetadataList items={[
+export function SourceEssentials({source, hideStatus = false}:{source:SourceEvidence; hideStatus?: boolean}) {
+ return <div className="source-essentials">{!hideStatus&&<div className="ui-toolbar">{source.enabled===false?<StatusBadge>Disabled · retained data</StatusBadge>:<SourceBadge loaded={source.loaded} loading={source.loading} error={source.error}/>}</div>}<MetadataList items={[
   {label:'Records',value:source.records===undefined?'Not available':source.records.toLocaleString()},
   {label:'Last import',value:formatTimestamp(source.last_successful_load,'Not yet loaded')},
  ]}/>{source.error&&source.enabled!==false&&<p className="source-refresh-error text-sm text-[var(--warning)]">Last load attempt: {source.error.replace(/_/g,' ')}. {source.loaded?'Previously validated data is retained.':'No prior valid data is available.'}</p>}</div>
