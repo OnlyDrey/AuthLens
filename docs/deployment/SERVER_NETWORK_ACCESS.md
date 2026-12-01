@@ -29,8 +29,9 @@ to target another account. Native deployed UI acceptance remains separate from i
 
 | UI boundary reviewed | Effective permission and behavior |
 | --- | --- |
-| Main navigation and read-only user/access/risk views | Existing read access retained |
-| Settings, imports, source management, backup/restore, account management | Settings container requires `admin`; account APIs additionally require `accounts` |
+| Main navigation and read-only user/access/risk views | Existing read access retained; non-administrators bootstrap branding, feature flags and `has_usable_data` from sanitized `GET /api/presentation` without touching `/api/configuration` or `/api/diagnostics` (`RC-BUG-11`) |
+| Dashboard `Data Sources & Configuration` & `Directory & Data Health` | Administrator-only (`admin`); completely omitted from both UI and `GET /api/dashboard` (`sources`, `last_successful_refresh`, `coverage_total`, `employees` metric, and Settings hints excluded) for `viewer`/`reviewer` roles (`RC-BUG-11`) |
+| Settings, imports, source management, refresh schedules, backup/restore, account management | Settings container requires `admin` (direct `#/settings*` routes redirect away with an administrator-required notice); `/api/configuration`, `/api/settings`, `/api/diagnostics`, `/api/data-sources/*`, `/api/refresh-schedule`, `/api/employees/status`, `/api/server/sources/*` return `403 Forbidden` to non-administrators and `401` to anonymous callers; account APIs additionally require `accounts` (`RC-BUG-11`) |
 | Header Global Refresh | Hidden without `admin`; API authorization unchanged |
 | Personal appearance and profile | Own account only, `profile`; no administrative access needed |
 | Saved Filters | Reading/loading/clearing retained; shared save/rename/delete controls require `admin` |
