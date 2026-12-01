@@ -99,7 +99,9 @@ test('complete icon search, module color validation and persisted icon selection
     .getByRole('button', { name: 'Apply module changes', exact: true })
     .click()
   await page.getByRole('button',{name:'Apply settings',exact:true}).click()
-  await expect(workspace(page)).toBeHidden()
+  await expect(page.getByText('Settings saved successfully.')).toHaveCount(1)
+  await expect(workspace(page)).toBeVisible()
+  await expect(page.getByRole('button',{name:'Apply settings',exact:true})).toBeDisabled()
   const config = await (
     await request.get('/api/configuration', { headers })
   ).json()

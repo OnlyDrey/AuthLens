@@ -1,4 +1,5 @@
 BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
     . (Join-Path $PSScriptRoot '../Build-Workflow.ps1')
 }
 Describe 'Canonical Windows build identity and collision boundaries' {
@@ -111,12 +112,14 @@ Describe 'Canonical Windows build identity and collision boundaries' {
         $producer=Get-Content (Join-Path $PSScriptRoot '../build-installers.ps1') -Raw
         $construction=[regex]::Match($producer,'(?s)\$metadata=\[ordered\]@\{\}.*?(?=\[IO.File\]::WriteAllText)').Value
         $construction|Should -Not -BeNullOrEmpty
-        $installer=& {
+        $installerJson=& {
             param($manifest,$names,$Output,$construction)
             . ([scriptblock]::Create($construction))
-            $metadata|ConvertTo-Json -Depth 6|ConvertFrom-Json
+            $metadata|ConvertTo-Json -Depth 6
         } $manifest $names $output $construction
-        $installer.build_timestamp_utc|Should -Be $stamp.ToString('o')
+        $installerJson|Should -Match ([regex]::Escape($stamp.ToString('o')))
+        $installer=$installerJson|ConvertFrom-Json
+        (ConvertTo-AuthLensUtc $installer.build_timestamp_utc).Ticks|Should -Be $stamp.Ticks
         $installer.source_sha|Should -Be $sha
     }
     It 'accepts identical release, installer and summary identities' { {Assert-AuthLensBuildIdentity $manifest $identity} | Should -Not -Throw }
@@ -141,8 +144,7 @@ Describe 'Canonical Windows build identity and collision boundaries' {
         $log=Join-Path $TestDrive 'native-output.log'
         $child=Join-Path $TestDrive 'synthetic-child.ps1'
         Set-Content -LiteralPath $child "Write-Output 'synthetic native diagnostic'; exit 7"
-        $shell=Join-Path $PSHOME 'powershell.exe'
-        if ($PSVersionTable.PSEdition -eq 'Core') { $shell=Join-Path $PSHOME 'pwsh.exe' }
+        $shell=Get-TestPowerShellExecutable
         Start-Transcript -Path $log -NoClobber | Out-Null
         try { $code=Invoke-AuthLensBuildProcess $shell @('-NoProfile','-NonInteractive','-File',$child) } finally { Stop-Transcript | Out-Null }
         $code | Should -Be 7

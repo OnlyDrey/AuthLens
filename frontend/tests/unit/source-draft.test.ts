@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {rebaseSourceDraft} from '../../src/lib/sourceDraft.ts'
+import {rebaseSourceDraft, settingsEqual} from '../../src/lib/sourceDraft.ts'
 import type {Configuration} from '../../src/api/configuration.ts'
 
 // The server returns settings with sorted keys; Settings treats any JSON-text difference between draft and saved as an unsaved change.
@@ -26,4 +26,12 @@ test('unsaved edits survive an activation, including another source mode', () =>
   assert.deepEqual(next.source_modes, { employees: 'static', roles: 'dynamic', sod: 'static', users: 'static' })
   assert.equal(next.data_csv_path, '/synthetic/roles.csv')
   assert.equal(next.revision, 2)
+})
+
+test('settingsEqual ignores nested object key order while catching real value changes', () => {
+  const serverOrdered = { theme: 'dark', theme_colors: { dark: { accent: '#7c85d4', primary: '#1a003b' } } }
+  const presetReordered = { theme: 'dark', theme_colors: { dark: { primary: '#1a003b', accent: '#7c85d4' } } }
+  const changed = { theme: 'light', theme_colors: { dark: { primary: '#1a003b', accent: '#7c85d4' } } }
+  assert.equal(settingsEqual(serverOrdered, presetReordered), true)
+  assert.equal(settingsEqual(serverOrdered, changed), false)
 })

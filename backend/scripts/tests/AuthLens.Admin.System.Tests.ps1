@@ -3,7 +3,7 @@ BeforeAll {
     Import-TestDeploymentModule
     Import-Module (Join-Path $PSScriptRoot '../deploy/AuthLens.Admin.psm1') -Force
 }
-Describe 'Opt-in native SYSTEM execution policy acceptance (no AuthLens operations)' {
+Describe 'Opt-in native SYSTEM execution policy acceptance (no AuthLens operations)' -Tag 'NativeAcceptance' {
     It 'runs the generated task entrypoint and contained worker as SYSTEM with process-only Bypass' {
         if($env:AUTHLENS_TEST_SYSTEM_EXECUTION -cne '1'){
             Set-ItResult -Skipped -Because 'Set AUTHLENS_TEST_SYSTEM_EXECUTION=1 in an elevated Windows PowerShell to register the harmless isolated SYSTEM test.';return

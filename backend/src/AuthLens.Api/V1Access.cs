@@ -33,8 +33,15 @@ public static class V1Access
         return roles.Count == 0 ? null : roles.SelectMany(role => UserLookup.MatchingEntries(users, role)).Select(a => a.Id).ToHashSet();
     }
 
-    private static IEnumerable<Assignment> ExportAssignments(SapUser user, bool showExpired, string status, DateOnly today, HashSet<int>? roleScope) =>
-        AuditAssignments(user, showExpired, status, today).Where(a => roleScope is null || roleScope.Contains(a.Id));
+    private static IEnumerable<Assignment> ExportAssignments(SapUser user, UserLookupQuery query, DateOnly today, HashSet<int>? roleScope)
+    {
+        var effectiveShowExpired = query.ShowExpired || (query.Dates?.IncludesExpired(today) == true);
+        var category = query.RoleScope is "business" or "release" or "other" ? query.RoleScope : "";
+        return AuditAssignments(user, effectiveShowExpired, query.Status, today)
+            .Where(a => (roleScope is null || roleScope.Contains(a.Id))
+                && (category.Length == 0 || a.Scope == category)
+                && (query.Dates is null || query.Dates.Matches(a.ValidFrom, a.ValidTo, today)));
+    }
 
     /// <summary>
     /// Which assignments of the matching users a User Directory export contains (#35). The user population is always resolved with every active
@@ -64,12 +71,17 @@ public static class V1Access
         var status = q["status"].FirstOrDefault() ?? "";
         var mode = q["transaction_mode"].FirstOrDefault() ?? "and";
         var excludeMode = q["exclude_mode"].FirstOrDefault() ?? "any";
-        if (!Sorts.Contains(sort) || !Statuses.Contains(status) || mode is not ("and" or "or") || excludeMode is not ("any" or "all")) return (Detail(422, "Unsupported filter value."), default);
+        var roleCategory = (q["role_category"].FirstOrDefault() ?? q["scope"].FirstOrDefault() ?? "").Trim();
+        if (!Sorts.Contains(sort) || !Statuses.Contains(status) || mode is not ("and" or "or") || excludeMode is not ("any" or "all")
+            || roleCategory is not ("" or "all" or "business" or "release" or "other")) return (Detail(422, "Unsupported filter value."), default);
         if (q["functional_groups"].Count > 50 || q["managers"].Count > 50 || q["groups"].Count > 50 || q["roles"].Count > 50 || q["tcodes"].Count > 21 || q["exclude_tcodes"].Count > 21) return (Detail(422, "Too many filter values."), default);
+        var (dates, dateError) = V1ReleaseRoles.Dates(q);
+        if (dateError is not null) return (dateError, default);
         var showExpired = Flag(q, "show_expired");
         var query = new UserLookupQuery(q["search"].FirstOrDefault() ?? "", q["group"].FirstOrDefault() ?? "", [.. q["groups"].OfType<string>()], q["role"].FirstOrDefault() ?? "",
             [.. q["roles"].OfType<string>()], q["tcode"].FirstOrDefault() ?? "", [.. q["tcodes"].OfType<string>()], mode, Flag(q, "exclude_transactions"),
-            [.. q["exclude_tcodes"].OfType<string>()], excludeMode, status, showExpired, sort, Flag(q, "descending"));
+            [.. q["exclude_tcodes"].OfType<string>()], excludeMode, status, showExpired, sort, Flag(q, "descending"),
+            roleCategory == "all" ? "" : roleCategory, dates!.HasFilter ? dates.Inner : null);
         return (null, (query, showExpired, status));
     }
 
@@ -79,7 +91,7 @@ public static class V1Access
         {
             var q = http.Request.Query;
             if (Parse(http) is { Error: { } error }) return error;
-            var (query, showExpired, status) = Parse(http).Value;
+            var (query, _, _) = Parse(http).Value;
             if (!Paging(q, 50, out var offset, out var limit)) return Detail(422, "offset must be ≥ 0 and limit between 1 and 250.");
             var snapshot = await snapshots.GetAsync(ct);
             var today = Today();
@@ -104,7 +116,7 @@ public static class V1Access
             }
             var (scopeError, roleScope) = ExportScope(q, snapshot.Users, query);
             if (scopeError is not null) return scopeError;
-            var exportAssignments = result.Sum(u => ExportAssignments(snapshot.Users.Users[u.UserKey], showExpired, status, today, roleScope).Count());
+            var exportAssignments = result.Sum(u => ExportAssignments(snapshot.Users.Users[u.UserKey], query, today, roleScope).Count());
             var groups = snapshot.Users.Users.Values.SelectMany(u => u.Groups).Where(g => g.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
             return Results.Ok(new
             {
@@ -132,7 +144,7 @@ public static class V1Access
         api.MapMethods("/access/exports/users", ["GET", "POST"], async (HttpContext http, SnapshotService snapshots, CancellationToken ct) =>
         {
             if (Parse(http) is { Error: { } error }) return error;
-            var (query, showExpired, status) = Parse(http).Value;
+            var (query, _, _) = Parse(http).Value;
             HashSet<string>? selected = null;
             if (HttpMethods.IsPost(http.Request.Method))
             {
@@ -158,7 +170,7 @@ public static class V1Access
             if (selected is not null) result = result.Where(user => selected.Contains(user.UserKey)).ToList();
             var (scopeError, roleScope) = ExportScope(http.Request.Query, snapshot.Users, query);
             if (scopeError is not null) return scopeError;
-            var rows = result.SelectMany(u => ExportAssignments(snapshot.Users.Users[u.UserKey], showExpired, status, today, roleScope)
+            var rows = result.SelectMany(u => ExportAssignments(snapshot.Users.Users[u.UserKey], query, today, roleScope)
                 .Select(a => (Assignment: a, Identity: u, Matched: evidence.TryGetValue(u.UserKey, out var hit) && hit.Any(e => e.Id == a.Id)))).ToList();
             static string Local(string? value) => SapDates.Parse(value) is { } d ? $"{d.Day:00}.{d.Month:00}.{d.Year:0000}" : "";
             // NAV-4: report options use the shared configurable writer (same rows and evidence flag); without them the v1 output is unchanged.
@@ -207,7 +219,8 @@ public static class V1Access
             if (!snapshot.Users.Users.TryGetValue(RoleNames.NormalizeUsername(username), out var user)) return Detail(404, "User not found in the current local export.");
             var today = Today();
             var showExpired = Flag(q, "show_expired");
-            var entries = user.Assignments.Where(a => dates!.Within(a) && UserLookup.Relevant(a, status, showExpired, today)
+            var effectiveShowExpired = showExpired || (status.Length == 0 && dates!.IncludesExpired(today));
+            var entries = user.Assignments.Where(a => dates!.Within(a, today) && UserLookup.Relevant(a, status, effectiveShowExpired, today)
                 && (scope.Length == 0 || (scope == "all" ? a.Scope is "business" or "release" : a.Scope == scope))).ToList();
             var unmapped = entries.Count(a => !a.Resolved || a.Tcodes.Count == 0);
             var tcode = q["tcode"].FirstOrDefault() ?? "";
@@ -218,7 +231,7 @@ public static class V1Access
                 entries = entries.Where(a => a.Resolved && names.Overlaps(a.CatalogueRoles)).ToList();
             }
             var rows = entries.OrderBy(a => RoleNames.Normalize(a.RoleName), StringComparer.Ordinal).ThenBy(a => a.ValidFrom ?? "", StringComparer.Ordinal).ThenBy(a => a.Id).ToList();
-            var summary = UserLookup.Summary(user, entries, today);
+            var summary = UserLookup.Summary(user, entries, today, scope);
             var items = rows.Skip(offset).Take(limit).Select(a =>
             {
                 var view = AssignmentView(a, today);

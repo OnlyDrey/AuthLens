@@ -113,7 +113,11 @@ export interface ReleasePage extends Page<ReleaseRow> {
 export const accessQuery = <T>(
   path: string,
   params: Record<string, string | number | boolean | string[]>,
+  signal?: AbortSignal,
 ) =>
   apiRequest<T>(
     `/api/access/${path}?${new URLSearchParams(Object.entries(params).flatMap(([k, v]) => Array.isArray(v) ? v.map(item => [k, item]) : [[k, String(v)]]))}`,
+    'GET',
+    undefined,
+    signal,
   );

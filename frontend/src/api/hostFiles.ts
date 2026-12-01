@@ -5,7 +5,8 @@ export interface HostEntry { name: string; path: string; kind: 'directory' | 'fi
 export interface HostListing { host: string; path: string; root: string; parent: string | null; breadcrumbs: { name: string; path: string }[]; entries: HostEntry[]; truncated: boolean; network: boolean }
 export interface HostLocation { name: string; path: string; kind: 'operator' | 'approved' | 'configured'; network: boolean }
 export interface HostLocations { host: string; locations: HostLocation[] }
-export interface ApprovedFolders { approved: string[]; operator_roots: string[]; max: number }
+export interface ApprovedFolderDependency { source: string; name: string; path: string }
+export interface ApprovedFolders { host?: string; approved: string[]; operator_roots: string[]; dependencies?: Record<string, ApprovedFolderDependency[]>; max: number }
 
 export const hostLocations = () => apiRequest<HostLocations>('/api/server/sources/browse')
 export const browseHost = (path: string, query = '', all = false) =>

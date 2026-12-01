@@ -9,6 +9,7 @@ import {Select} from '@/components/Shared/Select'
 import {Check,Circle,LogOut,LogIn,KeyRound,ShieldCheck} from 'lucide-react'
 import {Dialog} from '@/components/Shared/Dialog'
 import {DataTable,LoadingState,MetadataList,StatusBadge} from '@/components/Shared/Presentation'
+import {formatTimestamp} from '@/lib/dateFormat'
 
 export interface Account {id:string;username:string;display_name:string;role:'administrator'|'reviewer'|'viewer';enabled:boolean;revision:number;last_login:number|null;permissions?:string[];theme?:'light'|'dark'|'system'|null;default_theme?:'light'|'dark'|'system'}
 interface Auth {user:Account|null;session:boolean;canAdmin:boolean;canReview:boolean;can:(permission:string)=>boolean;reload:()=>Promise<void>;logout:()=>Promise<void>}
@@ -92,8 +93,8 @@ interface AccountSession {id:string;created:number;seen:number;current:boolean}
 const roleLabels:Record<Account['role'],string>={administrator:'Administrator',reviewer:'Reviewer',viewer:'Viewer'}
 const roleTones:Record<Account['role'],'accent'|'info'|'neutral'>={administrator:'accent',reviewer:'info',viewer:'neutral'}
 export const RoleBadge=({role}:{role:Account['role']})=><StatusBadge tone={roleTones[role]??'neutral'}>{roleLabels[role]??role}</StatusBadge>
-/** Server timestamps (Unix seconds) in the viewer's locale; one format for profile, sessions and administration. */
-export const formatAccountTime=(seconds:number|null|undefined)=>seconds?new Date(seconds*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'Never'
+/** Server timestamps (Unix seconds) in AuthLens's established locale-aware 24-hour date/time format across profile, sessions and administration. */
+export const formatAccountTime=(seconds:number|null|undefined)=>seconds?formatTimestamp(new Date(seconds*1000).toISOString(),'Never'):'Never'
 /** The server's password policy (auth_store / AccountStore): 12 to 1024 characters. Shown as guidance; the server remains the authority. */
 export const PASSWORD_MIN=12, PASSWORD_MAX=1024
 type Feedback={kind:'status'|'alert';text:string}|null

@@ -31,11 +31,11 @@ export function DashboardKpiRow({ label, count, children, className = '' }: { la
   )
 }
 
-/** Responsive dashboard grid with natural card heights (`align-items: start`) so shorter cards never create empty voids. */
-export function DashboardGrid({ columns = 2, label, children, className = '' }: { columns?: 2 | 3; label?: string; children: ReactNode; className?: string }) {
+/** Responsive dashboard grid (UI-02 / DSH-01: 3 columns by default on wide desktop, adapting by workspace width). */
+export function DashboardGrid({ columns = 3, align = 'stretch', label, children, className = '' }: { columns?: 2 | 3; align?: 'stretch' | 'start'; label?: string; children: ReactNode; className?: string }) {
   const Tag = label ? 'section' : 'div'
   return (
-    <Tag aria-label={label} className={`dashboard-grid ${className}`.trim()} data-columns={columns}>
+    <Tag aria-label={label} className={`dashboard-grid ${className}`.trim()} data-columns={columns} data-align={align === 'start' ? 'start' : undefined}>
       {children}
     </Tag>
   )
@@ -60,8 +60,8 @@ export function DashboardSection({ title, icon, scope, scopeLabel, scopeTitle, t
         {(scope || tip || actions) && (
           <div className="dashboard-section-meta">
             {scope && <ScopeBadge kind={scope} label={scopeLabel} title={scopeTitle} />}
-            {actions}
             {tip && <InfoTip label={`About ${title}`}>{tip}</InfoTip>}
+            {actions}
           </div>
         )}
       </SectionHeader>

@@ -31,8 +31,8 @@ public static partial class V1Auth
 {
     public const string SessionCookie = "sap-lens-session", CsrfCookie = "sap-lens-csrf", CsrfHeader = "X-SAP-Lens-CSRF", ActivityHeader = "X-AuthLens-Activity";
     public static readonly HashSet<string> PublicPaths = ["/api/auth/state", "/api/auth/login", "/api/auth/reset", "/api/auth/activate", "/api/auth/recover"];
-    // NAV-5: Data Health (directory matching quality and data findings) is administrator-only, like the Settings page that shows it.
-    private static readonly string[] AdminRead = ["/api/server/sources", "/api/v1/admin", "/api/backups", "/api/storage", "/api/retention", "/api/diagnostics", "/api/configuration", "/api/settings", "/api/functional-groups/audit", "/api/data-health"];
+    // NAV-5 / RC-BUG-11 / STAB-02: Data Health, Data Sources, Refresh Schedule, Employee Directory source status, native dataset/job diagnostics, and administrative configuration are administrator-only.
+    private static readonly string[] AdminRead = ["/api/server/sources", "/api/v1/admin", "/api/v1/datasets", "/api/v1/jobs", "/api/backups", "/api/storage", "/api/retention", "/api/diagnostics", "/api/configuration", "/api/settings", "/api/functional-groups/audit", "/api/data-health", "/api/data-sources", "/api/refresh-schedule", "/api/employees/status"];
     private static readonly string[] AdminWrite = ["/api/settings", "/api/configuration", "/api/refresh", "/api/server/", "/api/data-sources", "/api/sources", "/api/branding", "/api/storage",
         "/api/retention", "/api/backups", "/api/import", "/api/sod/configuration", "/api/sod/reference", "/api/sod/periods", "/api/saved-filters", "/api/functional-groups",
         "/api/user-import", "/api/employees", "/api/data/cancel", "/api/refresh-schedule", "/api/sod/catalogue", "/api/sod/reports/branding"];

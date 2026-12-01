@@ -363,7 +363,7 @@ function Initialize-ALPinnedHttp {
     if('AuthLensDeployment.PinnedHttp' -as [type]){return}
     # A CLR callback avoids running PowerShell on a TLS worker thread. Validation is per request,
     # never a process-wide certificate bypass. The exact configured leaf and validity are required.
-    Add-Type -TypeDefinition @'
+    $source = @'
 using System;
 using System.IO;
 using System.Net;
@@ -376,13 +376,23 @@ namespace AuthLensDeployment {
  public static class PinnedHttp {
   public static bool Matches(X509Certificate certificate, byte[] expected, DateTime now) {
    if(certificate == null || expected == null || expected.Length == 0) return false;
-   using(var leaf = new X509Certificate2(certificate)) {
+   X509Certificate2 owned = null;
+   try {
+    var leaf = certificate as X509Certificate2;
+    if(leaf == null) {
+#if NET9_0_OR_GREATER
+     owned = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
+#else
+     owned = new X509Certificate2(certificate);
+#endif
+     leaf = owned;
+    }
     if(now < leaf.NotBefore.ToUniversalTime() || now > leaf.NotAfter.ToUniversalTime()) return false;
     var actual = leaf.RawData;
     if(actual.Length != expected.Length) return false;
     for(int i=0;i<actual.Length;i++) if(actual[i] != expected[i]) return false;
     return true;
-   }
+   } finally { if(owned != null) owned.Dispose(); }
   }
   public static ProbeResponse Get(string url, string authority, byte[] expected) {
    var uri = new Uri(url);
@@ -408,6 +418,8 @@ namespace AuthLensDeployment {
  }
 }
 '@
+    if ($PSVersionTable.PSEdition -eq 'Core') { Add-Type -TypeDefinition $source -IgnoreWarnings }
+    else { Add-Type -TypeDefinition $source }
 }
 
 function Invoke-ALHttp([string]$Url, [string]$HostHeader = '',[string]$CertificatePath='',[string]$CertificatePasswordFile='') {
@@ -593,7 +605,10 @@ function Test-ALRelease([string]$Release, [string]$Commit, [string]$Worktree) {
 # omitted paths. verify-release.ps1 -Scope Server checks it. Packages published before the declaration existed verify as undeclared.
 function Test-ALPublishedRelease([string]$Folder) {
     $verifier = Join-AL (Split-Path $PSScriptRoot) 'verify-release.ps1'
-    $result = Invoke-ALProcess (Get-ALShell) @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $verifier, '-ReleasePath', $Folder, '-Scope', 'Server') ''
+    $shellArgs = @('-NoProfile')
+    if ($PSVersionTable.PSEdition -eq 'Desktop' -or $env:OS -eq 'Windows_NT') { $shellArgs += @('-ExecutionPolicy', 'Bypass') }
+    $shellArgs += @('-File', $verifier, '-ReleasePath', $Folder, '-Scope', 'Server')
+    $result = Invoke-ALProcess (Get-ALShell) $shellArgs ''
     [pscustomobject]@{ Verified = ($result.ExitCode -eq 0); Output = @($result.Output | ForEach-Object { "$_" }) }
 }
 

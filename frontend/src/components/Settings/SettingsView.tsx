@@ -1,5 +1,6 @@
 import {UserManagement} from './UserManagement'
 import {useAuthentication} from '@/components/Auth/Authentication'
+import {notifySessionPolicyUpdated} from '@/components/Auth/SessionTimeout'
 import type { ReactNode } from 'react'
 import {Dialog} from '@/components/Shared/Dialog'
 import {Button} from '@/components/Shared/Button'
@@ -10,14 +11,17 @@ import { FormField, controlClass } from '@/components/Shared/Controls'
 import { ContentTabList } from '@/components/Shared/Navigation'
 import { DataHealth } from './DataHealth'
 import { About } from './About'
-import { useHistoryValue, useViewHistory } from '@/hooks/useViewHistory'
+import { Notification } from '@/components/Shared/Notification'
+import { hasExplicitInitialRoute, useHistoryValue, useViewHistory } from '@/hooks/useViewHistory'
 import { DirectoryDiagnostics, DirectorySnapshotRecovery, EmployeeBrowser, FeatureSettings } from './EmployeeDirectory'
 import {SodRiskSettings} from './SodRiskSettings'
 import {FunctionalGroupSettings} from './FunctionalGroupSettings'
 import {ImportChecksSettings} from './ImportChecksSettings'
 import {SourceManager} from './SourceManager'
+import {ApprovedFoldersAdmin} from './ApprovedFoldersAdmin'
 import {SodImportEditor} from './SodImportEditor'
 import {rebaseSourceDraft,type CSVSource,type SourceActivation} from '@/api/sources'
+import {settingsEqual} from '@/lib/sourceDraft'
 import { MappingField, ImportPreview } from './ImportControls'
 import { RefreshHistory } from '@/components/Shared/RefreshReport'
 import { ImportSection } from './ImportSection'
@@ -43,7 +47,8 @@ import {
   ShieldCheck,
   Info,
   Clock,
-  Archive
+  Archive,
+  FolderCheck
 } from 'lucide-react'
 import { ModuleEditor } from './ModuleEditor'
 import { UserSourceEditor, PresetActions } from './ImportPresets'
@@ -81,7 +86,7 @@ const sections = [
   'Runtime & Scheduling',
   'Backup & Restore',
   'Functional Groups',
-  'User Management'
+  'Users & Security'
 ]
 /** Sidebar groups (section indexes into `sections`). About AuthLens (6) is the sidebar footer. The order of this list is the visual, DOM and
  *  arrow-key order; User Management (12) is listed only for administrators of a sign-in server. */
@@ -140,7 +145,14 @@ export function SettingsView({
   const navigationOrder=[...groups.flatMap(group=>group.sections),footerSection]
   const applicationData=useApplicationData()
   const [section, setSection] = useState(0)
-  const [importSource, setImportSource] = useState<CSVSource>('roles')
+  const [importSource, setImportSource] = useState<CSVSource | 'approved-folders'>('roles')
+  const runtimeCapabilities = useQuery({
+    queryKey: ['runtime-capabilities'],
+    queryFn: () => apiRequest<{ deployment_mode: string; browser_upload: boolean }>('/api/runtime'),
+    staleTime: Infinity,
+  })
+  const isServerHost = runtimeCapabilities.data?.deployment_mode === 'server'
+  const canManageFolders = isServerHost && (auth.canAdmin || !auth.session)
   const [advancedSource,setAdvancedSource]=useState(false)
   const [candidatePaths,setCandidatePaths]=useState<Partial<Record<CSVSource,string>>>({})
   const scrollPane = useRef<HTMLDivElement>(null)
@@ -152,7 +164,7 @@ export function SettingsView({
   const [error, setError] = useState<string | null>(null)
   const [settingsTarget] = useHistoryValue('settingsTarget')
   const {change: changeSettingsTarget} = useViewHistory()
-  useEffect(()=>{if(open && settingsTarget) {setSection(settingsTarget === 'diagnostics' ? 4 : settingsTarget === 'features' ? 5 : 1); if(['roles','users','employees','sod'].includes(settingsTarget)) setImportSource(settingsTarget as CSVSource); changeSettingsTarget({settingsTarget:undefined},true)}},[open,settingsTarget])
+  useEffect(()=>{if(open && settingsTarget) {setSection(settingsTarget === 'diagnostics' ? 4 : settingsTarget === 'features' ? 5 : settingsTarget === 'users-security' || settingsTarget === 'user-management' ? 12 : 1); if(['roles','users','employees','sod'].includes(settingsTarget)) setImportSource(settingsTarget as CSVSource); changeSettingsTarget({settingsTarget:undefined},true)}},[open,settingsTarget])
   const [message, setMessage] = useState<string | null>(null)
   const [columns, setColumns] = useState<string[]>([])
   const [inspectionMessage, setInspectionMessage] = useState('')
@@ -218,13 +230,23 @@ export function SettingsView({
       setDraft((previous) => previous || structuredClone(config.data.settings))
     if (config.data && !autoOpened.current) {
       autoOpened.current = true
-      if (
-        !(config.data.settings.data_csv_path || config.data.settings.user_csv_path) ||
-        config.data.error ||
-        config.data.notice?.includes('invalid')
-      ) {
-        setSection(config.data.notice?.includes('invalid') ? 4 : 1)
+      // BUG-10: Open directly to Dashboard when any relevant data source has authoritative usable activated data,
+      // or when the user navigated to an explicit deep link. Only auto-open Settings for first-run onboarding
+      // when no usable activated data exists (or when configuration explicitly reports an invalid notice).
+      const hasUsableData =
+        typeof config.data.has_usable_data === 'boolean'
+          ? config.data.has_usable_data
+          : Boolean(
+              config.data.settings.data_csv_path ||
+              config.data.settings.user_csv_path ||
+              (config.data.data_revision && /[1-9]/.test(config.data.data_revision.split('.').slice(1).join('.')))
+            )
+      const invalidNotice = Boolean(config.data.notice?.includes('invalid'))
+      if (!open && !hasExplicitInitialRoute() && (!hasUsableData || invalidNotice)) {
+        setSection(invalidNotice ? 4 : 1)
         onOpen()
+      } else if (open && !settingsTarget && (config.data.error || invalidNotice)) {
+        setSection(invalidNotice ? 4 : 1)
       }
     }
   }, [config.data])
@@ -264,18 +286,22 @@ export function SettingsView({
         (k) =>
           JSON.stringify(previous[k]) !== JSON.stringify(result.settings[k])
       )
+    await qc.cancelQueries({ queryKey: ['configuration'] })
     setDraft(structuredClone(result.settings))
     setImportResult(null)
     qc.setQueryData(['configuration'], result)
     await qc.invalidateQueries({
       predicate: (q) => q.queryKey[0] !== 'configuration'
     })
+    if (JSON.stringify(previous?.session_inactivity) !== JSON.stringify(result.settings.session_inactivity)) {
+      notifySessionPolicyUpdated()
+    }
     if (dataChanged) onDataChanged()
   }
   const dirty = Boolean(
     draft &&
     config.data &&
-    JSON.stringify(draft) !== JSON.stringify(config.data.settings)
+    !settingsEqual(draft, config.data.settings)
   )
   useEffect(() => { setSettingsDirty(dirty && open); return () => setSettingsDirty(false) }, [dirty, open])
   const show = (value: boolean) => {
@@ -299,9 +325,10 @@ export function SettingsView({
         return
       }
       document.getElementById('settings-heading')?.focus()
-      return
     }
-    if (config.data) setDraft(structuredClone(config.data.settings))
+  }, [open, dataSourceRequest])
+  useEffect(() => {
+    if (!open && config.data) setDraft(structuredClone(config.data.settings))
   }, [open, config.data?.settings.revision])
   useEffect(() => {
     if (!dirty || !open) return
@@ -612,9 +639,9 @@ export function SettingsView({
               </div>
             )}
             {error && (
-              <p role="alert" className="text-[var(--error)] text-sm mb-3">
-                {error}
-              </p>
+              <div className="mb-3">
+                <Notification variant="error" onDismiss={() => setError(null)}>{error}</Notification>
+              </div>
             )}
             {config.isError && (
               <p role="alert" className="text-[var(--error)]">
@@ -623,9 +650,9 @@ export function SettingsView({
               </p>
             )}
             {message && (
-              <p role="status" className="text-[var(--success)] text-sm mb-3">
-                {message}
-              </p>
+              <div className="mb-3">
+                <Notification variant="success" onDismiss={() => setMessage(null)}>{message}</Notification>
+              </div>
             )}
             <div
               role="tabpanel"
@@ -633,7 +660,7 @@ export function SettingsView({
               aria-labelledby={`settings-tab-${section}`}
               className="space-y-5 min-w-0"
             >
-              {section === 12 ? <UserManagement/> : section === 10 ? <BackupRestore/> : !draft ? (
+              {section === 12 ? <UserManagement draft={draft} saved={config.data?.settings} onChange={setDraft}/> : section === 10 ? <BackupRestore/> : !draft ? (
                 <p>Loading settings…</p>
               ) : (
                 <>
@@ -744,14 +771,34 @@ export function SettingsView({
                     <>
                       <DataHealth onSource={key=>{setImportSource(key);requestAnimationFrame(()=>document.getElementById(`source-tab-${key}`)?.focus())}}/>
                       <details className="settings-advanced"><summary>Recent refresh reports</summary><RefreshHistory/></details>
-                      <div className="flex flex-wrap gap-3">
-                        <button className="settings-secondary-button" onClick={() => setSection(4)}>View data source diagnostics</button>
-
+                      <div className="ui-actions">
+                        <Button size="compact" onClick={() => setSection(4)}><Activity size={15} aria-hidden="true" />View data source diagnostics</Button>
                       </div>
-                      <ContentTabList label="Import source" value={importSource} onChange={value=>setImportSource(value as CSVSource)} idPrefix="source-tab" panelId={value=>`source-panel-${value}`} className="source-navigation" items={([['roles','Role Catalogue',LibraryBig],['users','User Access',UsersRound],['employees','Employee Directory',BookUser],['sod','SoD Matrix',ShieldCheck]] as const).map(([value,label,Icon])=>({value,label,icon:<Icon size={16} aria-hidden="true"/>}))}/>
+                      <ContentTabList
+                        label="Import source"
+                        value={importSource}
+                        onChange={value=>setImportSource(value as CSVSource | 'approved-folders')}
+                        idPrefix="source-tab"
+                        panelId={value=>`source-panel-${value}`}
+                        className="source-navigation"
+                        items={[
+                          ...([['roles','Role Catalogue',LibraryBig],['users','User Access',UsersRound],['employees','Employee Directory',BookUser],['sod','SoD Matrix',ShieldCheck]] as const).map(([value,label,Icon])=>({value,label,icon:<Icon size={16} aria-hidden="true"/>})),
+                          ...(canManageFolders ? [{value:'approved-folders',label:'Approved Folders',icon:<FolderCheck size={16} aria-hidden="true"/>}] : []),
+                        ]}
+                      />
 
                       {config.data?.error&&!applicationData.importPhase&&<p role="alert">{config.data.error}</p>}
-                      <div id={`source-panel-${importSource}`} role="tabpanel" aria-labelledby={`source-tab-${importSource}`}>
+                      <div id={`source-panel-${importSource}`} role="tabpanel" aria-labelledby={`source-tab-${importSource}`} className="space-y-4">
+                        {importSource === 'approved-folders' ? (
+                          <ApprovedFoldersAdmin
+                            canAdmin={auth.canAdmin || !auth.session}
+                            onSelectSource={(source) => {
+                              setImportSource(source)
+                              requestAnimationFrame(() => document.getElementById(`source-tab-${source}`)?.focus())
+                            }}
+                          />
+                        ) : (
+                        <>
                         <SourceManager key={importSource} source={importSource} draft={draft} candidatePath={candidatePaths[importSource]} inputRef={csvPathInput}
                           onMode={mode=>setDraft(previous=>previous?{...previous,source_modes:{roles:'dynamic',users:'dynamic',employees:'static',sod:'static',...previous.source_modes,[importSource]:mode}}:previous)}
                           onCandidate={path=>setCandidatePaths(previous=>({...previous,[importSource]:path}))} onActivated={sourceActivated} onClear={()=>clearSource(importSource)} onFeatures={()=>setSection(5)}/>
@@ -878,6 +925,8 @@ export function SettingsView({
                       </ImportSection>
                       </div>}
                       </details>}
+                        </>
+                        )}
                       </div>
                     </>
                   )}
@@ -1076,7 +1125,7 @@ export function SettingsView({
             </div>
           </div>
         </div>
-        <div className={section===7||section===8||section===10||section===11||section===12?'hidden':'settings-actions'}>
+        <div className={(!dirty && (section===7||section===8||section===10||section===11))?'hidden':'settings-actions'}>
           <p role="status" className="text-xs text-[var(--muted)] mr-auto">
             {draft &&
             (['dark', 'light'] as const).some(
@@ -1132,7 +1181,6 @@ export function SettingsView({
                 await accepted(await saveConfiguration(draft))
                 setMessage('Settings saved successfully.')
                 onSaved()
-                onClose()
               })
             }
           >

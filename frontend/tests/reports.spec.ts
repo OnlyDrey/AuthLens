@@ -21,15 +21,14 @@ test('Reports opens its first available page and generates configurable reports 
   await page.goto('/#session=browser-test-session')
   await expect(mainNavigation(page).getByRole('link')).toHaveText(['Dashboard', 'Role Lookup', 'Users', 'Reviews', 'Reports'])
   await mainNavigation(page).getByRole('link', { name: 'Reports', exact: true }).click()
-  await expect(page).toHaveURL(/#\/reports\/access$/) // First available tab when SoD is turned off
+  await expect(page).toHaveURL(/#\/reports$/)
   const views = page.getByRole('navigation', { name: 'Report views', exact: true })
-  await expect(views.getByRole('link')).toHaveText(['Access Reports', 'Saved Templates'])
-  // Catalog tiles on Access Reports: User Access Profile and Release Access only
-  const tiles = page.getByRole('list', { name: 'Available reports', exact: true }).getByRole('listitem')
+  await expect(views.getByRole('link')).toHaveText(['Reports', 'Saved Templates'])
+  // Catalog tiles on Reports when SoD is off: Access Reports (User Access Profile and Release Access only)
+  const tiles = page.locator('.report-tile')
   await expect(tiles).toHaveCount(2)
   // Open User Access Profile configuration dialog: switch to Role assignments, check required username, preview and export CSV + XLSX
-  const profileTile = page.getByRole('listitem', { name: 'User Access Profile report', exact: true })
-  await profileTile.getByRole('button', { name: 'Configure & export', exact: true }).click()
+  await page.getByRole('button', { name: 'User Access Profile report', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'User Access Profile', exact: true })
   await dialog.getByLabel('Report dataset', { exact: true }).selectOption('role_assignments')
   await expect(dialog.getByRole('checkbox', { name: 'SAP username (required)', exact: true })).toBeDisabled()
@@ -48,9 +47,9 @@ test('Reports opens its first available page and generates configurable reports 
   expect((await xlsxDownload).suggestedFilename()).toMatch(/^authlens-user-access-profile-\d{4}-\d{2}-\d{2}\.xlsx$/)
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  // A page the account may not use resolves to an available one.
+  // A legacy route resolves cleanly to the consolidated Reports catalog.
   await page.goto('/#/reports/sod')
-  await expect(page).toHaveURL(/#\/reports\/access$/)
+  await expect(page).toHaveURL(/#\/reports$/)
 })
 
 // #35: User Access Profile offers the same export scope as the User Directory; preview and file agree.
@@ -58,8 +57,8 @@ test('User Access Profile report exports matching role assignments or all assign
   await seeded.cleanup()
   seeded = await seedSources(request, { roles: `${roles}FI,ZC:FI:B,Beta,ZS:B,FI - Accounting,FB03,Display document\n`, users: `${users}SYN_REP_A,ZC:FI:B,G1,20200101,99991231\nSYN_REP_C,ZC:FI:B,G1,20200101,99991231\n` })
   await page.goto('/#session=browser-test-session')
-  await goTo(page, 'Access Reports')
-  await page.getByRole('listitem', { name: 'User Access Profile report', exact: true }).getByRole('button', { name: 'Configure & export', exact: true }).click()
+  await goTo(page, 'Reports')
+  await page.getByRole('button', { name: 'User Access Profile report', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'User Access Profile', exact: true })
   await dialog.getByLabel('Report dataset', { exact: true }).selectOption('role_assignments')
   await dialog.getByRole('textbox', { name: 'Role name', exact: true }).fill('ZC:MM:BUY:ENP')
@@ -79,12 +78,14 @@ test('User Access Profile report exports matching role assignments or all assign
   expect(lines.filter(line => line.includes('ZC:FI:B'))).toHaveLength(1)
 })
 
-test('legacy report routes resolve to the first available page and Goto opens Access Reports', async ({ page }) => {
+test('legacy report routes resolve to the consolidated Reports catalog', async ({ page }) => {
   await page.goto('/#session=browser-test-session')
-  await goTo(page, 'Access Reports')
-  await expect(page).toHaveURL(/#\/reports\/access$/)
+  await goTo(page, 'Reports')
+  await expect(page).toHaveURL(/#\/reports$/)
   await page.goto('/#/reviews/reports')
-  await expect(page).toHaveURL(/#\/reports\/access$/)
+  await expect(page).toHaveURL(/#\/reports$/)
   await page.goto('/#/reports')
-  await expect(page).toHaveURL(/#\/reports\/access$/)
+  await expect(page).toHaveURL(/#\/reports$/)
+  await page.goto('/#/reports/access')
+  await expect(page).toHaveURL(/#\/reports$/)
 })

@@ -19,8 +19,8 @@ async function fixture(page:Page,fail=false){
   }
   return route.fulfill({json:{items:users}})
  })
- await openSettings(page,'User Management')
- await expect(page.getByRole('heading',{name:'User Management',exact:true,level:2})).toBeVisible()
+ await openSettings(page,'Users & Security')
+ await expect(page.locator('#settings-heading')).toHaveText('Users & Security')
  return ()=>deletes
 }
 
@@ -40,6 +40,7 @@ test('permanent deletion requires confirmation, preserves cancellation and refre
  await expect(page.getByRole('button',{name:'Actions for temporary',exact:true})).toHaveCount(0)
  await expect(page.getByRole('button',{name:'Actions for keeper',exact:true})).toBeVisible()
  await expect(page.getByText('Account temporary permanently deleted.',{exact:true})).toBeVisible()
+ await page.getByRole('tab',{name:'Security Audit',exact:true}).click()
  await expect(page.getByText('Deleted account (temporary-id)',{exact:true})).toBeVisible()
  expect(deletes()).toBe(1)
 })

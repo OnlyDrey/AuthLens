@@ -2,10 +2,12 @@ import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { UsersRound, Settings2 } from 'lucide-react'
 import { fetchConfiguration } from '@/api/configuration'
+import { useAuthentication } from '@/components/Auth/Authentication'
 import { useViewHistory } from '@/hooks/useViewHistory'
 
 /** Unmount assignment views on disable so cached evidence cannot remain visible. */
 export function MappingAvailability({ children }: { children: ReactNode }) {
+  const { canAdmin } = useAuthentication()
   const config = useQuery({
     queryKey: ['configuration'],
     queryFn: fetchConfiguration,
@@ -30,17 +32,19 @@ export function MappingAvailability({ children }: { children: ReactNode }) {
           User–Role Mapping is disabled
         </h1>
         <p>
-          Imported data and CSV configuration are retained. Enable User–Role
-          Mapping in Settings → Features and apply settings to use assignment
-          investigations. Role Lookup remains available.
+          {canAdmin
+            ? 'Imported data and CSV configuration are retained. Enable User–Role Mapping in Settings → Features and apply settings to use assignment investigations. Role Lookup remains available.'
+            : 'User–Role Mapping is currently disabled. Contact an administrator to enable assignment investigations. Role Lookup remains available.'}
         </p>
-        <button
-          className="settings-secondary-button"
-          onClick={() => change({ settings: true, settingsTarget: 'features' })}
-        >
-          <Settings2 size={16} />
-          Open Settings
-        </button>
+        {canAdmin && (
+          <button
+            className="settings-secondary-button"
+            onClick={() => change({ settings: true, settingsTarget: 'features' })}
+          >
+            <Settings2 size={16} />
+            Open Settings
+          </button>
+        )}
       </section>
     )
   return <>{children}</>

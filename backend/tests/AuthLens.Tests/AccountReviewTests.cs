@@ -116,6 +116,138 @@ public sealed class AccountReviewTests : IAsyncLifetime
         Assert.NotNull(full["coverage_total"]);
     }
 
+    [Fact]
+    public async Task Data_sources_and_configuration_are_restricted_to_administrators_while_presentation_stays_safe()
+    {
+        // RC-BUG-11 / STAB-02: Administrative endpoints and sensitive configuration fields are administrator-only;
+        // ordinary authenticated users receive only safe runtime/presentation fields via /api/presentation,
+        // keep legitimate personal actions, and never see synthetic sensitive markers in any accessible response.
+        await Import("roles", Csv.Roles(3));
+        await Import("users", Users());
+
+        // Inject recognizable synthetic sensitive markers into administrative configuration (paths, import profiles, unlicensed groups).
+        var admin = await SignIn("admin");
+        var initialCfg = (await admin.Get("/api/configuration"))["settings"]!.AsObject();
+        const string profileMarker = "SECRET_IMPORT_PROFILE_MARKER_991";
+        const string groupMarker = "SECRET_UNLICENSED_GROUP_MARKER_992";
+        const string pathMarker = "SECRET_LOCAL_PATH_MARKER_993";
+        var markerCsv = Path.Combine(_root, $"{pathMarker}_roles.csv");
+        File.WriteAllText(markerCsv, Csv.Roles(3));
+        var clonedProfile = initialCfg["import_profiles"]!.AsArray()[0]!.DeepClone().AsObject();
+        clonedProfile["id"] = profileMarker;
+        clonedProfile["name"] = profileMarker;
+        initialCfg["import_profiles"]!.AsArray().Add(clonedProfile);
+        initialCfg["unlicensed_user_groups"] = new JsonArray(groupMarker);
+        Assert.Equal(HttpStatusCode.OK, (await admin.Post("/api/configuration", initialCfg)).StatusCode);
+        var savedRev = (int)(await admin.Get("/api/configuration"))["settings"]!["revision"]!;
+        // Record a local path marker via server source validation/selection if allowed, or verify marker absence from persisted settings & lifecycle.
+        _ = await admin.Post("/api/data-sources/roles/select", new { path = markerCsv, revision = savedRev, mode = "static" });
+
+        string[] sensitiveKeys =
+        [
+            "data_csv_path", "user_csv_path", "sod_csv_path", "employee_csv_path", "employee_snapshot_id",
+            "import_profiles", "user_import_profiles", "sod_import", "active_import", "active_user_import",
+            "source_modes", "data_lifecycle", "refresh_schedule", "import_checks", "desktop",
+            "session_inactivity", "unlicensed_user_groups",
+        ];
+        string[] adminOnlyEndpoints =
+        [
+            "/api/configuration", "/api/settings", "/api/diagnostics", "/api/data-health",
+            "/api/data-sources/history", "/api/data-sources/roles/preview",
+            "/api/data-sources/reports/abc", "/api/data-sources/reports/abc/export",
+            "/api/refresh-schedule", "/api/employees/status",
+            "/api/server/sources/roles", "/api/server/sources/roots",
+            "/api/backups", "/api/storage/status", "/api/retention",
+            "/api/functional-groups/audit",
+            "/api/v1/admin/status", "/api/v1/datasets", "/api/v1/jobs/1",
+        ];
+        string[] safeOrdinaryEndpoints =
+        [
+            "/api/presentation", "/api/dashboard", "/api/roles", "/api/access/users",
+            "/api/saved-filters", "/api/runtime", "/api/application-info", "/api/auth/me",
+        ];
+
+        // 1. Unauthenticated requests are rejected with 401 across both administrative and authenticated ordinary endpoints.
+        using var anonymous = new HttpClient { BaseAddress = _base };
+        foreach (var path in adminOnlyEndpoints.Concat(safeOrdinaryEndpoints))
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path)).StatusCode);
+
+        // 2. Non-administrators (viewer & reviewer) are forbidden from every administrative endpoint, receive sanitized payloads
+        // with zero synthetic sensitive markers, and retain legitimate personal actions (theme, session continue, saved filters).
+        foreach (var name in new[] { "viewer1", "reviewer1" })
+        {
+            var session = await SignIn(name);
+            foreach (var path in adminOnlyEndpoints)
+                Assert.Equal(HttpStatusCode.Forbidden, (await session.Client.GetAsync(path)).StatusCode);
+
+            foreach (var path in safeOrdinaryEndpoints)
+            {
+                var resp = await session.Client.GetAsync(path);
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                var raw = await resp.Content.ReadAsStringAsync();
+                foreach (var marker in new[] { profileMarker, groupMarker, pathMarker })
+                    Assert.DoesNotContain(marker, raw, StringComparison.OrdinalIgnoreCase);
+            }
+
+            var presentation = await session.Get("/api/presentation");
+            Assert.True((bool)presentation["has_usable_data"]!);
+            Assert.Null(presentation["notice"]);
+            Assert.Null(presentation["error"]);
+            Assert.False((bool)presentation["loading"]!);
+            Assert.Null(presentation["progress"]);
+            Assert.Empty(presentation["analysis"]!.AsObject());
+            Assert.NotNull(presentation["data_revision"]);
+            Assert.NotNull(presentation["instance_id"]);
+            var safeSettings = presentation["settings"]!.AsObject();
+            foreach (var required in new[] { "organization", "theme", "theme_colors", "module_overrides", "features" })
+                Assert.True(safeSettings.ContainsKey(required), $"presentation.settings.{required}");
+            foreach (var secret in sensitiveKeys)
+                Assert.False(safeSettings.ContainsKey(secret), $"presentation.settings must not expose {secret}");
+
+            var dashboard = await session.Get("/api/dashboard");
+            Assert.Null(dashboard["sources"]);
+            Assert.Null(dashboard["last_successful_refresh"]);
+            Assert.Null(dashboard["coverage_total"]);
+            Assert.DoesNotContain("Feature Settings", dashboard.ToJsonString());
+            var metricIds = dashboard["metrics"]!.AsArray().Select(m => (string)m!["id"]!).ToArray();
+            Assert.DoesNotContain("employees", metricIds);
+            Assert.Contains("users", metricIds);
+            Assert.Contains("roles", metricIds);
+
+            // Personal user actions remain allowed for ordinary users.
+            Assert.Equal(HttpStatusCode.OK, (await session.Post("/api/auth/preferences/theme", new { theme = "dark" })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await session.Post("/api/auth/session/continue", new { })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await session.Client.GetAsync("/api/auth/sessions")).StatusCode);
+        }
+
+        // 3. Administrators retain full access to configuration, data sources, diagnostics, native datasets, and Dashboard source status.
+        foreach (var path in new[]
+        {
+            "/api/configuration", "/api/settings", "/api/diagnostics", "/api/data-health",
+            "/api/data-sources/history", "/api/refresh-schedule", "/api/employees/status",
+            "/api/backups", "/api/storage/status", "/api/retention",
+            "/api/functional-groups/audit", "/api/v1/datasets",
+        })
+        {
+            var resp = await admin.Client.GetAsync(path);
+            Assert.True(resp.StatusCode == HttpStatusCode.OK, $"Admin GET {path} returned {resp.StatusCode}");
+        }
+        // Server-mode-only routes and nonexistent refresh report IDs pass administrator authorization (never 401/403).
+        foreach (var path in new[] { "/api/server/sources/roots", "/api/data-sources/reports/abc", "/api/data-sources/reports/abc/export" })
+        {
+            var status = (await admin.Client.GetAsync(path)).StatusCode;
+            Assert.NotEqual(HttpStatusCode.Unauthorized, status);
+            Assert.NotEqual(HttpStatusCode.Forbidden, status);
+        }
+        var adminConfig = await admin.Get("/api/configuration");
+        Assert.True((bool)adminConfig["has_usable_data"]!);
+        Assert.True(adminConfig["settings"]!.AsObject().ContainsKey("data_csv_path"));
+        Assert.Contains(profileMarker, adminConfig.ToJsonString());
+        var adminDashboard = await admin.Get("/api/dashboard");
+        Assert.NotNull(adminDashboard["sources"]);
+        Assert.Contains("employees", adminDashboard["metrics"]!.AsArray().Select(m => (string)m!["id"]!));
+    }
+
     private async Task<Session> SignIn(string username)
     {
         var cookies = new CookieContainer();

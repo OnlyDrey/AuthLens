@@ -4,7 +4,7 @@ import {csvField} from './csv.ts'
 export {csvField} from './csv.ts'
 const csvHeader = ['Username', 'User group', 'Full name', 'Role', 'Role description', 'Role family', 'Valid from', 'Valid to', 'Assignment status', 'Document type', 'Release group', 'Release strategy'].map(csvField).join(',')
 function assignmentLine(user: UserDetail, a: Assignment): string {
-  return [user.username, a.user_group, [user.first_name, user.last_name].filter(Boolean).join(' '), a.role_name, a.role_description, a.scope === 'business' ? 'Business' : 'Release', a.valid_from, a.valid_to, a.status, a.release?.document_type, a.release?.release_group, a.release?.release_strategy].map(csvField).join(',') + '\r\n'
+  return [user.username, a.user_group, [user.first_name, user.last_name].filter(Boolean).join(' '), a.role_name, a.role_description, a.scope === 'business' ? 'Business' : a.scope === 'release' ? 'Release' : 'Other', a.valid_from, a.valid_to, a.status, a.release?.document_type, a.release?.release_group, a.release?.release_strategy].map(csvField).join(',') + '\r\n'
 }
 export async function exportAssignments(user: UserDetail, scope: string, status: string, current: () => boolean, tcodes: string[] = [], dates: Record<string, string> = {}, transactionMode: 'and' | 'or' = 'and'): Promise<boolean> {
   const chunks = ['\ufeff' + csvHeader + '\r\n'], seen = new Set<number>()
@@ -16,7 +16,7 @@ export async function exportAssignments(user: UserDetail, scope: string, status:
     if (page.data_revision !== user.data_revision || page.total !== user.total || page.as_of !== user.as_of) throw new Error('Source data changed. Refresh the user before exporting.')
     if (!page.items.length) throw new Error('Incomplete assignment response. Refresh and retry.')
     for (const row of page.items) {
-      if (seen.has(row.id) || !['business', 'release'].includes(row.scope)) throw new Error('Inconsistent assignment response. Refresh and retry.')
+      if (seen.has(row.id) || !['business', 'release', 'other'].includes(row.scope)) throw new Error('Inconsistent assignment response. Refresh and retry.')
       const line = assignmentLine(user, row)
       byteCount += encoder.encode(line).byteLength
       if (byteCount > 32 * 1024 * 1024) throw new Error('Export exceeds the 32 MiB safety limit. Narrow the assignment filters.')

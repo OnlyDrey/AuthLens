@@ -175,13 +175,13 @@ test('role content tabs have keyboard semantics and associated assignment panel'
   })
   await tabs.getByRole('tab', { name: 'All roles', exact: true }).focus()
   await page.keyboard.press('End')
-  const release = tabs.getByRole('tab', {
-    name: 'Release Roles — ZO:*',
+  const lastTab = tabs.getByRole('tab', {
+    name: 'Other Roles',
     exact: true,
   })
-  await expect(release).toBeFocused()
-  await expect(release).toHaveAttribute('aria-selected', 'true')
-  const id = await release.getAttribute('aria-controls')
+  await expect(lastTab).toBeFocused()
+  await expect(lastTab).toHaveAttribute('aria-selected', 'true')
+  const id = await lastTab.getAttribute('aria-controls')
   await expect(page.locator(`[id="${id}"]`)).toContainText(
     'No assignments in this section',
   )
@@ -447,12 +447,10 @@ test('shared import controls and nested date drafts use isolated showcase state'
   const dates=page.getByRole('dialog',{name:'Assignment date controls',exact:true})
   await dates.getByText('Advanced interval filtering',{exact:true}).click()
   await dates.getByLabel('Start date from',{exact:true}).fill('01.01.2024')
-  await dates.getByRole('button',{name:'Apply date filters',exact:true}).click()
   await expect(demo.getByLabel('Active assignment date filters',{exact:true})).toContainText('01.01.2024')
-  await demo.getByRole('button',{name:/^Assignment date filters/}).click()
   await dates.getByRole('button',{name:'Clear date filters',exact:true}).click()
-  await dates.getByRole('button',{name:'Cancel date changes',exact:true}).click()
-  await expect(demo.getByLabel('Active assignment date filters',{exact:true})).toContainText('01.01.2024')
+  await expect(demo.getByLabel('Active assignment date filters',{exact:true})).toHaveCount(0)
+  await page.keyboard.press('Escape')
   expect(await (await request.get('/api/configuration',{headers})).json()).toEqual(before)
 })
 

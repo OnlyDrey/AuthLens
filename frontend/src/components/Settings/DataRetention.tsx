@@ -1,11 +1,11 @@
-import {ConfigurableTable} from '@/components/Shared/ConfigurableTable'
 import { formatTimestamp } from '@/lib/dateFormat'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { CheckCircle2, Eye, Save, Settings2, ShieldCheck } from 'lucide-react'
 import { apiRequest } from '@/api/client'
 import { Button } from '@/components/Shared/Button'
 import { Checkbox, FormField, controlClass } from '@/components/Shared/Controls'
-import { StatusBadge, ErrorState, LoadingState } from '@/components/Shared/Presentation'
+import { DataTable, StatusBadge, ErrorState, LoadingState } from '@/components/Shared/Presentation'
 import { Dialog } from '@/components/Shared/Dialog'
 
 type Name = 'source' | 'review' | 'backup'
@@ -79,20 +79,55 @@ export function DataRetention() {
   const save = () => run(async () => { await apiRequest('/api/retention/policy', 'PUT', { enabled: shownEnabled, months: shown('source'), review_months: shown('review'), backup_days: shown('backup') }); setMonths({ source: null, review: null, backup: null }); setEnabled(null); setPreview({}); setConfirmed({}); setMessage('Retention policy saved. Shortened periods require renewed approval.') })
   const inspect = (name: Name) => { setSelected(name); void run(async () => { setConfirmed(previous=>({...previous,[name]:false})); setPreview(previous=>({...previous,[name]:undefined})); const result=await apiRequest<SourcePreview|ReviewPreview|BackupPreview>(`/api/retention/preview?category=${name}`); setPreview(previous=>({...previous,[name]:result})) }) }
   return (
-    <section aria-label="Data retention" className="grid min-w-0 gap-3 rounded-md border border-line p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="m-0 text-sm font-semibold">Data retention</h3>
-        {current.last_check && <span className="text-xs text-muted">Last check {formatTimestamp(current.last_check)}</span>}
-        {current.quiet_until && new Date(current.quiet_until) > new Date() && <StatusBadge>No cleanup until {formatTimestamp(current.quiet_until)} (after a restore)</StatusBadge>}
+    <section aria-label="Data retention" className="settings-card space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="settings-subheading"><ShieldCheck size={18} aria-hidden="true" />Data retention</h3>
+        <div className="flex flex-wrap items-center gap-2">
+          {current.last_check && <span className="text-xs text-[var(--muted)]">Last check {formatTimestamp(current.last_check)}</span>}
+          {current.quiet_until && new Date(current.quiet_until) > new Date() && <StatusBadge tone="warning">No cleanup until {formatTimestamp(current.quiet_until)} (after a restore)</StatusBadge>}
+        </div>
       </div>
-      <div className="flex flex-wrap items-center gap-3"><Checkbox checked={shownEnabled} disabled={busy} onChange={event => {setEnabled(event.target.checked);setPreview({});setConfirmed({})}}>Check and clean up automatically</Checkbox><Button disabled={!dirty||busy} onClick={()=>void save()}>Save retention settings</Button>{dirty&&<StatusBadge>Unsaved changes</StatusBadge>}</div>
-      <div className="min-w-0 overflow-x-auto p-1 scroll-p-1"><ConfigurableTable className="w-full border-collapse text-left text-xs [&_th]:border-b [&_th]:border-line [&_th]:px-2 [&_th]:py-2 [&_th]:font-semibold [&_td]:border-b [&_td]:border-line [&_td]:px-2 [&_td]:py-2 [&_tr:last-child_td]:border-b-0"><thead><tr>{['Policy','Retention','Approval','Last cleanup','Next eligible cleanup','Actions'].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>
-       {(['source','review','backup'] as Name[]).map(name=>{const category=current.categories[name];return <tr key={name}><td className="font-medium">{policies[name]}</td><td className="whitespace-nowrap">{shown(name)} {name==='backup'?'days':'months'}</td><td><StatusBadge tone={category.state==='approved'?'success':'neutral'}>{category.state==='approved'?'Approved':category.state==='disabled'?'Off':'Needs approval'}</StatusBadge></td><td className="whitespace-nowrap">{formatTimestamp(category.last_cleanup,'Never')}</td><td>{name==='review'?'Evidence protected':!current.policy.enabled?'Off':held?`After ${formatTimestamp(current.quiet_until)}; approval required`:category.state!=='approved'?'Approval required':formatTimestamp(category.next_check,'Next daily check')}</td><td><div className="flex flex-wrap gap-2"><Button size="compact" disabled={busy} aria-label={`Configure ${policies[name]}`} onClick={()=>{setError('');setConfirmed(previous=>({...previous,[name]:false}));setSelected(name)}}>Configure</Button><Button size="compact" variant="ghost" disabled={busy||dirty} aria-label={`Preview ${policies[name]} cleanup`} onClick={()=>inspect(name)}>Preview cleanup</Button></div></td></tr>})}
-      </tbody></ConfigurableTable></div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Checkbox checked={shownEnabled} disabled={busy} onChange={event => {setEnabled(event.target.checked);setPreview({});setConfirmed({})}}>Check and clean up automatically</Checkbox>
+        <Button size="compact" disabled={!dirty||busy} onClick={()=>void save()}><Save size={15} aria-hidden="true"/>Save retention settings</Button>
+        {dirty&&<StatusBadge tone="warning">Unsaved changes</StatusBadge>}
+      </div>
+      <DataTable caption="Retention policies" density="compact">
+        <thead>
+          <tr>
+            <th>Policy</th>
+            <th>Retention</th>
+            <th>Approval</th>
+            <th>Last cleanup</th>
+            <th>Next eligible cleanup</th>
+            <th className="col-actions">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(['source','review','backup'] as Name[]).map(name=>{
+            const category=current.categories[name]
+            return (
+              <tr key={name}>
+                <td className="font-medium">{policies[name]}</td>
+                <td className="whitespace-nowrap">{shown(name)} {name==='backup'?'days':'months'}</td>
+                <td><StatusBadge tone={category.state==='approved'?'success':category.state==='awaiting_approval'?'warning':'neutral'}>{category.state==='approved'?'Approved':category.state==='disabled'?'Off':'Needs approval'}</StatusBadge></td>
+                <td className="whitespace-nowrap">{formatTimestamp(category.last_cleanup,'Never')}</td>
+                <td>{name==='review'?'Evidence protected':!current.policy.enabled?'Off':held?`After ${formatTimestamp(current.quiet_until)}; approval required`:category.state!=='approved'?'Approval required':formatTimestamp(category.next_check,'Next daily check')}</td>
+                <td className="col-actions">
+                  <div className="ui-actions justify-end">
+                    <Button size="compact" disabled={busy} aria-label={`Configure ${policies[name]}`} onClick={()=>{setError('');setConfirmed(previous=>({...previous,[name]:false}));setSelected(name)}}><Settings2 size={14} aria-hidden="true"/>Configure</Button>
+                    <Button size="compact" variant="ghost" disabled={busy||dirty} aria-label={`Preview ${policies[name]} cleanup`} onClick={()=>inspect(name)}><Eye size={14} aria-hidden="true"/>Preview cleanup</Button>
+                  </div>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </DataTable>
       <details><summary className={disclosureClass}>What stays protected?</summary><p className="ui-description mt-2">{current.protected_note} Each policy needs its own approval. Shortening a period requires renewed approval.</p></details>
-      {message&&!selected&&<p role="status">{message}</p>}
-      {error&&!selected&&<p role="alert">{error}</p>}
-      {selected&&<Dialog title={`Configure ${policies[selected]}`} size="medium" onClose={close} footer={<><Button disabled={busy} onClick={close}>Close</Button><Button variant="primary" disabled={!dirty||busy} onClick={()=>void save()}>Save policy</Button></>}>
+      {message&&!selected&&<p role="status" className="text-sm">{message}</p>}
+      {error&&!selected&&<p role="alert" className="text-sm text-[var(--error)]">{error}</p>}
+      {selected&&<Dialog title={`Configure ${policies[selected]}`} size="medium" onClose={close} footer={<><Button disabled={busy} onClick={close}>Close</Button><Button variant="primary" disabled={!dirty||busy} onClick={()=>void save()}><Save size={16} aria-hidden="true"/>Save policy</Button></>}>
         {([selected] as Name[]).map(name => {
           const category = current.categories[name]
           const found = preview[name]
@@ -114,7 +149,7 @@ export function DataRetention() {
               </div>}
               {dirty&&<p className="ui-description">Save the policy before requesting a new cleanup preview.</p>}
               {held&&<p role="status">Cleanup and approval are paused after a restore until {formatTimestamp(current.quiet_until)}. Previews remain available.</p>}
-              <div><Button disabled={busy || dirty} onClick={() => inspect(name)}>Preview {name} cleanup</Button></div>
+              <div><Button disabled={busy || dirty} onClick={() => inspect(name)}><Eye size={15} aria-hidden="true" />Preview {name} cleanup</Button></div>
               {found && name === 'source' && (() => { const value = found as SourcePreview; return (
                 <div className="grid gap-1 text-xs" aria-label="Source cleanup preview">
                   <p className="ui-description">{value.count === 0 ? `Nothing older than ${value.months} months can be removed.` : `${value.count} item(s), ${megabytes(value.bytes ?? 0)} eligible.`} Protected: {value.protected.referenced} still referenced, {value.protected.kept_newest} newest previous revisions, {value.protected.recent} too recent, {value.protected.unclassified} waiting to be classified.</p>
@@ -137,7 +172,7 @@ export function DataRetention() {
               {found && !dirty && category.state !== 'approved' && (
                 <div className="grid gap-2">
                   <Checkbox checked={Boolean(confirmed[name])} onChange={event => setConfirmed(previous => ({ ...previous, [name]: event.target.checked }))}>I reviewed this {name} preview and {name==='review'?'approve the policy with immutable evidence protected':'approve removing these eligible items now and automatically in the future'}</Checkbox>
-                  <div><Button disabled={!confirmed[name] || busy || dirty || held} onClick={() => void run(async () => { await apiRequest('/api/retention/approve', 'POST', { category: name, confirm: true, preview_digest: found.digest }); setPreview(previous => ({ ...previous, [name]: undefined })); setConfirmed(previous => ({ ...previous, [name]: false }));setMessage('Approval recorded. Protected data remain unchanged.') })}>Approve {name} {name==='review'?'policy':'cleanup'}</Button></div>
+                  <div><Button variant="primary" disabled={!confirmed[name] || busy || dirty || held} onClick={() => void run(async () => { await apiRequest('/api/retention/approve', 'POST', { category: name, confirm: true, preview_digest: found.digest }); setPreview(previous => ({ ...previous, [name]: undefined })); setConfirmed(previous => ({ ...previous, [name]: false }));setMessage('Approval recorded. Protected data remain unchanged.') })}><CheckCircle2 size={15} aria-hidden="true" />Approve {name} {name==='review'?'policy':'cleanup'}</Button></div>
                 </div>
               )}
             </section>
@@ -147,10 +182,33 @@ export function DataRetention() {
       </Dialog>}
       {current.history.length > 0 && (
         <details>
-          <summary className={disclosureClass}>Retention history</summary>
-          <ul className="m-0 grid gap-1 pl-4 text-xs">
-            {current.history.map(entry => <li key={entry.at + entry.trigger + entry.category}>{formatTimestamp(entry.at)} · {entry.category ?? 'backup'} · {entry.trigger} · {entry.status}{entry.by ? ` · ${entry.by}` : ''}{entry.message ? ` · ${entry.message}` : ''}</li>)}
-          </ul>
+          <summary className={disclosureClass}>Retention history ({current.history.length})</summary>
+          <div className="mt-2">
+            <DataTable caption="Retention history" density="compact">
+              <thead>
+                <tr>
+                  <th>Date/time</th>
+                  <th>Policy</th>
+                  <th>Trigger</th>
+                  <th>Status</th>
+                  <th>Actor</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {current.history.map((entry, idx) => (
+                  <tr key={`${entry.at}-${entry.trigger}-${entry.category}-${idx}`}>
+                    <td className="whitespace-nowrap">{formatTimestamp(entry.at)}</td>
+                    <td>{policies[entry.category] ?? entry.category ?? 'Backup'}</td>
+                    <td>{entry.trigger}</td>
+                    <td><StatusBadge tone={entry.status === 'failed' ? 'error' : entry.status === 'completed' || entry.status === 'approved' ? 'success' : 'neutral'}>{entry.status}</StatusBadge></td>
+                    <td>{entry.by || '—'}</td>
+                    <td>{entry.message || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </DataTable>
+          </div>
         </details>
       )}
     </section>

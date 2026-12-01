@@ -18,6 +18,15 @@ test('the warning starts at the server warning interval and expiry follows the s
   assert.equal(formatRemaining(119),'1:59');assert.equal(formatRemaining(0),'0:00')
 })
 
+test('disabled inactivity timeout suppresses idle warnings while honoring absolute session lifetime', () => {
+  const read=5_000_000
+  const disabled:SessionTiming={now:1_000,idle_enabled:false,idle_seconds:300,absolute_seconds:43_200,warning_seconds:300,idle_expires_at:null,absolute_expires_at:44_200,expires_at:44_200,reason:'absolute'}
+  assert.deepEqual(sessionCountdown(disabled,read,read),{remaining:43_200,warning:false,expired:false})
+  assert.deepEqual(sessionCountdown(disabled,read,read+3_600_000),{remaining:39_600,warning:false,expired:false})
+  assert.equal(sessionCountdown(disabled,read,read+42_900_000).warning,true)
+  assert.deepEqual(sessionCountdown(disabled,read,read+43_200_000),{remaining:0,warning:true,expired:true})
+})
+
 test('only recent genuine input counts as activity', () => {
   resetUserActivity()
   assert.equal(isUserActive(100_000),false)

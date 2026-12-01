@@ -17,7 +17,7 @@ BeforeAll {
     }
 }
 
-Describe 'Native Desktop installer acceptance on explicitly selected synthetic fixtures' {
+Describe 'Native Desktop installer acceptance on explicitly selected synthetic fixtures' -Tag 'NativeAcceptance' {
     It 'installs, updates with an application-engine backup and recovers an interrupted checkpoint' -Skip:($env:OS -ne 'Windows_NT' -or -not $env:AUTHLENS_INSTALLER_TEST_RELEASE) {
         # Opt in with a verified full Windows release. No SCM, registry or existing data/profile is selected.
         $package=$env:AUTHLENS_INSTALLER_TEST_RELEASE

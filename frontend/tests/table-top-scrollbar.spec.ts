@@ -116,8 +116,12 @@ test('TBL-02 the table head stays beneath the application header while a long ta
   await expect(region.getByRole('row')).not.toHaveCount(0)
   const before = await measure(region)
   expectTopScrollbar(before)
-  // Scroll the page until the table's top has passed under the header: the head (toolbar and scrollbar) stays directly below the header
-  await page.evaluate(top => window.scrollBy(0, top), before.regionTop + 400)
+  // Scroll the application scroll container until the table's top has passed under the header: the head (toolbar and scrollbar) stays directly below the header
+  await page.evaluate(top => {
+    const scroller = document.querySelector<HTMLElement>('[data-app-scroll-container="true"]')
+    if (scroller) scroller.scrollBy(0, top)
+    else window.scrollBy(0, top)
+  }, before.regionTop + 400)
   const after = await measure(region)
   expect(after.regionTop).toBeLessThan(after.headerBottom) // the table top is scrolled away ...
   expect(Math.abs((await frameOf(region).locator('.table-frame-head').boundingBox())!.y - after.headerBottom)).toBeLessThanOrEqual(1) // ... the head is not

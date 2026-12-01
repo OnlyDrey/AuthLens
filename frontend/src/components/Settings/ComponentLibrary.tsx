@@ -163,10 +163,13 @@ export function ComponentLibrary() {
       {(category==='all'||category==='buttons')&&<Card>
         <h2>Buttons &amp; actions</h2>
         <p className="ui-description">
-          Operations use buttons. Primary for the main operation; destructive
-          only for deletion. Every icon action has an accessible name.
+          Operations use shared buttons with intrinsic content width (never
+          compressed or vertically stacked into narrow columns). Wrap multiple
+          actions inside <code>.ui-actions</code> or <code>Toolbar</code>.
+          Primary for the main operation; destructive only for deletion. Every
+          icon-only action has an accessible name.
         </p>
-        <Toolbar>
+        <div className="ui-actions">
           {(
             ['primary', 'secondary', 'outline', 'ghost', 'destructive'] as const
           ).map((variant) => (
@@ -175,6 +178,8 @@ export function ComponentLibrary() {
               variant={variant}
               onClick={() => setFeedback(`${variant} demo action`)}
             >
+              {variant === 'primary' && <CheckCircle2 size={16} aria-hidden="true" />}
+              {variant === 'secondary' && <Download size={16} aria-hidden="true" />}
               {variant.charAt(0).toUpperCase()+variant.slice(1)}
             </Button>
           ))}
@@ -184,6 +189,10 @@ export function ComponentLibrary() {
           >
             <Copy size={16} />
           </IconButton>
+          <Button size="compact" onClick={() => setFeedback('compact demo action')}>
+            <Database size={15} aria-hidden="true" />
+            Compact
+          </Button>
           <Button loading>Loading</Button>
           <Button disabled>Disabled</Button>
           <Button
@@ -195,7 +204,7 @@ export function ComponentLibrary() {
           >
             Simulate loading
           </Button>
-        </Toolbar>
+        </div>
         {feedback && <p role="status">{feedback}</p>}
       </Card>}
       {(category==='all'||category==='navigation')&&<Card>
@@ -251,7 +260,7 @@ export function ComponentLibrary() {
       {(category==='all'||category==='sap')&&<Card><PageHeader title="Page header preview" icon={<LayoutDashboard size={22} aria-hidden="true"/>}/><MetadataList items={[{label:'Records',value:'2'},{label:'Last validated source check',value:'Not checked · Static source'}]}/><TransactionCount count={12}/><ExportCSVButton disabled title="Isolated preview; no records are exported."/><h2>Import and source controls</h2><p className="ui-description">Real import components with isolated synthetic state. In Data Sources, selection automatically validates and imports a complete dataset. This isolated preview only selects a demo string; no files, settings or datasets are changed.</p><SourceFileField label="Demo source file" value={demoPath} onChange={setDemoPath} native onBrowse={()=>setDemoPath('C:/synthetic/replacement.csv')} browseLabel="Browse demo source"/><div className="demo-grid"><MappingField field="AGR_NAME" label="Demo role name" required value={demoMapping} columns={['AGR_NAME','ROLE_NAME']} onChange={setDemoMapping}/><SourceHealthSummary source={{id:'roles',mode:'static',loaded:true,loading:false,error:null,records:2,last_successful_load:'2026-01-01T12:00:00Z',snapshot_available:true}}/></div><ImportPreview fileName="role-catalogue.csv" metrics={[{label:'Records',value:2}]} samples={[{AGR_NAME:'ZC:DEMO',TCODE:'MIGO'},{AGR_NAME:'ZC:EXAMPLE',TCODE:'ME23N'}]} warnings={['Example warning: an optional description was not supplied.']}/></Card>}
       {(category==='all'||category==='data')&&<ComponentLibraryPatterns />}
       {(category==='all'||category==='data')&&<Card><SectionHeader title="Investigation evidence" icon={<Info size={18}/>}/><ReviewFindings row={{sap_validity:'Valid',lock_status:'Unlocked',ad_status:'Unknown',match_status:'missing_email',findings:['directory_match'],stale:false}} labels={{directory_match:'Missing directory match'}}/><ChangeRecordDetails change={{source:'employees',source_name:'Synthetic directory',type:'modified',identifier:'SYNTHETIC_RECORD',fields:[{field:'Title',before:'Example analyst',after:'Example reviewer'}],before:{Name:'Synthetic Example'},after:{Name:'Synthetic Example'}}}/></Card>}
-      {(category==='all'||category==='status')&&<Card><h2>Operational status and filtering</h2><div className="demo-grid"><StatusCard label="Demo service" value="Running" tone="success"/><StatusCard label="Demo source" value="Needs attention" tone="warning"/></div><FilterPanel label="Demo filters"><p className="ui-description">Apply commits only demo date state; Cancel leaves it unchanged. Calendar and filter popovers do not reflow their parent.</p><AssignmentDateFilters value={demoDates} onChange={setDemoDates}/></FilterPanel><ResultsToolbar><span>2 demo results</span><Button onClick={()=>setDemoDates({...emptyDates})}>Clear demo filters</Button></ResultsToolbar></Card>}
+      {(category==='all'||category==='status')&&<Card><h2>Operational status and filtering</h2><div className="demo-grid"><StatusCard label="Demo service" value="Running" tone="success"/><StatusCard label="Demo source" value="Needs attention" tone="warning"/></div><FilterPanel label="Demo filters"><p className="ui-description">Date filters apply automatically as valid dates or presets change. Calendar and filter popovers do not reflow their parent.</p><AssignmentDateFilters value={demoDates} onChange={setDemoDates}/></FilterPanel><ResultsToolbar><span>2 demo results</span><Button onClick={()=>setDemoDates({...emptyDates})}>Clear demo filters</Button></ResultsToolbar></Card>}
       {(category==='all'||category==='forms')&&<Card>
         <h2>Form controls</h2>
         <p className="ui-description">

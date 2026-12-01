@@ -5,7 +5,8 @@ namespace AuthLens.Domain.Analysis;
 
 public sealed record UserLookupQuery(string Search = "", string Group = "", IReadOnlyList<string>? Groups = null, string Role = "", IReadOnlyList<string>? Roles = null,
     string Tcode = "", IReadOnlyList<string>? Tcodes = null, string TransactionMode = "and", bool ExcludeTransactions = false, IReadOnlyList<string>? ExcludeTcodes = null,
-    string ExcludeMode = "any", string Status = "", bool ShowExpired = false, string Sort = "username", bool Descending = false);
+    string ExcludeMode = "any", string Status = "", bool ShowExpired = false, string Sort = "username", bool Descending = false,
+    string RoleScope = "", AssignmentDateFilter? Dates = null);
 
 public sealed record UserSummary(string Username, string UserKey, IReadOnlyList<string> Groups, string FirstName, string LastName, string Email,
     string AccountStatus, string LockStatus, int RelevantRoles);
@@ -41,15 +42,16 @@ public static class UserLookup
         return status.Length > 0 ? current == status : showExpired || current != "expired";
     }
 
-    public static UserSummary Summary(SapUser user, IEnumerable<Assignment> entries, DateOnly today)
+    public static UserSummary Summary(SapUser user, IEnumerable<Assignment> entries, DateOnly today, string roleScope = "")
     {
         var named = user.Names.Where(n => n.First.Length > 0 || n.Last.Length > 0).ToList();
         var (first, last) = named.Count > 0 ? named[0] : ("", "");
         var statuses = user.Accounts.Select(a => SapDates.IntervalStatus(a.ValidFrom, a.ValidTo, today)).Distinct().Order(StringComparer.Ordinal);
         var locks = user.Accounts.Select(a => a.Locked).Distinct().ToList();
         var lockStatus = locks.Count == 1 && locks[0] == true ? "Locked" : locks.Count == 1 && locks[0] == false ? "Unlocked" : "Mixed / unknown";
+        var counted = roleScope == "other" ? entries : entries.Where(a => a.Scope != "other");
         return new UserSummary(user.Username, RoleNames.NormalizeUsername(user.Username), user.Groups, first, last, user.Emails.FirstOrDefault() ?? "",
-            string.Join('/', statuses), lockStatus, entries.Where(a => a.Scope != "other").Select(a => RoleNames.Normalize(a.RoleName)).Distinct().Count());
+            string.Join('/', statuses), lockStatus, counted.Select(a => RoleNames.Normalize(a.RoleName)).Distinct().Count());
     }
 
     public static List<UserSummary> Find(UserDirectory state, bool catalogueAvailable, UserLookupQuery q, DateOnly today, Func<string, (string Title, string Department)>? directoryFields = null) =>
@@ -72,9 +74,15 @@ public static class UserLookup
         IEnumerable<Assignment> candidates = roleList.Count > 0
             ? roleList.SelectMany(value => MatchingEntries(state, value)).DistinctBy(a => a.Id)  // per-user evidence order does not affect any output
             : MatchingEntries(state);
+        var roleScope = q.RoleScope is "business" or "release" or "other" ? q.RoleScope : "";
+        var effectiveShowExpired = q.ShowExpired || (q.Dates?.IncludesExpired(today) == true);
+        var hasDateFilter = q.Dates?.HasFilter == true;
         var evidence = new Dictionary<string, List<Assignment>>(StringComparer.Ordinal);
         foreach (var a in candidates)
-            if (a.Scope != "other" && Relevant(a, q.Status, q.ShowExpired, today) && (groupSet.Count == 0 || groupSet.Contains(a.UserGroup)))
+            if ((roleScope.Length > 0 ? a.Scope == roleScope : a.Scope != "other")
+                && Relevant(a, q.Status, effectiveShowExpired, today)
+                && (q.Dates is null || q.Dates.Matches(a.ValidFrom, a.ValidTo, today))
+                && (groupSet.Count == 0 || groupSet.Contains(a.UserGroup)))
             {
                 if (!evidence.TryGetValue(a.UserKey, out var list)) evidence[a.UserKey] = list = [];
                 list.Add(a);
@@ -107,14 +115,14 @@ public static class UserLookup
         {
             var user = state.Users[key];
             if (groupSet.Count > 0 && !groupSet.Overlaps(user.Groups)) continue;
-            if ((roleList.Count > 0 || (include.Count > 0 && catalogueAvailable) || excluded.Count > 0 || q.Status.Length > 0) && !evidence.ContainsKey(key)) continue;
+            if ((roleList.Count > 0 || (include.Count > 0 && catalogueAvailable) || excluded.Count > 0 || q.Status.Length > 0 || roleScope.Length > 0 || hasDateFilter) && !evidence.ContainsKey(key)) continue;
             if (term.Length > 0)
             {
                 // v1: the Directory job title and department of a matched employee take part in the free-text search.
                 var (title, department) = directoryFields?.Invoke(key) ?? ("", "");
                 if (!TextMatching.SearchFields(term, [user.Username, .. user.Groups, .. user.Emails, .. user.Names.Select(n => n.First + " " + n.Last), title, department])) continue;
             }
-            result.Add(Summary(user, evidence.GetValueOrDefault(key) ?? [], today));
+            result.Add(Summary(user, evidence.GetValueOrDefault(key) ?? [], today, roleScope));
         }
         IComparer<string> ordinal = StringComparer.Ordinal;
         Func<UserSummary, IComparable> primary = q.Sort switch

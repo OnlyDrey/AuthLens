@@ -38,7 +38,7 @@
  --font-code:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
  --radius-control:.5rem; --radius-card:.75rem; --radius-popover:.625rem; --radius-badge:.25rem;
  --copy-hit-size:2rem;
- --scrollbar-size:5px; --scrollbar-radius:4px; --scrollbar-thumb:var(--accent2); --scrollbar-track:transparent; --scrollbar-gap:.5rem;
+ --scrollbar-size:11px; --scrollbar-radius:6px; --scrollbar-thumb:color-mix(in srgb,var(--muted) 64%,var(--surface)); --scrollbar-thumb-hover:var(--accent2); --scrollbar-track:color-mix(in srgb,var(--border) 55%,transparent); --scrollbar-gap:.5rem;
  --focus-width:2px; --focus-offset:2px; --focus-radius:var(--radius-control, .5rem); --control-height:2.625rem; --control-compact:2.125rem; --icon-size:1rem; --toolbar-gap:.75rem;
  --shadow-color:#182c5333;
  --elevation:none;
@@ -46,6 +46,6 @@
  --spinner-duration:1.4s;
 }
 
-[data-theme="dark"] { --shadow-color:#00000080; --dialog-backdrop:rgba(0,0,0,.72); }
+[data-theme="dark"] { --shadow-color:#00000080; --dialog-backdrop:rgba(0,0,0,.72); --scrollbar-thumb:color-mix(in srgb,var(--muted) 72%,var(--surface2)); --scrollbar-track:color-mix(in srgb,var(--border) 48%,transparent); }
 
 :root { --comparison-b:var(--error); }

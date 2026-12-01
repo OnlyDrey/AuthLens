@@ -1,12 +1,13 @@
 import {useEffect,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {FolderOpen,HardDrive,Network} from 'lucide-react'
+import {CheckCircle2,FolderCheck,FolderOpen,HardDrive,Network,ShieldCheck,ShieldOff} from 'lucide-react'
 import {ApiError,apiRequest} from '@/api/client'
 import type {CSVSource} from '@/api/sources'
 import type {ImportProfile} from '@/api/configuration'
 import {isNetworkPath} from '@/api/hostFiles'
 import {Button} from '@/components/Shared/Button'
 import {Checkbox,FormField,Input} from '@/components/Shared/Controls'
+import {InfoTip} from '@/components/Shared/InfoTip'
 import {StatusBadge} from '@/components/Shared/Presentation'
 import {HostFilePicker} from './HostFilePicker'
 
@@ -58,22 +59,25 @@ export function ServerFileSource({source,revision,profile,disabled,onActivate}:{
  return <section aria-label="Host file configuration" className="space-y-3">
   {description.isError&&<p role="alert">The configured source could not be described. Existing configuration and data are retained.</p>}
   <div className="host-source-path">
-   <FormField label={`File on ${host||'the AuthLens host'}`} description="Local path (D:\Exports\users.csv) or network path (\\fileserver\share\users.csv).">
+   <FormField
+    label={`File on ${host||'the AuthLens host'}`}
+    description="Local path (D:\Exports\users.csv) or network path (\\fileserver\share\users.csv)."
+    action={<Button disabled={disabled||busy} onClick={()=>setPicking(true)}><FolderOpen size={16} aria-hidden="true"/>Browse host…</Button>}
+   >
     <Input value={path} maxLength={4096} spellCheck={false} autoCapitalize="off" autoCorrect="off" disabled={disabled||busy} placeholder="D:\Exports\users.csv" onChange={event=>reset(event.target.value)}/>
    </FormField>
-   <Button disabled={disabled||busy} onClick={()=>setPicking(true)}><FolderOpen size={16} aria-hidden="true"/>Browse host…</Button>
   </div>
   {chosen&&<p className="flex flex-wrap items-center gap-2 text-sm">{network?<StatusBadge tone="info"><Network size={12} aria-hidden="true"/> Network file</StatusBadge>:<StatusBadge><HardDrive size={12} aria-hidden="true"/> Local file on the host</StatusBadge>}{changed?<span className="ui-description">Not saved yet: validate to use this file.</span>:<span className="ui-description">Configured file.</span>}</p>}
   {authority&&authority!=='not_applicable'&&!changed&&<p role="note" className="ui-description" data-authorization={authority}>Authorization: {AUTHORITY[authority]}</p>}
-  {needsApproval&&<Checkbox checked={approved} disabled={disabled||busy} onChange={event=>setApproved(event.target.checked)}>I authorize AuthLens to read this exact file for this source{network?' and to connect to the named share with its service identity':''}. I control this file and who can write to it.</Checkbox>}
-  <div className="ui-toolbar">
-   <Button variant="primary" loading={busy} disabled={disabled||!chosen||(needsApproval&&!approved)} onClick={()=>void validate(true)}>Validate and import</Button>
-   <Button disabled={disabled||busy||!chosen||(needsApproval&&!approved)} onClick={()=>void validate()}>Validate only</Button>
-   {validated&&validated.revision===revision&&validated.path===chosen&&<Button disabled={disabled||busy} onClick={()=>void onActivate(validated.path,validated.hash)}>Import validated file</Button>}
-   {authority==='exact'&&!changed&&<Button variant="ghost" disabled={disabled||busy} onClick={()=>void revoke()}>Revoke file authorization</Button>}
+  {needsApproval&&<div className="host-file-approval-box"><Checkbox checked={approved} disabled={disabled||busy} onChange={event=>setApproved(event.target.checked)}>I authorize AuthLens to read this exact file for this source{network?' and to connect to the named share with its service identity':''}. I control this file and who can write to it.</Checkbox></div>}
+  <div className="ui-actions">
+   <Button variant="primary" loading={busy} disabled={disabled||!chosen||(needsApproval&&!approved)} onClick={()=>void validate(true)}><CheckCircle2 size={16} aria-hidden="true"/>Validate and import</Button>
+   <Button disabled={disabled||busy||!chosen||(needsApproval&&!approved)} onClick={()=>void validate()}><ShieldCheck size={16} aria-hidden="true"/>Validate only</Button>
+   {validated&&validated.revision===revision&&validated.path===chosen&&<Button disabled={disabled||busy} onClick={()=>void onActivate(validated.path,validated.hash)}><FolderCheck size={16} aria-hidden="true"/>Import validated file</Button>}
+   {authority==='exact'&&!changed&&<Button variant="ghost" disabled={disabled||busy} onClick={()=>void revoke()}><ShieldOff size={16} aria-hidden="true"/>Revoke file authorization</Button>}
+   <InfoTip label="Service identity and validation">AuthLens reads host files as its service identity, which requires Windows NTFS read access (and share access for network files); your browser sign-in is never used. Validation reads the full file without changing data, and import activates exactly the validated content.</InfoTip>
   </div>
-  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error} No data was replaced.</p>}
-  <p className="ui-description">AuthLens reads host files as its service identity, which needs Windows read access (and share access for network files); your own sign-in is never used. Validation reads the complete file without changing data; import uses exactly the validated content, so a file changed after validation is refused.</p>
+  {message&&<p role="status" className="text-sm">{message}</p>}{error&&<p role="alert" className="text-sm text-[var(--error)]">{error} No data was replaced.</p>}
   {picking&&<HostFilePicker initialPath={chosen} onCancel={()=>setPicking(false)} onSelect={selected=>{setPicking(false);reset(selected)}}/>}
  </section>
 }

@@ -52,9 +52,12 @@ function New-AuthLensBuildDirectory([string]$OutputRoot, [datetime]$Timestamp, [
     }
 }
 function Assert-AuthLensBuildIdentity($Manifest, $Identity) {
-    foreach ($field in 'product','version','source_sha','branch','build_timestamp_utc') {
+    foreach ($field in 'product','version','source_sha','branch') {
         if ($Manifest.$field -cne $Identity.$field) { throw "Build identity mismatch: $field" }
     }
+    try {
+        if ((ConvertTo-AuthLensUtc $Manifest.build_timestamp_utc).Ticks -ne (ConvertTo-AuthLensUtc $Identity.build_timestamp_utc).Ticks) { throw 'mismatch' }
+    } catch { throw 'Build identity mismatch: build_timestamp_utc' }
     if ($Manifest.source_dirty) { throw 'Dirty release cannot be packaged.' }
     if ($Manifest.executables.desktop -ne 'desktop/AuthLens.exe' -or $Manifest.executables.server -ne 'server/AuthLens.Api.exe') { throw 'Desktop/Server artifact isolation mismatch.' }
 }

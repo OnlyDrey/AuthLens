@@ -1,12 +1,9 @@
-import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Check } from 'lucide-react'
 import { dashboardFilterOptionsKey, fetchDashboardFilterOptions, type DashboardFilterOptions } from '@/api/dashboard'
 import { OrganizationFilter, subjectFilterParams, useOrganizationLabel, type SubjectFiltersValue } from '@/components/Shared/OrganizationFilter'
 import { ExactUsernameFilter } from '@/components/Shared/ExactUsernameFilter'
 import { MultiSelectFilter } from '@/components/Shared/MultiSelectFilter'
 import { FormField } from '@/components/Shared/Controls'
-import { Button } from '@/components/Shared/Button'
 import { FilterSection } from '@/components/Shared/FilterLayout'
 import { SavedFilters } from '@/components/Shared/SavedFilters'
 import { FilterChip } from '@/components/Shared/FilterChip'
@@ -77,41 +74,34 @@ function Dimension({ dimension, value, onChange, options, loading }: { dimension
   </FormField>
 }
 
-/** BUG-014: the contents of the integrated left filter sidebar (shared FilterLayout, as in User Access). Edits a draft; nothing changes on the
- *  dashboard until Apply. Clearing (the sidebar's Clear, or Reset filters in the toolbar) resets the draft and the applied filters. Hiding the
- *  sidebar keeps the draft and the applied filters. */
+/** BUG-014 / RC-BUG-13: Integrated left filter sidebar (shared FilterLayout).
+ *  Filters apply automatically as selections change (no separate Apply filters button); discrete controls update immediately and text lists
+ *  debounce automatically. Clearing (sidebar Clear or toolbar Reset filters) resets all filters immediately; hiding the sidebar keeps active filters. */
 export function DashboardFilterControls({ value, onApply }: { value: DashboardFilterValue; onApply: (value: DashboardFilterValue) => void }) {
-  const [draft, setDraft] = useState(value)
-  // Applied filters can change outside the sidebar (chip removal, Reset filters); the draft follows them so Apply compares against what is shown.
-  useEffect(() => setDraft(value), [value])
   const options = useQuery({ queryKey: dashboardFilterOptionsKey, queryFn: fetchDashboardFilterOptions, staleTime: 15_000 })
   const loading = options.isFetching && !options.data, directory = options.data?.directory_available ?? false
-  const changed = JSON.stringify(draft) !== JSON.stringify(value)
   const section = (area: string, title: string, note?: string, defaultOpen = true) => <FilterSection title={title} defaultOpen={defaultOpen}>
     {note && <p className="ui-description">{note}</p>}
-    {area === 'sap' && <ExactUsernameFilter values={draft.usernames} onChange={usernames => setDraft({ ...draft, usernames })} max={500} />}
+    {area === 'sap' && <ExactUsernameFilter autoApply values={value.usernames} onChange={usernames => onApply({ ...value, usernames })} max={500} />}
     {area === 'organization' && <>
-      <FormField label="Functional Group"><OrganizationFilter kind="functional_group" values={draft.functional_groups} onChange={functional_groups => setDraft({ ...draft, functional_groups })} /></FormField>
-      <FormField label="Manager"><OrganizationFilter kind="manager" values={draft.managers} onChange={managers => setDraft({ ...draft, managers })} /></FormField>
+      <FormField label="Functional Group"><OrganizationFilter kind="functional_group" values={value.functional_groups} onChange={functional_groups => onApply({ ...value, functional_groups })} /></FormField>
+      <FormField label="Manager"><OrganizationFilter kind="manager" values={value.managers} onChange={managers => onApply({ ...value, managers })} /></FormField>
     </>}
-    {DIMENSIONS.filter(d => d.area === area && (area !== 'organization' || directory || draft[d.key].length)).map(d => <Dimension key={d.key} dimension={d} value={draft} onChange={setDraft} options={options.data} loading={loading} />)}
+    {DIMENSIONS.filter(d => d.area === area && (area !== 'organization' || directory || value[d.key].length)).map(d => <Dimension key={d.key} dimension={d} value={value} onChange={onApply} options={options.data} loading={loading} />)}
   </FilterSection>
-  const apply = <div className="dashboard-filter-apply"><Button variant="primary" disabled={!changed} onClick={() => onApply(draft)}><Check size={14} aria-hidden="true" />Apply filters</Button></div>
   return <div className="grid min-w-0 gap-3" role="group" aria-label="Dashboard filters">
-    <p className="ui-description">Values combine with OR inside a filter and AND between filters. Only values present in the validated data are listed. Changes take effect on Apply.</p>
-    {apply}
-    <SavedFilters showClear={false} view="dashboard" state={{ ...draft }} apply={state => { const next = sanitize(state); setDraft(next); onApply(next) }} clear={() => setDraft(emptyDashboardFilters())} />
+    <p className="ui-description">Values combine with OR inside a filter and AND between filters. Only values present in the validated data are listed. Filters apply automatically.</p>
+    <SavedFilters showClear={false} view="dashboard" state={{ ...value }} apply={state => onApply(sanitize(state))} clear={() => onApply(emptyDashboardFilters())} />
     {section('sap', 'Population')}
     {section('organization', 'Organization', directory ? `Department, site, title and directory status come from ${options.data?.matched_identities.toLocaleString()} matched Employee Directory identities.` : 'Department, site, title and directory status need an enabled Employee Directory with matched identities.')}
     {section('access', 'Access', 'Only currently valid assignments are considered. Organizational suffixes are final role-name segments used under at least two business-role stems.')}
     <FilterSection title="Access matching" defaultOpen={false}>
-      <label className="flex items-start gap-2"><input type="radio" name="dashboard-access-scope" checked={draft.access_scope !== 'matching'} onChange={() => setDraft({ ...draft, access_scope: undefined })} />
+      <label className="flex items-start gap-2"><input type="radio" name="dashboard-access-scope" checked={value.access_scope !== 'matching'} onChange={() => onApply({ ...value, access_scope: undefined })} />
         <span><strong>User population</strong> (default): users who hold the role or code through any current assignment; access metrics show their complete current access. Role and code may come from different assignments.</span></label>
-      <label className="flex items-start gap-2"><input type="radio" name="dashboard-access-scope" checked={draft.access_scope === 'matching'} onChange={() => setDraft({ ...draft, access_scope: 'matching' })} />
+      <label className="flex items-start gap-2"><input type="radio" name="dashboard-access-scope" checked={value.access_scope === 'matching'} onChange={() => onApply({ ...value, access_scope: 'matching' })} />
         <span><strong>Matching access</strong>: one current assignment must match every access filter, and access metrics count only those assignments. SoD conflicts are still evaluated over the users' complete access.</span></label>
     </FilterSection>
     {section('governance', 'Governance', options.data && !options.data.sod_available ? 'SoD risk values need enabled SoD with a loaded SoD matrix. Review status is the current Account Review state; outdated reviews are also pending.' : 'SoD risk selects users with a current finding for the risk. Review status is the current Account Review state; outdated reviews are also pending.', false)}
-    {apply}
   </div>
 }
 

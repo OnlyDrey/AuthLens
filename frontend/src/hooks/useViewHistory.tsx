@@ -9,14 +9,14 @@ export type SodView = 'overview'|'risk-matrix'|'activity-matrix'|'explorer'|'rev
  *  from User Access (NAV-3); 'reports' is a legacy value kept for old bookmarks and callers and is normalized to the Reports module (NAV-1). */
 export type ReviewsView = 'overview'|'queue'|'position-changes'|'account-review'|'bulk'|'remediation'|'periods'|'reports'
 const REVIEWS_VIEWS: ReviewsView[] = ['overview','queue','position-changes','account-review','bulk','remediation','periods','reports']
-/** Pages of the Reports module (RPT-01 / NAV-4). Without a page, the module opens its first report page the account may use. */
-export type ReportsView = 'review'|'access'|'sod'|'evidence'|'templates'
-export const REPORTS_VIEWS: ReportsView[] = ['review','access','sod','evidence','templates']
+/** Pages of the Reports module (RPT-01 / NAV-4). Legacy category routes ('review', 'access', 'sod') normalize to the consolidated 'catalog' view. */
+export type ReportsView = 'catalog'|'evidence'|'templates'|'review'|'access'|'sod'
+export const REPORTS_VIEWS: ReportsView[] = ['catalog','evidence','templates','review','access','sod']
 /** Users pages (NAV-2). The view-history values 'review' and 'positions' are legacy (those pages moved to Reviews) and are normalized. */
 export type UsersMode = 'directory'|'compare'
 type Page = 'dashboard' | 'roles' | 'users' | 'releases' | 'sod' | 'reviews' | 'reports'
 export type SodExplorerTable = 'user_risk'|'user_activity'|'access_list'|'lookup'|'roles'
-type View = { accessSubjectFilters?:{functional_groups:string[];managers:string[];usernames:string[]};bulkSelectMatching?:boolean; /** NAV-8: the exact assignments selected in Access Explorer, handed to Bulk Review once */ bulkPicks?:AssignmentPick[];userTrail?:string[]; sodView?:SodView; reviewsView?:ReviewsView; reportsView?:ReportsView; sodFilters?:Record<string,SodFilterState>; sodContext?:string; sodSubject?:{user:string;risk?:string;activity?:string;role?:string}|null; sodExplorer?:SodExplorerTable; sodReviews?:'queue'|'bulk'|'remediation'; /** Work Queue user-progress filter (WP37 drill-down from the Reviews Overview). */ queueProgress?:''|'outstanding'|'complete'|'removal'; assignmentBand?:string; catalogueArea?:string; accountReviewFilters?:{search:string;licenses:string[];states:string[];sort:string;descending:boolean;groups?:string[];managers?:string[];usernames?:string[]}; userComparison?:{sort?:string;descending?:boolean;a:string;b:string;validity:string;kind:string;difference:string;search:string;areas:string[]}; accessMode?: 'directory'|'review'|'positions'|'compare'; reviewFindings?: string[]; kpiNavigation?: Partial<Record<'roles'|'users'|'releases',number>>; settingsTarget?: 'roles' | 'users' | 'employees' | 'sod' | 'diagnostics' | 'features'; page: Page; user: string; release: ReleaseDrill | null; detailRole: string | null; comparison: boolean; settings: boolean; releaseContext: string; userContext: { role?: string; tcode?: string } }
+type View = { accessSubjectFilters?:{functional_groups:string[];managers:string[];usernames:string[]};bulkSelectMatching?:boolean; /** NAV-8: the exact assignments selected in Access Explorer, handed to Bulk Review once */ bulkPicks?:AssignmentPick[];userTrail?:string[]; sodView?:SodView; reviewsView?:ReviewsView; reportsView?:ReportsView; sodFilters?:Record<string,SodFilterState>; sodContext?:string; sodSubject?:{user:string;risk?:string;activity?:string;role?:string}|null; sodExplorer?:SodExplorerTable; sodReviews?:'queue'|'bulk'|'remediation'; /** Work Queue user-progress filter (WP37 drill-down from the Reviews Overview). */ queueProgress?:''|'outstanding'|'complete'|'removal'; assignmentBand?:string; catalogueArea?:string; accountReviewFilters?:{search:string;licenses:string[];states:string[];sort:string;descending:boolean;groups?:string[];managers?:string[];usernames?:string[]}; userComparison?:{sort?:string;descending?:boolean;a:string;b:string;validity:string;kind:string;difference:string;search:string;areas:string[]}; accessMode?: 'directory'|'review'|'positions'|'compare'; reviewFindings?: string[]; kpiNavigation?: Partial<Record<'roles'|'users'|'releases',number>>; settingsTarget?: 'roles' | 'users' | 'employees' | 'sod' | 'diagnostics' | 'features' | 'users-security' | 'user-management'; page: Page; user: string; release: ReleaseDrill | null; detailRole: string | null; comparison: boolean; settings: boolean; releaseContext: string; userContext: { role?: string; tcode?: string } }
 /** Canonical first path segments per page (NAV-1). Release Access is a Users page: `#/users/release-access`. */
 const paths = { dashboard: 'dashboard', roles: 'role-lookup', users: 'users', releases: 'users/release-access', sod:'sod', reviews:'reviews', reports:'reports' }
 /** Legacy first segments that still open their page (bookmarks and deep links from before NAV-1). */
@@ -30,9 +30,9 @@ export function userAccessHref(mode:'directory'|'review'|'positions'|'compare') 
 export function userHref(username:string){return '#/users/user/'+encodeURIComponent(username)}
 export function pageHref(page:Page){return page==='users'?usersHref('directory'):page==='sod'?sodHref('overview'):page==='reviews'?reviewsHref('overview'):page==='reports'?'#/reports':`#/${paths[page]}`}
 /** Legacy SoD review pages resolve to their Reviews or Reports route, so existing links keep working. */
-export function sodHref(view:SodView){return view==='reviews'?reviewsHref('queue'):view==='periods'?reviewsHref(view):view==='reports'?reportsHref('review'):'#/sod'+(view==='overview'?'':`/${view}`)}
-export function reviewsHref(view:ReviewsView){return view==='reports'?reportsHref('review'):'#/reviews'+(view==='overview'?'':`/${view}`)}
-export function reportsHref(view:ReportsView){return `#/reports/${view}`}
+export function sodHref(view:SodView){return view==='reviews'?reviewsHref('queue'):view==='periods'?reviewsHref(view):view==='reports'?reportsHref('catalog'):'#/sod'+(view==='overview'?'':`/${view}`)}
+export function reviewsHref(view:ReviewsView){return view==='reports'?reportsHref('catalog'):'#/reviews'+(view==='overview'?'':`/${view}`)}
+export function reportsHref(view:ReportsView){return view==='catalog'||view==='review'||view==='access'||view==='sod'?'#/reports':`#/reports/${view}`}
 /**
  * Moves legacy SoD review destinations into the Reviews workspace and keeps the work-queue tab (`sodReviews`) and `reviewsView` in step.
  * Review context, filters and the selected subject are shared state and are never changed here, so the scope is preserved exactly.
@@ -46,13 +46,14 @@ function normalize(view:View, patch:Partial<View>={}):View {
  // NAV-3: Account Review and Position Changes are Reviews pages; earlier User Access destinations (links, history entries, callers) move there.
  if(next.page==='users'&&(next.accessMode==='review'||next.accessMode==='positions')){next.page='reviews';next.reviewsView=next.accessMode==='review'?'account-review':'position-changes';next.accessMode='directory'}
  // NAV-1: SoD reports and the former Reviews "Reports and Evidence" page open Review Reports.
- if(next.page==='sod'&&next.sodView==='reports'){next.page='reports';next.reportsView='review';next.sodView='overview'}
+ if(next.page==='sod'&&next.sodView==='reports'){next.page='reports';next.reportsView='catalog';next.sodView='overview'}
  if(next.page==='sod'&&(next.sodView==='reviews'||next.sodView==='periods')){
   // An explicit "reviews" destination without a tab is the Work Queue; a URL such as #/sod/reviews/bulk carries its tab in sodReviews.
   const tab=patch.sodView==='reviews'?(patch.sodReviews||'queue'):(next.sodReviews||'queue')
   next.page='reviews';next.reviewsView=next.sodView==='reviews'?tab:next.sodView;next.sodView='overview'
  }
- if(next.page==='reviews'&&next.reviewsView==='reports'){next.page='reports';next.reportsView='review';next.reviewsView='overview'}
+ if(next.page==='reviews'&&next.reviewsView==='reports'){next.page='reports';next.reportsView='catalog';next.reviewsView='overview'}
+ if(next.page==='reports'&&next.reportsView&&['review','access','sod'].includes(next.reportsView))next.reportsView='catalog'
  if(next.page==='reports'&&next.reportsView&&!REPORTS_VIEWS.includes(next.reportsView))next.reportsView=undefined
  if(next.page==='reviews'){
   if(patch.sodReviews&&!patch.reviewsView&&!patch.sodView)next.reviewsView=patch.sodReviews
@@ -68,13 +69,30 @@ function viewUrl(view:View) {
  const query=location.hash.startsWith('#/')?location.hash.split('?').slice(1).join('?'):''
  return base+(query?'?'+query:'')
 }
+/** True when the initial URL hash explicitly targeted a non-default destination (deep link), so startup onboarding must not hijack it (BUG-10). */
+const initialHashPath = typeof window !== 'undefined' && window.location.hash.startsWith('#/')
+  ? window.location.hash.slice(2).split('?')[0].replace(/\/+$/, '')
+  : ''
+export function hasExplicitInitialRoute(): boolean {
+  return initialHashPath !== '' && initialHashPath !== 'dashboard'
+}
+
 function readView(): View {
  const stored=history.state?.authLensView as View|undefined
  const segments=location.hash.slice(2).split('?')[0].split('/')
+ // BUG-08 / RC-BUG-11: parse direct bookmarks to Settings routes so administrators land on the requested section and non-administrators are redirected gracefully.
+ const isSettingsRoute = segments[0] === 'settings'
+ const settingsUsersLink = isSettingsRoute && (segments[1] === 'user-management' || segments[1] === 'users-security' || segments[1] === 'users')
+ const settingsDirectTarget: View['settingsTarget'] = settingsUsersLink ? 'users-security'
+  : isSettingsRoute && (segments[1] === 'data-sources' || segments[1] === 'roles') ? 'roles'
+  : isSettingsRoute && segments[1] === 'diagnostics' ? 'diagnostics'
+  : isSettingsRoute && segments[1] === 'features' ? 'features'
+  : undefined
  // `#/users/release-access` is the Release Access page; `#/user-access` and `#/release-roles` are the legacy forms of Users and Release Access.
  const releaseAccess=segments[0]==='users'&&segments[1]==='release-access'
  const page=(releaseAccess?'releases':Object.entries(paths).find(([,value])=>value===segments[0])?.[0]??legacyPaths[segments[0]]) as View['page']|undefined
  const base=stored&&['dashboard','roles','users','releases','sod','reviews','reports'].includes(stored.page)?{...defaults,...stored}:{...defaults,page:page||'dashboard'}
+ if(isSettingsRoute){base.settings=true;if(settingsDirectTarget)base.settingsTarget=settingsDirectTarget}
  if(page)base.page=page
  if(page==='sod'){
   const part=segments[1],views:SodView[]=['risk-matrix','activity-matrix','explorer','reviews','periods','reports']

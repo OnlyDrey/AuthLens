@@ -11,7 +11,7 @@ const sidebar = (page: Page) => page.getByRole('complementary', { name: 'Filters
 // Reviews workspace, which intentionally has no SoD heatmap (checked below).
 const PAGES = ['Overview', 'Risk Matrix', 'Activity Matrix', 'Access Explorer']
 
-test('one shared heatmap sits directly below primary KPIs on Overview and directly under Review Context on Matrix/Explorer, expanded by default', async ({ page }) => {
+test('one shared full-width heatmap sits directly under Review Context across all four SoD views, expanded by default', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await openSod(page)
   for (const name of PAGES) {
@@ -20,15 +20,9 @@ test('one shared heatmap sits directly below primary KPIs on Overview and direct
     await expect(heatmap(page).getByRole('button', { name: 'Conflicts by SAP user group', exact: true })).toHaveAttribute('aria-expanded', 'true')
     await expect(heatmap(page).getByRole('table')).toBeVisible()
     const box = (await heatmap(page).boundingBox())!
-    if (name === 'Overview') {
-      const kpis = (await page.getByRole('region', { name: 'SoD key figures', exact: true }).boundingBox())!
-      expect(box.y).toBeGreaterThanOrEqual(kpis.y + kpis.height - 1) // SOD-01: directly below primary Risk KPI cards
-      expect(box.y - (kpis.y + kpis.height)).toBeLessThan(60)
-    } else {
-      const context = (await page.locator('[aria-label="Review context"]').first().boundingBox())!
-      expect(box.y).toBeGreaterThanOrEqual(context.y + context.height - 1) // directly below the shared context, before page content
-      expect(box.y - (context.y + context.height)).toBeLessThan(60)
-    }
+    const context = (await page.locator('[aria-label="Review context"]').first().boundingBox())!
+    expect(box.y).toBeGreaterThanOrEqual(context.y + context.height - 1) // SOD-01: directly below shared context on all four views
+    expect(box.y - (context.y + context.height)).toBeLessThan(60)
   }
   // Workspace boundary: the SoD navigation still reaches the Reviews workspace, which shows no SoD heatmap.
   for (const name of ['Work Queue', 'Review Periods']) {
@@ -38,7 +32,7 @@ test('one shared heatmap sits directly below primary KPIs on Overview and direct
   }
   // NAV-4: the reports are in the Reports module, which shows no heatmap either (its heatmap report exports the data only).
   await openSod(page, 'Reports')
-  await expect(page.getByRole('navigation', { name: 'Report views', exact: true }).getByRole('link', { name: 'Review Reports', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('navigation', { name: 'Report views', exact: true }).getByRole('link', { name: 'Reports', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(heatmap(page)).toHaveCount(0)
 })
 

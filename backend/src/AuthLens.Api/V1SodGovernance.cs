@@ -164,11 +164,18 @@ public static partial class V1SodGovernance
         var totalUsers = S(totals["users"]);
         var totalRisks = S(totals["risks"]);
         var totalActivities = S(totals["activities"]);
+        var isRisk = kind == "risk";
         var rows = grouped["rows"]!.AsArray().SelectMany(r => r!["cells"]!.AsObject().Select(c => new[]
         {
-            (string?)r["user"], c.Key, S(c.Value!["users"]), S(r["users"]), S(r["risks"]), S(r["activities"]), totalUsers, totalRisks, totalActivities,
+            (string?)r["user"], c.Key, S(c.Value!["users"]), S(r["users"]),
+            isRisk ? S(r["risks"]) : S(r["activities"]),
+            totalUsers,
+            isRisk ? totalRisks : totalActivities,
         }));
-        return Csv(http, ["SAP_USER_GROUP", kind == "risk" ? "RISK_ID" : "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "ACTIVITIES_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL"], rows, $"group-{kind}-heatmap");
+        return Csv(http, isRisk
+            ? ["SAP_USER_GROUP", "RISK_ID", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL"]
+            : ["SAP_USER_GROUP", "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "ACTIVITIES_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL"],
+            rows, $"group-{kind}-heatmap");
     }
 
     // ---- filter options

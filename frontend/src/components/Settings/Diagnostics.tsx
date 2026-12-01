@@ -1,6 +1,7 @@
 import { SourceEssentials, SourceTechnicalFacts, SourceDetailsDialog, type SourceEvidence } from './SourceStatus'
-import { IndependentColumns } from '@/components/Shared/IndependentColumns'
+import { SourceBadge } from '@/components/Shared/SourceBadge'
 import { EnabledBadge } from '@/components/Shared/StatusBadges'
+import { StatusBadge } from '@/components/Shared/Presentation'
 import { StatusCard } from '@/components/Shared/InvestigationPatterns'
 import { RefreshHistory } from '@/components/Shared/RefreshReport'
 import { Button } from '@/components/Shared/Button'
@@ -131,10 +132,10 @@ export function Diagnostics({
           </h2>
           <span className="text-xs">{query.data?.deployment_mode||'desktop'} · {query.data?.platform||'Checking platform'}</span>
           <Button
+            size="compact"
             onClick={() => void query.refetch()}
-            className="settings-secondary-button shrink-0 whitespace-nowrap"
           >
-            <RotateCcw size={16} aria-hidden="true"/>Check again
+            <RotateCcw size={15} aria-hidden="true"/>Check again
           </Button>
         </div>
         <div className="diagnostic-health-grid"><StatusCard label="Source health" value={query.isError?'Unavailable':!query.data?'Checking…':query.data.sources.some(source=>source.enabled!==false&&source.error)?'Warnings':query.data.sources.some(source=>source.enabled!==false&&source.loaded)?'Ready':'Not configured'} tone={query.isError?'error':query.data?.sources.some(source=>source.enabled!==false&&source.error)?'warning':query.data?.sources.some(source=>source.enabled!==false&&source.loaded)?'success':'neutral'}/><StatusCard label="Local service" value={query.isError?'Unavailable':query.data?.backend_status?availabilityLabel(query.data.backend_status):'Checking…'} tone={query.isError?'error':query.data?.backend_status==='loading'?'info':query.data?'success':'neutral'}/><StatusCard label="Last successful refresh" value={formatTimestamp(query.data?.last_successful_refresh,'No successful refresh yet')}/><StatusCard label="Application storage" value={query.data?.storage_available?'Available':'Not created'} tone={query.data?.storage_available?'success':'neutral'}/></div>
@@ -174,7 +175,11 @@ export function Diagnostics({
       {tab==='sources'&&<div className="space-y-5">
       <section className="space-y-3" aria-label="Data source health">
         <h2 className="settings-subheading">Data source health</h2>
-        <IndependentColumns breakpoints={SOURCE_COLUMNS} items={(query.data?.sources ?? []).map((source) => <SourceHealthCard key={source.id} source={source} onDetail={() => setDetail(source)} onSource={onSource} />)} />
+        <div className="diagnostic-source-grid">
+          {(query.data?.sources ?? []).map((source) => (
+            <SourceHealthCard key={source.id} source={source} onDetail={() => setDetail(source)} onSource={onSource} />
+          ))}
+        </div>
       </section>
       <RefreshHistory />
       </div>}
@@ -199,14 +204,13 @@ export function Diagnostics({
           Export a redacted status report to share with support. Server and
           Desktop logs are in the data directory.
         </p>
-        <div className="flex flex-wrap gap-3">
-          <button
+        <div className="ui-actions">
+          <Button
             disabled={busy}
             onClick={() => void exportReport()}
-            className="border border-[var(--border)] rounded-lg px-3 py-2 text-sm flex items-center gap-2 disabled:opacity-50"
           >
-            <Download size={16} /> Export diagnostics
-          </button>
+            <Download size={16} aria-hidden="true" /> Export diagnostics
+          </Button>
         </div>
         <p className="text-xs text-[var(--muted)]">
           Diagnostic exports contain versions, status and counts. They exclude
@@ -237,18 +241,21 @@ export function Diagnostics({
   )
 }
 
-/** Wide screens show three columns, medium two, narrow one. */
-const SOURCE_COLUMNS: [number, number][] = [[1400, 3], [700, 2]]
-/** One source card: essentials, then Technical details (toggle) and Review source side by side; the technical facts open beneath the buttons. */
+/** One source card (BUG-07): full-width title, dedicated status row (Enabled + Loaded together), aligned essentials and actions. */
 function SourceHealthCard({ source, onDetail, onSource }: { source: SourceEvidence; onDetail: () => void; onSource?: (source: 'roles' | 'users' | 'employees' | 'sod') => void }) {
   const [open, setOpen] = useState(false), id = useId()
   return (
     <section className="settings-card source-health-card" aria-label={source.name}>
       <header className="source-health-header">
         <h3 className="font-semibold">{SOURCE_ICONS[source.id] || <FileText size={18} aria-hidden="true"/>}{source.name}</h3>
-        {source.enabled !== undefined && <EnabledBadge enabled={!!source.enabled} />}
+        <div className="source-health-statuses">
+          {source.enabled !== undefined && <EnabledBadge enabled={!!source.enabled} />}
+          {source.enabled === false
+            ? <StatusBadge tone="neutral">{source.loaded ? 'Retained data' : 'Not loaded'}</StatusBadge>
+            : <SourceBadge loaded={source.loaded} loading={source.loading} error={source.error} />}
+        </div>
       </header>
-      <SourceEssentials source={source}/>
+      <SourceEssentials source={source} hideStatus />
       <div className="source-health-actions">
         <Button aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><DisclosureChevron open={open} />Technical details</Button>
         <Button onClick={() => onSource?.(source.id as 'roles' | 'users' | 'employees' | 'sod')}><Eye size={16} aria-hidden="true"/>Review source</Button>

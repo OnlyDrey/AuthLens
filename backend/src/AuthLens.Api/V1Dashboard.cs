@@ -66,11 +66,16 @@ public static class V1Dashboard
             foreach (var status in new[] { "expired", "future" })
                 Add(status, char.ToUpperInvariant(status[0]) + status[1..] + " assignment records", mapping ? statuses.GetValueOrDefault(status) : null, "users",
                     "Snapshot validity, not account state. Opens all users; select assignment status in User Details.", reason);
+            var administrator = AuthLens.Application.Accounts.AccountStore.Permissions["admin"].Contains(Actors.Current(http).Role);
             var directory = V1Employees.Status(state, settings, @private: false);
             var directoryEnabled = (bool)directory["enabled"]!;
             var coverage = (Dictionary<string, int>)directory["coverage"]!;
             var coverageTotal = (int)directory["coverage_total"]!;
-            var coverageReason = (string)directory["coverage_reason"]!;
+            var coverageReason = administrator
+                ? (string)directory["coverage_reason"]!
+                : !directoryEnabled ? "Employee Directory is not enabled."
+                : state.Directory is null ? "Employee Directory is not loaded."
+                : !mappingEnabled ? "User–Role Mapping is not enabled." : "";
             if (selectedNames is not null && mapping && directoryEnabled && state.Directory is { } employeeDirectory)
             {
                 var owners = AuthLens.Domain.Directory.EmployeeDirectory.SapEmailOwners(state.Users.Users.Values);
@@ -139,29 +144,30 @@ public static class V1Dashboard
             }
             static object Source(string id, string name, bool enabled, bool configured, bool available, (string? Import, string? Checked) f) =>
                 new { id, name, enabled, configured, available, last_import = f.Import, last_checked = f.Checked };
-            // NAV-5: the Directory & Data Health figures (directory match quality and position-change signal) are administrator-only. They are left out
-            // for other roles; the same information stays available to them only through the features that authorize it (Account Review, Position Changes).
-            var administrator = AuthLens.Application.Accounts.AccountStore.Permissions["admin"].Contains(Actors.Current(http).Role);
-            if (!administrator) metrics.RemoveAll(m => DataHealthMetrics.Contains((string)m["id"]!));
+            // NAV-5 / RC-BUG-11: Directory & Data Health metrics and Data Sources & Configuration status are administrator-only.
+            // They are omitted for other roles; non-administrators keep full access to authorized operational figures.
+            if (!administrator) metrics.RemoveAll(m => DataHealthMetrics.Contains((string)m["id"]!) || (string)m["id"]! == "employees");
             return Results.Ok(new
             {
                 metrics,
                 review_population = mapping ? people.Count : (int?)null,
                 scope = new { user_filters_applied = selectedNames is not null, organizational_basis = "current", access_semantics = matchingAccess is null ? "user_population" : "matching_access", role_distribution = selectedNames is null ? "catalogue" : "population",
-                    global_metrics = new[] { "roles", "areas", "mappings", "employees" } },
+                    global_metrics = administrator ? new[] { "roles", "areas", "mappings", "employees" } : new[] { "roles", "areas", "mappings" } },
                 // Drill-down context: the resolved population as exact usernames when small enough to carry (detail pages apply exact usernames).
                 population_usernames = selectedNames is not null && selectedNames.Count <= 500 ? state.Users.Users.Values.Where(u => selectedNames.Contains(SubjectSelection.Key(u.Username))).Select(u => u.Username).OrderBy(u => u, StringComparer.Ordinal).ToArray() : null,
                 role_distribution = roleDistribution,
                 assignment_distribution = assignmentDistribution,
-                last_successful_refresh = IsoTimestamp.Repair((string?)lifecycle?["last_successful_refresh"]),
+                last_successful_refresh = administrator ? IsoTimestamp.Repair((string?)lifecycle?["last_successful_refresh"]) : null,
                 source_warning = (string?)null,
                 coverage_total = administrator ? coverageTotal : (int?)null,
-                sources = new[]
-                {
-                    Source("roles", "Role Catalogue", true, !string.IsNullOrEmpty((string?)settings["data_csv_path"]), catalogue, Freshness("roles", "data_csv_path")),
-                    Source("users", "User–Role Mapping", mappingEnabled, !string.IsNullOrEmpty((string?)settings["user_csv_path"]), state.Ids.Users is not null, Freshness("users", "user_csv_path")),
-                    Source("employees", "Employee Directory", directoryEnabled, (bool)directory["configured"]!, (bool)directory["loaded"]!, Freshness("employees", "employee_csv_path")),
-                },
+                sources = administrator
+                    ? new[]
+                    {
+                        Source("roles", "Role Catalogue", true, !string.IsNullOrEmpty((string?)settings["data_csv_path"]), catalogue, Freshness("roles", "data_csv_path")),
+                        Source("users", "User–Role Mapping", mappingEnabled, !string.IsNullOrEmpty((string?)settings["user_csv_path"]), state.Ids.Users is not null, Freshness("users", "user_csv_path")),
+                        Source("employees", "Employee Directory", directoryEnabled, (bool)directory["configured"]!, (bool)directory["loaded"]!, Freshness("employees", "employee_csv_path")),
+                    }
+                    : null,
                 as_of = state.Directory is { } d && (bool)directory["loaded"]! ? d.ImportedAt : null,
                 notice = "Current local snapshots only; no historical trends or effective-authorization claims.",
             });

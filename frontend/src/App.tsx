@@ -1,9 +1,10 @@
 import {useSodSubject,useSodContext} from '@/components/Sod/SodShared'
 import { MainNavigation, MainNavigationGroup, MainNavigationItem } from '@/components/Shared/Navigation'
-import { availableReviewsViews, REPORTS_NAVIGATION, SOD_VIEWS, USERS_VIEWS } from '@/lib/navigationItems'
+import { availableReportsNavigation, availableReviewsViews, SOD_VIEWS, USERS_VIEWS } from '@/lib/navigationItems'
 import { pageHref, reportsHref, reviewsHref, sodHref, usersHref, useHistoryValue, useViewHistory } from '@/hooks/useViewHistory'
 import { useReportAvailability } from '@/api/reports'
 import { DISCARD_PROMPT, settingsDirty } from '@/lib/settingsGuard'
+import { getAppScrollTop, setAppScrollTop } from '@/lib/appScroll'
 import { lazy, Suspense, useState, useCallback, useRef, useLayoutEffect } from 'react'
 import { LoadingState } from '@/components/Shared/Presentation'
 import { AppLayout } from '@/components/Layout/AppLayout'
@@ -62,27 +63,28 @@ export function App() {
       : next === 'sod' || next === 'reviews' ? { sodFilters: undefined, sodExplorer: undefined, bulkSelectMatching: undefined, accountReviewFilters: undefined, reviewFindings: undefined }
       : {}
   }
-  const navigate = (next: 'dashboard'|'roles'|'users'|'releases'|'sod'|'reviews'|'reports') => { scrollPositions.current[page] = window.scrollY; scrollPositions.current[next] = 0; setVisited(previous => new Set([...previous, next])); change({page:next, detailRole:null, settings:false, ...freshPage(next)} as never) }
+  const navigate = (next: 'dashboard'|'roles'|'users'|'releases'|'sod'|'reviews'|'reports') => { scrollPositions.current[page] = getAppScrollTop(); scrollPositions.current[next] = 0; setVisited(previous => new Set([...previous, next])); change({page:next, detailRole:null, settings:false, ...freshPage(next)} as never) }
   const [accessMode] = useHistoryValue('accessMode'), [sodView] = useHistoryValue('sodView'), [reviewsView] = useHistoryValue('reviewsView'), [reportsView] = useHistoryValue('reportsView')
   /** A submenu entry opens one page of a module; unsaved Settings edits are confirmed first, like every other destination. */
-  const openPage = (next: 'users' | 'releases' | 'sod' | 'reviews' | 'reports', patch: Record<string, unknown>, fresh = false) => { if (settingsDirty() && !window.confirm(DISCARD_PROMPT)) return; scrollPositions.current[page] = window.scrollY; setVisited(previous => new Set([...previous, next])); change({ page: next, detailRole: null, settings: false, ...freshPage(next, fresh), ...patch } as never) }
+  const openPage = (next: 'users' | 'releases' | 'sod' | 'reviews' | 'reports', patch: Record<string, unknown>, fresh = false) => { if (settingsDirty() && !window.confirm(DISCARD_PROMPT)) return; scrollPositions.current[page] = getAppScrollTop(); setVisited(previous => new Set([...previous, next])); change({ page: next, detailRole: null, settings: false, ...freshPage(next, fresh), ...patch } as never) }
   const submenus = {
     users: USERS_VIEWS.map(({ value, label, icon }) => ({ value, label, icon, href: usersHref(value),
       active: !settingsOpen && (value === 'release-access' ? page === 'releases' : page === 'users' && (accessMode === 'compare' ? 'compare' : 'directory') === value),
       onSelect: () => value === 'release-access' ? openPage('releases', { release: null, releaseContext: '' }) : openPage('users', { accessMode: value, user: '', userContext: {} }) })),
     sod: SOD_VIEWS.map(({ value, label, icon }) => ({ value, label, icon, href: sodHref(value), active: page === 'sod' && !settingsOpen && (sodView || 'overview') === value, onSelect: () => openPage('sod', { sodView: value }) })),
     reviews: availableReviewsViews(sodEnabled).map(({ value, label, icon }) => ({ value, label, icon, href: reviewsHref(value), active: page === 'reviews' && !settingsOpen && (reviewsView || 'overview') === value, onSelect: () => openPage('reviews', { reviewsView: value, user: '' }) })),
-    reports: REPORTS_NAVIGATION.filter(item => reportPages.includes(item.value)).map(({ value, label, icon }) => ({ value, label, icon, href: reportsHref(value), active: page === 'reports' && !settingsOpen && reportsView === value, onSelect: () => openPage('reports', { reportsView: value }) })),
+    reports: availableReportsNavigation(reportPages).map(({ value, label, icon }) => ({ value, label, icon, href: reportsHref(value), active: page === 'reports' && !settingsOpen && (reportsView || 'catalog') === value, onSelect: () => openPage('reports', { reportsView: value }) })),
   } as const
   /** Settings stay open until the destination is confirmed when they hold unsaved edits. */
   /** NAV-1: a main-navigation link always opens its module's default landing page, never the last visited subpage: Users the User Directory, SoD and
-   *  Reviews their Overview, Reports its first authorized report page (Review Reports when available). BUG-08 still applies: crossing into another
+   *  Reviews their Overview, Reports its consolidated catalog (or first authorized tab). BUG-08 still applies: crossing into another
    *  module opens it fresh. Contextual links and Back/Forward keep their own destination. */
   const go = (next: 'dashboard'|'roles'|'users'|'sod'|'reviews'|'reports') => {
     if (next === 'dashboard' || next === 'roles') { if (settingsDirty() && !window.confirm(DISCARD_PROMPT)) return; navigate(next); return }
-    openPage(next, next === 'users' ? { accessMode: 'directory', user: '', userContext: {} } : next === 'sod' ? { sodView: 'overview' } : next === 'reviews' ? { reviewsView: 'overview', user: '' } : { reportsView: reportPages[0] }, true)
+    const firstReportTab = availableReportsNavigation(reportPages)[0]?.value ?? 'catalog'
+    openPage(next, next === 'users' ? { accessMode: 'directory', user: '', userContext: {} } : next === 'sod' ? { sodView: 'overview' } : next === 'reviews' ? { reviewsView: 'overview', user: '' } : { reportsView: firstReportTab }, true)
   }
-  useLayoutEffect(() => { setVisited(previous => new Set([...previous, page])); window.scrollTo(0, scrollPositions.current[page] || 0) }, [page])
+  useLayoutEffect(() => { setVisited(previous => new Set([...previous, page])); setAppScrollTop(scrollPositions.current[page] || 0) }, [page])
   const [userContext] = useHistoryValue('userContext')
   const [selectedUser] = useHistoryValue('user')
   const [releaseDrill] = useHistoryValue('release')
@@ -112,6 +114,7 @@ export function App() {
 
   return (
     <AppLayout
+      onNavigateDashboard={() => go('dashboard')}
       navigation={<>
       <MainNavigation>
         {([['dashboard','Dashboard',LayoutDashboard],['roles','Role Lookup',Search],['users','Users',Users],['sod','SoD',ShieldCheck],['reviews','Reviews',ClipboardList],['reports','Reports',FileText]] as const)

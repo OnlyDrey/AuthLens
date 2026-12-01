@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Archive,
   Bookmark,
+  ChevronRight,
   Copy,
   Download,
   FileCheck2,
@@ -12,15 +13,17 @@ import {
   Grid3x3,
   Pencil,
   RefreshCw,
+  Save,
   Search,
   Settings2,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   UserCheck,
   Wrench,
 } from 'lucide-react'
-import { useHistoryValue, useViewHistory, reportsHref, type ReportsView } from '@/hooks/useViewHistory'
-import { REPORTS_NAVIGATION } from '@/lib/navigationItems'
+import { useHistoryValue, useViewHistory, reportsHref } from '@/hooks/useViewHistory'
+import { availableReportsNavigation } from '@/lib/navigationItems'
 import { useUiVersionMismatch } from '@/hooks/useUiVersionMismatch'
 import { recoverTrustedSession } from '@/api/client'
 import { SecondaryNavigation } from '@/components/Shared/Navigation'
@@ -47,32 +50,30 @@ import { ReportConfigDialog } from './ReportConfigDialog'
 /** Review period states with frozen evidence (SodScope.FrozenStates). */
 const FROZEN = ['Approved', 'Closed', 'Approved / closed']
 
+const REPORT_CATEGORIES: { key: 'review' | 'access' | 'sod'; title: string; icon: JSX.Element }[] = [
+  { key: 'review', title: 'Review Reports', icon: <FileText size={16} aria-hidden="true" /> },
+  { key: 'access', title: 'Access Reports', icon: <FileSpreadsheet size={16} aria-hidden="true" /> },
+  { key: 'sod', title: 'SoD Reports', icon: <ShieldCheck size={16} aria-hidden="true" /> },
+]
+
 function ReportIcon({ name }: { name?: string }) {
   switch (name) {
-    case 'file-check': return <FileCheck2 size={18} aria-hidden="true" />
-    case 'wrench': return <Wrench size={18} aria-hidden="true" />
-    case 'user-check': return <UserCheck size={18} aria-hidden="true" />
-    case 'file-spreadsheet': return <FileSpreadsheet size={18} aria-hidden="true" />
-    case 'grid': return <Grid3x3 size={18} aria-hidden="true" />
-    case 'search': return <Search size={18} aria-hidden="true" />
-    case 'shield-alert': return <ShieldAlert size={18} aria-hidden="true" />
-    case 'archive': return <Archive size={18} aria-hidden="true" />
-    default: return <FileText size={18} aria-hidden="true" />
+    case 'file-check': return <FileCheck2 size={22} aria-hidden="true" />
+    case 'wrench': return <Wrench size={22} aria-hidden="true" />
+    case 'user-check': return <UserCheck size={22} aria-hidden="true" />
+    case 'file-spreadsheet': return <FileSpreadsheet size={22} aria-hidden="true" />
+    case 'grid': return <Grid3x3 size={22} aria-hidden="true" />
+    case 'search': return <Search size={22} aria-hidden="true" />
+    case 'shield-alert': return <ShieldAlert size={22} aria-hidden="true" />
+    case 'archive': return <Archive size={22} aria-hidden="true" />
+    default: return <FileText size={22} aria-hidden="true" />
   }
 }
 
-function contextLabel(contexts: string[]): string {
-  const hasCurrent = contexts.includes('current')
-  const hasPeriod = contexts.includes('period')
-  if (hasCurrent && hasPeriod) return 'Current or frozen period'
-  if (hasPeriod) return 'Frozen review period'
-  return 'Current data'
-}
-
 /**
- * Reports workspace (RPT-01): compact, purpose-driven report catalog across Review Reports,
- * Access Reports, SoD Reports, Evidence and Saved Templates. Selecting any report opens the
- * shared configuration dialog; nothing here fetches report datasets eagerly or stores generated files.
+ * Reports workspace (RPT-01 / RPT-04): consolidated report discovery across Review Reports,
+ * Access Reports and SoD Reports alongside Evidence and Saved Templates. Selecting any
+ * interactive tile opens the shared configuration dialog.
  */
 export function ReportsWorkspace() {
   const [selected] = useHistoryValue('reportsView')
@@ -93,7 +94,17 @@ export function ReportsWorkspace() {
     refetch,
   } = useReportAvailability()
   const uiMismatch = useUiVersionMismatch()
-  const view: ReportsView | undefined = selected && pages.includes(selected) ? selected : pages[0]
+  const navTabs = useMemo(() => availableReportsNavigation(pages), [pages])
+  const normalizedSelected: 'catalog' | 'evidence' | 'templates' | undefined =
+    selected === 'evidence' || selected === 'templates'
+      ? selected
+      : selected
+        ? 'catalog'
+        : undefined
+  const view: 'catalog' | 'evidence' | 'templates' | undefined =
+    normalizedSelected && navTabs.some(tab => tab.value === normalizedSelected)
+      ? normalizedSelected
+      : navTabs[0]?.value
   const [search, setSearch] = useState('')
   const [activeDialog, setActiveDialog] = useState<{ report: ReportDefinition; template?: ReportTemplate | null } | null>(null)
 
@@ -110,25 +121,30 @@ export function ReportsWorkspace() {
     [reports],
   )
 
-  const onPage = useMemo(() => {
-    const items = reports.filter(report => report.page === view && report.id !== 'evidence_periods')
+  const catalogReports = useMemo(
+    () => reports.filter(report => report.id !== 'evidence_periods' && (report.page === 'review' || report.page === 'access' || report.page === 'sod')),
+    [reports],
+  )
+
+  const filteredCatalog = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return items
-    return items.filter(r =>
+    if (!q) return catalogReports
+    return catalogReports.filter(r =>
       r.title.toLowerCase().includes(q)
       || r.description.toLowerCase().includes(q)
       || r.formats.some(f => f.toLowerCase().includes(q))
       || r.datasets.some(d => d.label.toLowerCase().includes(q) || d.description.toLowerCase().includes(q)),
     )
-  }, [reports, view, search])
+  }, [catalogReports, search])
 
-  const totalOnPage = useMemo(
-    () => reports.filter(report => report.page === view && report.id !== 'evidence_periods').length,
-    [reports, view],
+  const groupedCategories = useMemo(
+    () => REPORT_CATEGORIES
+      .map(cat => ({ ...cat, items: filteredCatalog.filter(report => report.page === cat.key) }))
+      .filter(cat => cat.items.length > 0),
+    [filteredCatalog],
   )
 
-  const isCatalogTab = view === 'review' || view === 'access' || view === 'sod'
-  const showContextBar = sodEnabled && (view === 'review' || view === 'sod' || view === 'evidence')
+  const showContextBar = sodEnabled && (view === 'catalog' || view === 'evidence')
 
   const disabledExplanation = useMemo(() => {
     const reasons: string[] = []
@@ -156,6 +172,7 @@ export function ReportsWorkspace() {
               Reload application
             </Button>
             <Button disabled={fetching} loading={fetching} onClick={() => void refetch()}>
+              <RefreshCw size={15} aria-hidden="true" />
               Retry
             </Button>
           </Toolbar>
@@ -183,23 +200,21 @@ export function ReportsWorkspace() {
         <>
           <SecondaryNavigation
             label="Report views"
-            items={REPORTS_NAVIGATION
-              .filter(item => pages.includes(item.value))
-              .map(({ value, label, icon }) => ({
-                value,
-                label,
-                icon,
-                href: reportsHref(value),
-                active: view === value,
-                onSelect: () => change({ reportsView: value }),
-              }))}
+            items={navTabs.map(({ value, label, icon }) => ({
+              value,
+              label,
+              icon,
+              href: reportsHref(value),
+              active: view === value,
+              onSelect: () => change({ reportsView: value }),
+            }))}
           />
 
           {showContextBar && <ContextBar />}
 
-          {isCatalogTab && (
+          {view === 'catalog' && (
             <>
-              {totalOnPage > 1 && (
+              {catalogReports.length > 1 && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-[14rem] max-w-sm flex-1">
                     <SearchInput
@@ -211,25 +226,35 @@ export function ReportsWorkspace() {
                     />
                   </div>
                   <span className="ui-description">
-                    {onPage.length} of {totalOnPage} {totalOnPage === 1 ? 'report' : 'reports'}
+                    {filteredCatalog.length} of {catalogReports.length} {catalogReports.length === 1 ? 'report' : 'reports'}
                   </span>
                 </div>
               )}
 
-              {onPage.length === 0 ? (
+              {groupedCategories.length === 0 ? (
                 <EmptyState>
                   {search.trim()
-                    ? `No reports on this tab match "${search.trim()}".`
-                    : 'No reports are currently available in this category for your account, feature settings and loaded data.'}
+                    ? `No reports match "${search.trim()}".`
+                    : 'No reports are currently available for your account, feature settings and loaded data.'}
                 </EmptyState>
               ) : (
-                <div className="reports-catalog-grid" role="list" aria-label="Available reports">
-                  {onPage.map(report => (
-                    <ReportTile
-                      key={report.id}
-                      report={report}
-                      onConfigure={() => setActiveDialog({ report, template: null })}
-                    />
+                <div className="reports-categories" aria-label="Available reports">
+                  {groupedCategories.map(category => (
+                    <section key={category.key} className="reports-category" aria-label={category.title}>
+                      <h2 className="reports-category-heading">
+                        {category.icon}
+                        <span>{category.title}</span>
+                      </h2>
+                      <div className="reports-catalog-grid" role="list" aria-label={category.title}>
+                        {category.items.map(report => (
+                          <ReportTile
+                            key={report.id}
+                            report={report}
+                            onConfigure={() => setActiveDialog({ report, template: null })}
+                          />
+                        ))}
+                      </div>
+                    </section>
                   ))}
                 </div>
               )}
@@ -259,51 +284,31 @@ export function ReportsWorkspace() {
 }
 
 function ReportTile({ report, onConfigure }: { report: ReportDefinition; onConfigure: () => void }) {
+  const supporting = !report.available && report.reason ? report.reason : report.description
   return (
-    <article
-      role="listitem"
-      className="report-tile"
-      data-report-id={report.id}
-      data-unavailable={!report.available ? 'true' : undefined}
-      aria-label={`${report.title} report`}
-    >
-      <div className="report-tile-head">
-        <span className="report-tile-icon"><ReportIcon name={report.icon} /></span>
-        <div className="grid min-w-0 flex-1 gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="report-tile-title">{report.title}</h3>
+    <div role="listitem" className="min-w-0 flex">
+      <button
+        type="button"
+        className="report-tile"
+        data-report-id={report.id}
+        data-unavailable={!report.available ? 'true' : undefined}
+        disabled={!report.available}
+        aria-label={`${report.title} report`}
+        onClick={onConfigure}
+      >
+        <span className="report-tile-top">
+          <span className="report-tile-icon"><ReportIcon name={report.icon} /></span>
+          <ChevronRight size={18} className="report-tile-chevron" aria-hidden="true" />
+        </span>
+        <span className="report-tile-body">
+          <span className="report-tile-title-row">
+            <span className="report-tile-title">{report.title}</span>
             {!report.available && <StatusBadge tone="neutral">Unavailable</StatusBadge>}
-          </div>
-          <p className="report-tile-desc">{report.description}</p>
-        </div>
-      </div>
-
-      <div className="report-tile-meta">
-        {report.formats.map(fmt => (
-          <span key={fmt} className="report-format-pill">{fmt.toUpperCase()}</span>
-        ))}
-        <span className="ui-description">· {contextLabel(report.contexts)}</span>
-        {report.datasets.length > 1 && (
-          <span className="ui-description">· {report.datasets.length} datasets</span>
-        )}
-      </div>
-
-      {!report.available && report.reason && (
-        <p className="ui-description">{report.reason}</p>
-      )}
-
-      <div className="report-tile-actions">
-        <Button
-          variant={report.available ? 'primary' : 'secondary'}
-          size="compact"
-          disabled={!report.available}
-          onClick={onConfigure}
-        >
-          <Settings2 size={15} aria-hidden="true" />
-          Configure &amp; export
-        </Button>
-      </div>
-    </article>
+          </span>
+          {supporting && <span className="report-tile-desc">{supporting}</span>}
+        </span>
+      </button>
+    </div>
   )
 }
 
@@ -361,7 +366,10 @@ function EvidencePage() {
         </DataTable>
       )}
       <Toolbar>
-        <Button onClick={() => change({ reportsView: 'review' })}>Regenerate reports in Review Reports</Button>
+        <Button onClick={() => change({ reportsView: 'catalog' })}>
+          <FileText size={15} aria-hidden="true" />
+          Open Reports
+        </Button>
       </Toolbar>
     </Card>
   )
@@ -493,17 +501,17 @@ function SavedTemplatesPage({
   }
 
   const renderGroup = (title: string, description: string, items: ReportTemplate[]) => (
-    <Card className="grid min-w-0 gap-3" aria-label={title}>
+    <Card className="grid min-w-0 content-start gap-3" aria-label={title}>
       <SectionHeader title={title} icon={<Bookmark size={18} aria-hidden="true" />}>
-        <span className="ui-description">{items.length} {items.length === 1 ? 'template' : 'templates'}</span>
+        <span className="ui-tab-count" aria-label={`${items.length} ${items.length === 1 ? 'template' : 'templates'}`}>{items.length}</span>
       </SectionHeader>
       <p className="ui-description">{description}</p>
       {items.length === 0 ? (
-        <EmptyState>
+        <p className="saved-templates-empty">
           {search.trim()
             ? `No ${title.toLowerCase()} match "${search.trim()}".`
-            : `No ${title.toLowerCase()} saved yet. Open any report and choose "Save as template" to store a reusable configuration.`}
-        </EmptyState>
+            : `No ${title.toLowerCase()} saved yet. Open a report and use "Save as template".`}
+        </p>
       ) : (
         <div className="grid gap-3" role="list" aria-label={title}>
           {items.map(template => {
@@ -586,7 +594,7 @@ function SavedTemplatesPage({
                       </Button>
                       <Button
                         size="compact"
-                        variant="ghost"
+                        variant="destructive"
                         disabled={isBusy}
                         onClick={() => setDeleting(template)}
                       >
@@ -646,7 +654,7 @@ function SavedTemplatesPage({
           </Toolbar>
         </Card>
       ) : (
-        <>
+        <div className="saved-templates-grid" data-single={scopeFilter !== 'all' ? 'true' : undefined}>
           {(scopeFilter === 'all' || scopeFilter === 'personal') &&
             renderGroup(
               'Personal templates',
@@ -659,7 +667,7 @@ function SavedTemplatesPage({
               'Visible to all authorized report users; managed by administrators.',
               shared,
             )}
-        </>
+        </div>
       )}
 
       {renaming && (
@@ -676,6 +684,7 @@ function SavedTemplatesPage({
                 loading={busyId === renaming.id}
                 onClick={() => void handleRenameSubmit()}
               >
+                <Save size={15} aria-hidden="true" />
                 Save changes
               </Button>
             </>

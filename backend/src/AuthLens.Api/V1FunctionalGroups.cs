@@ -73,8 +73,14 @@ public static class V1FunctionalGroups
 
         mapped.MapGet("/options", async (HttpContext http, FunctionalGroupStore store, CancellationToken ct) =>
         {
+            var q = http.Request.Query;
+            if (q["groups"].Count > 50 || q["functional_groups"].Count > 50 || q["managers"].Count > 50)
+                return Detail(422, "Too many filter values.");
             var (snapshot, directory) = await StateAsync(http, ct);
-            return Json(Options(snapshot, directory, await store.ReadAsync(ct)));
+            var sapGroups = q["groups"].OfType<string>().Where(v => v.Length > 0).ToArray();
+            var functionalGroups = q["functional_groups"].OfType<string>().Where(v => v.Length > 0).ToArray();
+            var managers = q["managers"].OfType<string>().Where(v => v.Length > 0).ToArray();
+            return Json(Options(snapshot, directory, await store.ReadAsync(ct), sapGroups, functionalGroups, managers));
         });
 
         mapped.MapGet("/{gid}/members", async (string gid, HttpContext http, FunctionalGroupStore store, string? search, string? status, int? offset, int? limit, CancellationToken ct) =>
@@ -469,41 +475,88 @@ public static class V1FunctionalGroups
         classes.TryGetValue(username.Trim().PyUpper(), out var record) && record["group_ids"]!.AsArray().Count > 0
             ? record["group_ids"]!.AsArray().Select(n => (string)n!).ToList() : ["unassigned"];
 
-    /// <summary>organization.options: Functional Group and manager choices with SAP user counts.</summary>
-    public static JsonObject Options(Snapshot snapshot, EmployeeDirectory? directory, JsonObject data)
+    /// <summary>organization.options: SAP user group, Functional Group and manager choices with authoritative contextual SAP user counts (USR-02).
+    /// When filter parameters are supplied, each dimension is faceted by the other two dimensions (OR within a dimension, AND across dimensions).</summary>
+    public static JsonObject Options(
+        Snapshot snapshot,
+        EmployeeDirectory? directory,
+        JsonObject data,
+        IReadOnlyCollection<string>? sapGroups = null,
+        IReadOnlyCollection<string>? functionalGroups = null,
+        IReadOnlyCollection<string>? managers = null)
     {
+        var wantedSapGroups = (sapGroups ?? []).Where(v => v.Length > 0).ToHashSet(StringComparer.Ordinal);
+        var wantedFunctionalGroups = (functionalGroups ?? []).Where(v => v.Length > 0).ToHashSet(StringComparer.Ordinal);
+        var wantedManagers = (managers ?? []).Where(v => v.Length > 0).Select(EmployeeDirectory.Normalized).ToHashSet(StringComparer.Ordinal);
+
         var classes = FunctionalGroupStore.ClassificationMap(data);
-        var counts = new Dictionary<string, int>();
+        var owners = directory is null ? null : EmployeeDirectory.SapEmailOwners(snapshot.Users.Users.Values);
+
+        var sapCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var allSapGroups = new HashSet<string>(StringComparer.Ordinal);
+        var fgCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var managerCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var allManagerKeys = new HashSet<string>(StringComparer.Ordinal);
+        var managerLabels = new Dictionary<string, string>(StringComparer.Ordinal);
+        var matchingUsers = 0;
+
         foreach (var user in snapshot.Users.Users.Values)
-            foreach (var key in GroupKeys(classes, user.Username)) counts[key] = counts.GetValueOrDefault(key) + 1;
-        var managers = new Dictionary<string, int>();
-        var labels = new Dictionary<string, string>();
-        if (directory is not null)
         {
-            var owners = EmployeeDirectory.SapEmailOwners(snapshot.Users.Users.Values);
-            foreach (var user in snapshot.Users.Users.Values)
+            var userSapGroups = user.Groups.Where(g => g.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+            foreach (var g in userSapGroups) allSapGroups.Add(g);
+
+            var userFgKeys = GroupKeys(classes, user.Username).ToList();
+
+            string? userManagerKey = null;
+            if (directory is not null)
             {
-                var (status, employee) = directory.MatchSapIdentity(user, owners);
-                var key = status == "matched" ? ManagerKey(employee) : "none";
-                managers[key] = managers.GetValueOrDefault(key) + 1;
-                if (key != "none")
+                var (status, employee) = directory.MatchSapIdentity(user, owners!);
+                userManagerKey = status == "matched" ? ManagerKey(employee) : "none";
+                allManagerKeys.Add(userManagerKey);
+                if (userManagerKey != "none")
                 {
                     var manager = (Dictionary<string, object?>)employee!["manager"]!;
-                    labels[key] = (string?)manager["name"] is { Length: > 0 } name ? name : (string?)manager["email"] ?? "";
+                    managerLabels[userManagerKey] = (string?)manager["name"] is { Length: > 0 } name ? name : (string?)manager["email"] ?? "";
                 }
             }
+
+            var matchesSap = wantedSapGroups.Count == 0 || userSapGroups.Any(wantedSapGroups.Contains);
+            var matchesFg = wantedFunctionalGroups.Count == 0 || userFgKeys.Any(wantedFunctionalGroups.Contains);
+            var matchesManager = wantedManagers.Count == 0 || (userManagerKey is not null && wantedManagers.Contains(userManagerKey));
+
+            if (matchesSap && matchesFg && matchesManager) matchingUsers++;
+            if (matchesFg && matchesManager)
+                foreach (var g in userSapGroups) sapCounts[g] = sapCounts.GetValueOrDefault(g) + 1;
+            if (matchesSap && matchesManager)
+                foreach (var key in userFgKeys) fgCounts[key] = fgCounts.GetValueOrDefault(key) + 1;
+            if (directory is not null && userManagerKey is not null && matchesSap && matchesFg)
+                managerCounts[userManagerKey] = managerCounts.GetValueOrDefault(userManagerKey) + 1;
         }
-        var groupOptions = new JsonArray(new JsonObject { ["value"] = "unassigned", ["label"] = "Unassigned", ["count"] = counts.GetValueOrDefault("unassigned") });
+
+        var sapGroupOptions = new JsonArray([.. allSapGroups
+            .Order(StringComparer.Ordinal)
+            .Select(g => (JsonNode)new JsonObject { ["value"] = g, ["label"] = g, ["count"] = sapCounts.GetValueOrDefault(g) })]);
+
+        var groupOptions = new JsonArray(new JsonObject { ["value"] = "unassigned", ["label"] = "Unassigned", ["count"] = fgCounts.GetValueOrDefault("unassigned") });
         foreach (var group in FunctionalGroupStore.ListGroups(data))
         {
             var gid = (string)group["id"]!;
-            if ((string?)group["status"] != "active" && counts.GetValueOrDefault(gid) == 0) continue;
-            groupOptions.Add(new JsonObject { ["value"] = gid, ["label"] = (string)group["name"]! + ((string?)group["status"] == "archived" ? " (archived)" : ""), ["count"] = counts.GetValueOrDefault(gid) });
+            if ((string?)group["status"] != "active" && fgCounts.GetValueOrDefault(gid) == 0 && !wantedFunctionalGroups.Contains(gid)) continue;
+            groupOptions.Add(new JsonObject { ["value"] = gid, ["label"] = (string)group["name"]! + ((string?)group["status"] == "archived" ? " (archived)" : ""), ["count"] = fgCounts.GetValueOrDefault(gid) });
         }
-        var managerOptions = managers.Select(p => new { Value = p.Key, Label = labels.GetValueOrDefault(p.Key, "No manager"), Count = p.Value })
+
+        var managerOptions = allManagerKeys
+            .Select(k => new { Value = k, Label = managerLabels.GetValueOrDefault(k, "No manager"), Count = managerCounts.GetValueOrDefault(k) })
             .OrderBy(o => o.Value == "none").ThenBy(o => Fold(o.Label), StringComparer.Ordinal).ThenBy(o => o.Value, StringComparer.Ordinal)
             .Select(o => (JsonNode)new JsonObject { ["value"] = o.Value, ["label"] = o.Label, ["count"] = o.Count });
-        return new JsonObject { ["functional_groups"] = groupOptions, ["managers"] = new JsonArray([.. managerOptions]) };
+
+        return new JsonObject
+        {
+            ["sap_user_groups"] = sapGroupOptions,
+            ["functional_groups"] = groupOptions,
+            ["managers"] = new JsonArray([.. managerOptions]),
+            ["matching_users"] = matchingUsers,
+        };
     }
 
     /// <summary>organization.selection: a user predicate for the functional_groups and managers filters (OR within, AND between), or null when inactive.</summary>

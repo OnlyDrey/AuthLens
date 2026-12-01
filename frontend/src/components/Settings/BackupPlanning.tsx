@@ -1,12 +1,11 @@
-import {ConfigurableTable} from '@/components/Shared/ConfigurableTable'
 import {useEffect,useState} from 'react'
 import {useQuery,useQueryClient} from '@tanstack/react-query'
-import {Clock,Download,Trash2,Save,ShieldCheck} from 'lucide-react'
+import {Clock,Download,History,Trash2,Save,ShieldCheck} from 'lucide-react'
 import {apiRequest} from '@/api/client'
 import {Button} from '@/components/Shared/Button'
 import {Checkbox,FormField,Input} from '@/components/Shared/Controls'
 import {SettingsSelect} from './Controls'
-import {Card,ErrorState,LoadingState,StatusBadge} from '@/components/Shared/Presentation'
+import {Card,DataTable,ErrorState,LoadingState,StatusBadge} from '@/components/Shared/Presentation'
 import {formatTimestamp} from '@/lib/dateFormat'
 import {TimeInput24} from '@/components/Shared/TimeInput24'
 import {ActionMenu} from '@/components/Shared/ActionMenu'
@@ -44,22 +43,30 @@ export function BackupScheduling(){
  </Card>
 }
 
+const formatBackupStatus = (status: string) => {
+  const clean = status.replace(/_/g, ' ').trim()
+  return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : 'Unknown'
+}
+
 export function BackupHistory({download,disabled}:{download:(id:string)=>Promise<void>;disabled:boolean}){
  const client=useQueryClient(),query=useQuery({queryKey:['backup-history'],queryFn:()=>apiRequest<History>('/api/backups/history'),refetchOnMount:'always'})
  const [busy,setBusy]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState(''),[secret,setSecret]=useState('')
  const [action,setAction]=useState<{kind:'verify'|'delete';id:string}|null>(null)
  const close=()=>{if(!busy){setAction(null);setSecret('');setError('')}}
  const run=async(id:string,work:()=>Promise<void>)=>{setBusy(id);setError('');setMessage('');try{await work()}catch(reason){setError(reason instanceof Error?reason.message:'The archive action failed.')}finally{setBusy('');setSecret('')}}
- return <Card aria-label="Backup history" className="gap-2 p-3"><h3 className="ui-section-title">Backup history</h3>
+ return <section aria-label="Backup history" className="settings-card space-y-3">
+  <div className="flex flex-wrap items-baseline justify-between gap-2">
+   <h3 className="settings-subheading"><History size={18} aria-hidden="true"/>Backup history</h3>
+   {query.data&&<p className="ui-description m-0">{query.data.total||0} archives · {((query.data.storage_bytes||0)/1024/1024).toFixed(1)} MiB · Latest 200 shown</p>}
+  </div>
   {query.isLoading?<LoadingState/>:query.error?<ErrorState error={query.error} onRetry={()=>void query.refetch()}/>:<>
-   <p className="ui-description">{query.data?.total||0} archives · {((query.data?.storage_bytes||0)/1024/1024).toFixed(1)} MiB · Latest 200 shown</p>
-   {!query.data?.items.length?<p className="ui-description">No retained archives. Create a backup from Overview.</p>:<div className="min-w-0 overflow-x-auto"><ConfigurableTable className="data-table"><thead><tr>{['Created','Type','Status','Size','Verification','Actions'].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{query.data.items.map(row=><tr key={row.id}><td className="whitespace-nowrap">{formatTimestamp(row.created_at)}</td><td>{row.origin==='scheduled'?'Automatic':row.origin==='migration'?'Migration':'Manual'}</td><td><StatusBadge tone={row.verified?'success':row.status==='failed'?'error':'neutral'}>{row.status.replace(/_/g,' ')}</StatusBadge></td><td className="whitespace-nowrap">{(row.size/1024/1024).toFixed(1)} MiB</td><td>{row.verified?'Verified':'Unavailable'}</td><td>
+   {!query.data?.items.length?<p className="ui-description">No retained archives. Create a backup from Overview.</p>:<DataTable caption="Backup history" density="compact"><thead><tr><th>Created</th><th>Type</th><th>Status</th><th data-align="end">Size</th><th>Verification</th><th className="col-actions">Actions</th></tr></thead><tbody>{query.data.items.map(row=><tr key={row.id}><td className="whitespace-nowrap">{formatTimestamp(row.created_at)}</td><td>{row.origin==='scheduled'?'Automatic':row.origin==='migration'?'Migration':'Manual'}</td><td><StatusBadge tone={row.verified?'success':row.status==='failed'?'error':'neutral'}>{formatBackupStatus(row.status)}</StatusBadge></td><td data-align="end" className="whitespace-nowrap">{(row.size/1024/1024).toFixed(1)} MiB</td><td><StatusBadge tone={row.verified?'success':'neutral'}>{row.verified?'Verified':'Unavailable'}</StatusBadge></td><td className="col-actions">
     <ActionMenu label={`Actions for backup ${formatTimestamp(row.created_at)}`} disabled={disabled||query.isFetching||!!busy} items={[{id:'download',label:'Download',icon:<Download size={16} aria-hidden="true"/>,disabled:!row.verified},{id:'verify',label:'Verify archive',icon:<ShieldCheck size={16} aria-hidden="true"/>,disabled:!row.verified},{id:'delete',label:'Delete archive',icon:<Trash2 size={16} aria-hidden="true"/>,tone:'destructive',disabled:!['manual','scheduled'].includes(row.origin)||!['ready','failed','cancelled'].includes(row.status)}]} onSelect={kind=>{setError('');setMessage('');if(kind==='download')void run(row.id,()=>download(row.id));else setAction({kind:kind as 'verify'|'delete',id:row.id})}}/>
-   </td></tr>)}</tbody></ConfigurableTable></div>}
-  </>}{message&&<p role="status">{message}</p>}{error&&!action&&<p role="alert">{error}</p>}
-  {action&&<Dialog title={action.kind==='verify'?'Verify backup archive':'Delete backup archive'} size="narrow" onClose={close} footer={<><Button disabled={!!busy} onClick={close}>Cancel</Button><Button variant={action.kind==='delete'?'destructive':'primary'} loading={!!busy} onClick={()=>void run(action.id,async()=>{if(action.kind==='verify'){await apiRequest(`/api/backups/${encodeURIComponent(action.id)}/verify`,'POST',{secret});setMessage('Archive verified. Encryption, file hashes and SQLite integrity passed.')}else{await apiRequest(`/api/backups/${encodeURIComponent(action.id)}/delete`,'POST',{confirm:true});await Promise.all([client.invalidateQueries({queryKey:['backup-history']}),client.invalidateQueries({queryKey:['application-backups']})]);setMessage('Backup archive deleted. Application data and other archives were preserved.')}setAction(null)})}>{action.kind==='verify'?'Verify archive':'Delete archive'}</Button></>}>
+   </td></tr>)}</tbody></DataTable>}
+  </>}{message&&<p role="status" className="text-sm">{message}</p>}{error&&!action&&<p role="alert" className="text-sm text-[var(--error)]">{error}</p>}
+  {action&&<Dialog title={action.kind==='verify'?'Verify backup archive':'Delete backup archive'} size="narrow" onClose={close} footer={<><Button disabled={!!busy} onClick={close}>Cancel</Button><Button variant={action.kind==='delete'?'destructive':'primary'} loading={!!busy} onClick={()=>void run(action.id,async()=>{if(action.kind==='verify'){await apiRequest(`/api/backups/${encodeURIComponent(action.id)}/verify`,'POST',{secret});setMessage('Archive verified. Encryption, file hashes and SQLite integrity passed.')}else{await apiRequest(`/api/backups/${encodeURIComponent(action.id)}/delete`,'POST',{confirm:true});await Promise.all([client.invalidateQueries({queryKey:['backup-history']}),client.invalidateQueries({queryKey:['application-backups']})]);setMessage('Backup archive deleted. Application data and other archives were preserved.')}setAction(null)})}>{action.kind==='verify'?<><ShieldCheck size={16} aria-hidden="true"/>Verify archive</>:<><Trash2 size={16} aria-hidden="true"/>Delete archive</>}</Button></>}>
    {action.kind==='verify'?<><p className="ui-description">Checks this archive without restoring or replacing data.</p><FormField label="Archive passphrase or recovery copy" description="Leave empty to use this host’s protected key."><Input type="password" autoComplete="off" maxLength={1024} value={secret} onChange={event=>setSecret(event.target.value)}/></FormField></>:<p className="ui-description">Permanently delete this archive? This cannot be undone. Application data and other backups are preserved.</p>}
-   {error&&<p role="alert">{error}</p>}
+   {error&&<p role="alert" className="text-sm text-[var(--error)]">{error}</p>}
   </Dialog>}
- </Card>
+ </section>
 }

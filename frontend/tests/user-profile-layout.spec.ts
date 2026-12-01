@@ -21,23 +21,29 @@ async function open(page: Page, width: number, theme = 'light') {
 
 for (const theme of DEFAULT_THEME_ONLY) test(`desktop profile layout ${theme}`, async ({ page }) => {
   const profile = await open(page, 1280, theme)
-  const [identity, account, org, group] = await Promise.all(['SAP Identity', 'Account Status', 'Organization', 'Functional Group'].map(n => profile.getByRole('region', { name: n, exact: true }).boundingBox()))
-  // three equal columns on one row, Functional Group last and full width
+  const groupRegion = page.getByRole('region', { name: 'Functional Group', exact: true })
+  const [identity, account, org, group] = await Promise.all([
+    profile.getByRole('region', { name: 'SAP Identity', exact: true }).boundingBox(),
+    profile.getByRole('region', { name: 'Account Status', exact: true }).boundingBox(),
+    profile.getByRole('region', { name: 'Organization', exact: true }).boundingBox(),
+    groupRegion.boundingBox(),
+  ])
+  // three equal columns on one row inside the primary profile card; Functional Group is a separate sibling card below
   expect(Math.abs(identity!.width - account!.width)).toBeLessThan(2); expect(Math.abs(account!.width - org!.width)).toBeLessThan(2)
   expect(Math.abs(identity!.y - org!.y)).toBeLessThan(2)
-  expect(group!.y).toBeGreaterThan(identity!.y + identity!.height - 2)
+  await expect(profile.getByRole('region', { name: 'Functional Group', exact: true })).toHaveCount(0)
   const box = (await profile.boundingBox())!
-  expect(Math.abs(group!.width - box.width)).toBeLessThan(4)
+  expect(group!.y).toBeGreaterThan(box.y + box.height - 2)
   // Directory match only in the header, not in SAP Identity
   await expect(profile.getByRole('button', { name: /Directory matching details/ })).toHaveCount(1)
   await expect(profile.getByRole('region', { name: 'SAP Identity', exact: true }).getByRole('button', { name: /Directory matching details/ })).toHaveCount(0)
   // fields preserved
   for (const f of ['SAP username', 'SAP user group', 'User type']) await expect(profile.getByRole('region', { name: 'SAP Identity', exact: true }).getByText(f, { exact: true })).toBeVisible()
   for (const f of ['Valid from', 'Valid until', 'SAP account', 'Lock status', 'AD account']) await expect(profile.getByRole('region', { name: 'Account Status', exact: true }).getByText(f, { exact: true })).toBeVisible()
-  const button = group && profile.getByRole('button', { name: 'Assign group' })
+  const button = group && groupRegion.getByRole('button', { name: 'Assign group' })
   await expect(button!.locator('svg.lucide-users-round')).toHaveCount(1)
-  await profile.getByText('About Functional Groups').click()
-  await expect(profile).toContainText('Functional Groups are maintained in AuthLens')
+  await groupRegion.getByRole('button', { name: 'About Functional Groups' }).click()
+  await expect(page.getByText(/Business classification maintained in AuthLens/)).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
@@ -45,7 +51,7 @@ for (const width of [375, 800]) test(`profile stacks without overflow at ${width
   const profile = await open(page, width)
   const identity = (await profile.getByRole('region', { name: 'SAP Identity', exact: true }).boundingBox())!
   const account = (await profile.getByRole('region', { name: 'Account Status', exact: true }).boundingBox())!
-  const group = (await profile.getByRole('region', { name: 'Functional Group', exact: true }).boundingBox())!
+  const group = (await page.getByRole('region', { name: 'Functional Group', exact: true }).boundingBox())!
   if (width < 640) expect(account.y).toBeGreaterThan(identity.y + identity.height - 2)
   expect(group.y).toBeGreaterThan(account.y)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)

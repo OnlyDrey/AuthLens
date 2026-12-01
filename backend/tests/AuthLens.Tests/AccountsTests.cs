@@ -112,6 +112,12 @@ public sealed class AccountsTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await server.Client.GetAsync("/api/server/sources/browse?path=C%3A%5CExports")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await server.Client.GetAsync("/api/server/sources/roots")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await server.Post("/api/server/sources/roots", new { path = @"C:\Exports", approve_folder_access = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await server.Delete("/api/server/sources/roots?path=C%3A%5CExports", new { })).StatusCode);
+        await server.Post("/api/auth/logout");
+        await server.Post("/api/auth/login", new { username = "admin", password = Password });
+        var adminRoots = JsonNode.Parse(await server.Client.GetStringAsync("/api/server/sources/roots"))!.AsObject();
+        Assert.NotNull(adminRoots["host"]);
+        Assert.NotNull(adminRoots["dependencies"]);
     }
 
     [Fact]
@@ -322,7 +328,14 @@ public sealed class AccountsTests : IDisposable
 
     [Theory]
     [InlineData("GET", "/api/roles", "read")]
+    [InlineData("GET", "/api/presentation", "read")]
+    [InlineData("GET", "/api/dashboard", "read")]
+    [InlineData("GET", "/api/runtime", "read")]
+    [InlineData("GET", "/api/application-info", "read")]
     [InlineData("GET", "/api/configuration", "admin")]
+    [InlineData("GET", "/api/data-health", "admin")]
+    [InlineData("GET", "/api/data-sources/history", "admin")]
+    [InlineData("GET", "/api/employees/status", "admin")]
     [InlineData("GET", "/api/auth/users", "accounts")]
     [InlineData("POST", "/api/auth/password", "profile")]
     [InlineData("POST", "/api/configuration", "admin")]
@@ -335,7 +348,7 @@ public sealed class AccountsTests : IDisposable
     [InlineData("POST", "/api/sod/decisions/role", "unknown")]
     [InlineData("GET", "/api/sod/decisions/assignment/history", "read")]
     [InlineData("POST", "/api/storage/lifecycle/rebaseline", "admin")]
-    [InlineData("GET", "/api/data-sources/reports/abc", "read")]
+    [InlineData("GET", "/api/data-sources/reports/abc", "admin")]
     [InlineData("POST", "/api/refresh", "admin")]
     [InlineData("POST", "/api/branding/preview", "unknown")]
     [InlineData("GET", "/api/branding/logo", "read")]
@@ -349,11 +362,12 @@ public sealed class AccountsTests : IDisposable
     [InlineData("PATCH", "/api/roles/x", "unknown")]
     [InlineData("GET", "/api/v1/admin/backups", "admin")]
     [InlineData("GET", "/api/v1/admin/integrity", "admin")]
-    [InlineData("GET", "/api/v1/datasets", "read")]
+    [InlineData("GET", "/api/v1/datasets", "admin")]
+    [InlineData("GET", "/api/v1/jobs/1", "admin")]
     [InlineData("GET", "/api/sod/reports/branding", "read")]
-    [InlineData("GET", "/api/refresh-schedule", "read")]
+    [InlineData("GET", "/api/refresh-schedule", "admin")]
     [InlineData("POST", "/api/refresh-schedule/preview", "admin")]
-    [InlineData("GET", "/api/data-sources/reports/abc/export", "read")]
+    [InlineData("GET", "/api/data-sources/reports/abc/export", "admin")]
     [InlineData("POST", "/api/import/headers", "admin")]
     [InlineData("POST", "/api/import/preview", "admin")]
     [InlineData("POST", "/api/user-import/headers", "admin")]
@@ -432,12 +446,18 @@ public sealed class AccountsTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, (await server.Post("/api/auth/login", new { username = "delete-target", password = Password })).StatusCode);
     }
 
-    private async Task<Server> StartServer()
+    private async Task<Server> StartServer(string? dataDirectory = null, TimeProvider? clock = null)
     {
         var token = HostSettings.NewToken();
+        var dir = dataDirectory ?? Path.Combine(_root, "server-" + Guid.NewGuid().ToString("N"));
         var app = AuthLensHost.Build(new HostSettings
         {
-            DataDirectory = Path.Combine(_root, "server-" + Guid.NewGuid().ToString("N")), Port = 0, AccessToken = token, JsonConsoleLogging = false, Authentication = AuthenticationMode.Accounts,
+            DataDirectory = dir, Port = 0, AccessToken = token, JsonConsoleLogging = false, Authentication = AuthenticationMode.Accounts,
+        }, configure: clock is null ? null : b =>
+        {
+            var store = new AccountStore(AccountStore.For(dir), clock);
+            store.Prepare();
+            b.Services.AddSingleton(store);
         });
         await app.StartAsync();
         var cookies = new CookieContainer();
@@ -517,5 +537,166 @@ public sealed class AccountsTests : IDisposable
         using var form = new HttpRequestMessage(HttpMethod.Post, "/auth/login") { Content = new FormUrlEncodedContent([new("token", server.Token)]) };
         form.Headers.Add("Origin", server.Client.BaseAddress!.GetLeftPart(UriPartial.Authority));
         Assert.Equal(HttpStatusCode.NotFound, (await server.Client.SendAsync(form)).StatusCode); // no shared-token web sign-in in Accounts mode
+    }
+
+    [Fact]
+    public async Task Session_inactivity_configuration_enforces_durations_disabling_security_boundaries_and_audit()
+    {
+        var (store, clock) = NewStore();
+        var admin = await Bootstrap(store);
+        var reviewer = await store.CreateUserAsync(admin, "sec01-rev", "Sec01 Reviewer", "reviewer", Password);
+        var reviewerId = (string)reviewer["id"]!;
+
+        // Default preserves existing behavior: enabled, 30 minutes (1800 s), independent 12 h absolute cap.
+        var initial = await store.ReadInactivityPolicyAsync();
+        Assert.Equal((true, 1800L, 43200L), initial);
+
+        // Non-administrator cannot modify inactivity policy.
+        var (revPrincipal, revToken, _) = await store.LoginAsync("sec01-rev", Password, "rev-browser");
+        Assert.Equal(403, (await Assert.ThrowsAsync<AuthException>(() => store.UpdateInactivityPolicyAsync(revPrincipal, false, 1800))).Status);
+
+        // Unsupported durations refused; all 8 supported durations accepted.
+        foreach (var bad in new long[] { 0, 60, 600, 2700, 172800 })
+            await Assert.ThrowsAsync<AuthException>(() => store.UpdateInactivityPolicyAsync(admin, true, bad));
+        foreach (var supported in AccountStore.SupportedIdleDurations)
+        {
+            var updated = await store.UpdateInactivityPolicyAsync(admin, true, supported);
+            Assert.Equal(supported, updated["idle"]);
+            Assert.Equal(true, updated["idle_enabled"]);
+            Assert.Equal(43200L, updated["absolute"]); // independent absolute lifetime never weakened
+        }
+
+        // Tighten live to 5 minutes (300 s): takes effect immediately without restart.
+        await store.UpdateInactivityPolicyAsync(admin, true, 300);
+        var (_, shortToken, _) = await store.LoginAsync("sec01-rev", Password, "short-browser");
+        // Passive polling does not renew inactivity; active read does.
+        clock.Advance(TimeSpan.FromSeconds(200));
+        await store.SessionAsync(shortToken, touch: false);
+        clock.Advance(TimeSpan.FromSeconds(105));
+        Assert.Equal(401, (await Assert.ThrowsAsync<AuthException>(() => store.SessionAsync(shortToken, touch: false))).Status);
+
+        // Genuine user activity renews the 5-minute window.
+        var (_, activeToken, _) = await store.LoginAsync("sec01-rev", Password, "active-browser");
+        clock.Advance(TimeSpan.FromSeconds(200));
+        await store.SessionAsync(activeToken, touch: true);
+        clock.Advance(TimeSpan.FromSeconds(200));
+        await store.SessionAsync(activeToken, touch: false); // 400s total, 200s since activity -> still valid
+
+        // Disable inactivity timeout while retaining 5-minute (300 s) duration (using a fresh active admin session).
+        var (adminActive, _, _) = await store.LoginAsync("admin", Password, "admin-active");
+        await store.UpdateInactivityPolicyAsync(adminActive, false, 300);
+        var timingDisabled = await store.SessionTimingAsync(await store.SessionAsync(activeToken, touch: false));
+        Assert.Equal(false, timingDisabled["idle_enabled"]);
+        Assert.Null(timingDisabled["idle_expires_at"]);
+        Assert.Equal("absolute", timingDisabled["reason"]);
+
+        // Session stays valid well past the retained 5-minute and 30-minute windows without activity.
+        clock.Advance(TimeSpan.FromHours(2));
+        await store.SessionAsync(activeToken, touch: false);
+
+        // Security boundary 1: explicit logout still ends session immediately.
+        var (logoutPrincipal, logoutToken, _) = await store.LoginAsync("sec01-rev", Password, "logout-browser");
+        await store.LogoutAsync(logoutPrincipal);
+        Assert.Equal(401, (await Assert.ThrowsAsync<AuthException>(() => store.SessionAsync(logoutToken))).Status);
+
+        // Security boundary 2: admin session revocation still ends sessions immediately.
+        var (_, revokedToken, _) = await store.LoginAsync("sec01-rev", Password, "revoke-browser");
+        await store.RevokeAsync(adminActive, reviewerId);
+        Assert.Equal(401, (await Assert.ThrowsAsync<AuthException>(() => store.SessionAsync(revokedToken))).Status);
+        Assert.Equal(401, (await Assert.ThrowsAsync<AuthException>(() => store.SessionAsync(activeToken))).Status);
+
+        // Security boundary 3: independent absolute session lifetime (12h) still expires sessions even when inactivity timeout is disabled.
+        var (_, absToken, _) = await store.LoginAsync("sec01-rev", Password, "abs-browser");
+        clock.Advance(TimeSpan.FromHours(11));
+        await store.SessionAsync(absToken, touch: false); // still valid at 11h
+        clock.Advance(TimeSpan.FromHours(1).Add(TimeSpan.FromSeconds(5)));
+        Assert.Equal(401, (await Assert.ThrowsAsync<AuthException>(() => store.SessionAsync(absToken))).Status);
+
+        // Security boundary 4: account disablement still terminates sessions and blocks sign-in.
+        var (admin2, _, _) = await store.LoginAsync("admin", Password, "admin-browser");
+        var (_, disabledUserToken, _) = await store.LoginAsync("sec01-rev", Password, "disable-browser");
+        await store.UpdateUserAsync(admin2, reviewerId, 0, "reviewer", false, "Sec01 Reviewer");
+        Assert.Equal(401, (await Assert.ThrowsAsync<AuthException>(() => store.SessionAsync(disabledUserToken))).Status);
+        Assert.Equal(401, (await Assert.ThrowsAsync<AuthException>(() => store.LoginAsync("sec01-rev", Password, "disable-browser"))).Status);
+
+        // Security audit records inactivity policy changes.
+        var audit = await store.AuditAsync(admin2, 50);
+        Assert.Contains(audit, e => (string)e["operation"]! == "policy.session_inactivity_update" && e["after_value"]?.ToString()?.Contains("\"idle_enabled\":false") == true);
+        _ = revToken;
+    }
+
+    [Fact]
+    public async Task Session_inactivity_http_persists_across_restart_enforces_admin_and_audits()
+    {
+        var dir = Path.Combine(_root, "sec01-http-" + Guid.NewGuid().ToString("N"));
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using (var server = await StartServer(dir, clock))
+        {
+            var admin = await Bootstrap(server.Store);
+            await server.Store.CreateUserAsync(admin, "reviewer", "Reviewer", "reviewer", Password);
+            Assert.Equal(HttpStatusCode.OK, (await server.Post("/api/auth/login", new { username = "admin", password = Password })).StatusCode);
+
+            // Default configuration exposes enabled=true, timeout_minutes=30.
+            var cfg = JsonNode.Parse(await server.Client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
+            Assert.True((bool)cfg["session_inactivity"]!["enabled"]!);
+            Assert.Equal(30, (int)cfg["session_inactivity"]!["timeout_minutes"]!);
+
+            // Invalid duration rejected with 422.
+            var invalid = cfg.DeepClone().AsObject();
+            invalid["session_inactivity"] = new JsonObject { ["enabled"] = true, ["timeout_minutes"] = 45 };
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await server.Post("/api/configuration", invalid)).StatusCode);
+
+            // Save 5-minute timeout via existing Apply settings endpoint (POST /api/configuration).
+            cfg["session_inactivity"] = new JsonObject { ["enabled"] = true, ["timeout_minutes"] = 5 };
+            var saved = await server.Post("/api/configuration", cfg);
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+            var savedSettings = JsonNode.Parse(await saved.Content.ReadAsStringAsync())!["settings"]!.AsObject();
+            Assert.Equal(5, (int)savedSettings["session_inactivity"]!["timeout_minutes"]!);
+
+            // Live timing immediately reflects 300s without restart.
+            using (var passive = new HttpRequestMessage(HttpMethod.Get, "/api/auth/session"))
+            {
+                passive.Headers.Add(V1Auth.ActivityHeader, "passive");
+                var timing = JsonNode.Parse(await (await server.Client.SendAsync(passive)).Content.ReadAsStringAsync())!;
+                Assert.True((bool)timing["idle_enabled"]!);
+                Assert.Equal(300L, (long)timing["idle_seconds"]!);
+            }
+
+            // Disable inactivity timeout while retaining 5 minutes.
+            savedSettings["session_inactivity"] = new JsonObject { ["enabled"] = false, ["timeout_minutes"] = 5 };
+            Assert.Equal(HttpStatusCode.OK, (await server.Post("/api/configuration", savedSettings)).StatusCode);
+
+            // Session survives 45 minutes of inactivity when disabled, and audit records the change.
+            clock.Advance(TimeSpan.FromMinutes(45));
+            using (var passive = new HttpRequestMessage(HttpMethod.Get, "/api/auth/session"))
+            {
+                passive.Headers.Add(V1Auth.ActivityHeader, "passive");
+                var resp = await server.Client.SendAsync(passive);
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                var timing = JsonNode.Parse(await resp.Content.ReadAsStringAsync())!;
+                Assert.False((bool)timing["idle_enabled"]!);
+                Assert.Null(timing["idle_expires_at"]);
+                Assert.Equal("absolute", (string)timing["reason"]!);
+            }
+            var audit = JsonNode.Parse(await server.Client.GetStringAsync("/api/auth/audit"))!["items"]!.AsArray();
+            Assert.Contains(audit, item => (string)item!["operation"]! == "policy.session_inactivity_update");
+
+            // Reviewer cannot read or update session inactivity configuration.
+            await server.Post("/api/auth/logout");
+            Assert.Equal(HttpStatusCode.OK, (await server.Post("/api/auth/login", new { username = "reviewer", password = Password })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await server.Post("/api/configuration", savedSettings)).StatusCode);
+        }
+
+        // Restart server on the same data directory: disabled state and retained 5-minute duration persist.
+        await using (var restarted = await StartServer(dir, clock))
+        {
+            Assert.Equal(HttpStatusCode.OK, (await restarted.Post("/api/auth/login", new { username = "admin", password = Password })).StatusCode);
+            var cfg = JsonNode.Parse(await restarted.Client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
+            Assert.False((bool)cfg["session_inactivity"]!["enabled"]!);
+            Assert.Equal(5, (int)cfg["session_inactivity"]!["timeout_minutes"]!);
+            var timing = JsonNode.Parse(await restarted.Client.GetStringAsync("/api/auth/session"))!;
+            Assert.False((bool)timing["idle_enabled"]!);
+            Assert.Equal(300L, (long)timing["idle_seconds"]!);
+        }
     }
 }

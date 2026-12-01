@@ -105,7 +105,7 @@ public static class V1Compatibility
             provider = settings.Mode == HostMode.Desktop ? "desktop" : "shared-token", setup_required = false,
         }));
         api.MapGet("/configuration", Configuration);
-        api.MapGet("/presentation", Configuration);
+        api.MapGet("/presentation", Presentation);
         // registry_list(overrides): effective entries with the saved overrides, plus the canonical defaults the Settings editor needs.
         api.MapGet("/registry/modules", async (V1Settings store, CancellationToken ct) =>
         {
@@ -208,16 +208,72 @@ public static class V1Compatibility
 
     private static IResult Unprocessable(string message) => Results.Json(new { detail = message }, statusCode: 422);
 
-    private static async Task<IResult> Configuration(V1Settings store, IDbContextFactory<AuthLensDb> factory, CancellationToken ct) =>
-        Results.Content((await ConfigurationResponse(store, factory, ct)).ToJsonString(), "application/json");
+    private static async Task<IResult> Configuration(HttpContext http, V1Settings store, IDbContextFactory<AuthLensDb> factory, CancellationToken ct) =>
+        Results.Content((await ConfigurationResponse(store, factory, ct, http.RequestServices.GetService<AuthLens.Application.Accounts.AccountStore>())).ToJsonString(), "application/json");
 
-    public static async Task<JsonObject> ConfigurationResponse(V1Settings store, IDbContextFactory<AuthLensDb> factory, CancellationToken ct)
+    /// <summary>RC-BUG-11: safe non-administrative runtime and presentation contract for authenticated non-administrators (and shared initialization).
+    /// Exposes only branding/theming, module presentation, enabled feature flags, and authoritative has_usable_data for Dashboard-default startup;
+    /// never exposes filesystem/UNC paths, import profiles, source modes, refresh schedules, lifecycle history, or admin policies.</summary>
+    private static async Task<IResult> Presentation(V1Settings store, IDbContextFactory<AuthLensDb> factory, CancellationToken ct) =>
+        Results.Content((await PresentationResponse(store, factory, ct)).ToJsonString(), "application/json");
+
+    private static bool ComputeHasUsableData(ActiveIds ids, JsonObject settings)
+    {
+        var features = settings["features"] as JsonObject;
+        var mappingEnabled = (bool?)features?["user_role_mapping"] ?? true;
+        var employeesEnabled = (bool?)features?["employee_directory"] ?? false;
+        var sodEnabled = (bool?)features?["sod"] ?? false;
+        return ids.Roles is not null
+            || (mappingEnabled && ids.Users is not null)
+            || (employeesEnabled && ids.Employees is not null)
+            || (sodEnabled && ids.Sod is not null);
+    }
+
+    public static async Task<JsonObject> PresentationResponse(V1Settings store, IDbContextFactory<AuthLensDb> factory, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         var ids = await SnapshotService.ActiveAsync(db, ct);
+        var settings = await store.GetAsync(ct);
+        var safeSettings = new JsonObject
+        {
+            ["schema_version"] = settings["schema_version"]?.DeepClone(),
+            ["revision"] = settings["revision"]?.DeepClone(),
+            ["organization"] = settings["organization"]?.DeepClone(),
+            ["theme"] = settings["theme"]?.DeepClone(),
+            ["theme_colors"] = settings["theme_colors"]?.DeepClone(),
+            ["logo_id"] = settings["logo_id"]?.DeepClone(),
+            ["module_overrides"] = settings["module_overrides"]?.DeepClone(),
+            ["features"] = settings["features"]?.DeepClone(),
+        };
         return new JsonObject
         {
-            ["settings"] = await store.GetAsync(ct),
+            ["settings"] = safeSettings,
+            ["has_usable_data"] = ComputeHasUsableData(ids, settings),
+            ["notice"] = null,
+            ["error"] = null, ["loading"] = false, ["progress"] = null, ["analysis"] = new JsonObject(),
+            ["data_revision"] = V1Access.Revision(ids), ["instance_id"] = Boot,
+        };
+    }
+
+    public static async Task<JsonObject> ConfigurationResponse(V1Settings store, IDbContextFactory<AuthLensDb> factory, CancellationToken ct, AuthLens.Application.Accounts.AccountStore? accounts = null)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var ids = await SnapshotService.ActiveAsync(db, ct);
+        var settings = await store.GetAsync(ct);
+        if (accounts is not null)
+        {
+            var (enabled, idleSeconds, _) = await accounts.ReadInactivityPolicyAsync();
+            settings["session_inactivity"] = new JsonObject { ["enabled"] = enabled, ["timeout_minutes"] = (int)(idleSeconds / 60) };
+        }
+        else if (!settings.ContainsKey("session_inactivity"))
+        {
+            settings["session_inactivity"] = V1Settings.DefaultSessionInactivity();
+        }
+        var hasUsableData = ComputeHasUsableData(ids, settings);
+        return new JsonObject
+        {
+            ["settings"] = settings,
+            ["has_usable_data"] = hasUsableData,
             ["notice"] = null,
             ["error"] = null, ["loading"] = false, ["progress"] = null, ["analysis"] = new JsonObject(),
             ["data_revision"] = V1Access.Revision(ids), ["instance_id"] = Boot,

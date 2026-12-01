@@ -9,7 +9,7 @@ import { FilterChip } from '@/components/Shared/FilterChip'
 import { Button, IconButton } from '@/components/Shared/Button'
 import { SAPUserSelector } from '@/components/Shared/SAPUserSelector'
 import { FIELD } from '@/lib/fieldLabels'
-import {OrganizationFilter} from '@/components/Shared/OrganizationFilter'
+import { fetchOrganizationOptions, type OrganizationOption } from '@/api/functionalGroups'
 import { RoleIdentifier } from '@/components/Shared/RoleIdentifier'
 import { RoleModuleBadge } from '@/components/Shared/RoleModuleBadge'
 import { RoleEntry } from '@/components/Shared/RoleEntry'
@@ -25,7 +25,7 @@ import {
 } from '@/components/Shared/Presentation'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftRight, Download, ArrowUpRight } from 'lucide-react'
+import { ArrowLeftRight, Download, ArrowUpRight, Eraser } from 'lucide-react'
 import { apiRequest } from '@/api/client'
 import {
   accessQuery,
@@ -245,20 +245,29 @@ export function UserComparison({
   const [functionalGroups, setFunctionalGroups] = useState<string[]>([])
   const [managers, setManagers] = useState<string[]>([])
   const [rememberedUsers, setRememberedUsers] = useState<Record<string, UserRow>>({})
-  const selectionPool = useQuery({
-    queryKey: ['compare-users', '', sapUserGroups, functionalGroups, managers],
+  const facetedOptions = useQuery({
+    queryKey: ['functional-group-options', 'compare', sapUserGroups, functionalGroups, managers],
     queryFn: () =>
-      accessQuery<Page<UserRow>>('users', {
-        search: '',
+      fetchOrganizationOptions({
         groups: sapUserGroups,
         functional_groups: functionalGroups,
         managers,
-        limit: 25,
       }),
     staleTime: 15_000,
+    placeholderData: (previous) => previous,
   })
-  const sapUserGroupOptions = selectionPool.data?.groups ?? []
+  const filterFaceted = (items: OrganizationOption[], selected: string[]) =>
+    items.filter((item) => item.count > 0 || selected.includes(item.value))
+  const sapUserGroupItems = filterFaceted(facetedOptions.data?.sap_user_groups ?? [], sapUserGroups)
+  const functionalGroupItems = filterFaceted(facetedOptions.data?.functional_groups ?? [], functionalGroups)
+  const managerItems = filterFaceted(facetedOptions.data?.managers ?? [], managers)
+  const formatOptionLabel = (items: OrganizationOption[]) => (value: string) => {
+    const item = items.find((entry) => entry.value === value)
+    return item ? `${item.label} (${item.count})` : value
+  }
   const hasSelectionFilters = sapUserGroups.length > 0 || functionalGroups.length > 0 || managers.length > 0
+  const matchingUsersCount = facetedOptions.data?.matching_users
+  const hasConflictingSelection = hasSelectionFilters && typeof matchingUsersCount === 'number' && matchingUsersCount === 0
   const clearSelectionFilters = () => {
     setSapUserGroups([])
     setFunctionalGroups([])
@@ -423,34 +432,58 @@ export function UserComparison({
               <MultiSelectFilter
                 label={FIELD.sapUserGroup}
                 values={sapUserGroups}
-                options={sapUserGroupOptions}
+                options={sapUserGroupItems.map((item) => item.value)}
+                optionLabel={formatOptionLabel(sapUserGroupItems)}
                 onChange={setSapUserGroups}
                 maxSelected={50}
-                loading={selectionPool.isFetching && !selectionPool.data}
-                placeholder={sapUserGroupOptions.length ? 'All groups · type to search' : 'No SAP user groups available'}
+                loading={facetedOptions.isFetching && !facetedOptions.data}
+                placeholder={sapUserGroupItems.length ? 'All groups · type to search' : 'No matching SAP user groups'}
               />
             </FormField>
             <FormField label={FIELD.functionalGroup}>
-              <OrganizationFilter kind="functional_group" values={functionalGroups} onChange={setFunctionalGroups} hideEmptyNote />
+              <MultiSelectFilter
+                label={FIELD.functionalGroup}
+                values={functionalGroups}
+                options={functionalGroupItems.map((item) => item.value)}
+                optionLabel={formatOptionLabel(functionalGroupItems)}
+                onChange={setFunctionalGroups}
+                maxSelected={50}
+                loading={facetedOptions.isFetching && !facetedOptions.data}
+                placeholder={functionalGroupItems.length ? 'All Functional Groups' : 'No matching Functional Groups'}
+              />
             </FormField>
             <FormField label={FIELD.manager}>
-              <OrganizationFilter kind="manager" values={managers} onChange={setManagers} hideEmptyNote />
+              <MultiSelectFilter
+                label={FIELD.manager}
+                values={managers}
+                options={managerItems.map((item) => item.value)}
+                optionLabel={formatOptionLabel(managerItems)}
+                onChange={setManagers}
+                maxSelected={50}
+                loading={facetedOptions.isFetching && !facetedOptions.data}
+                placeholder={managerItems.length ? 'All managers' : 'No manager mappings available'}
+              />
             </FormField>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="ui-description">
-              Narrows user-selection choices only (filters combine with AND). The two explicitly selected accounts and their complete comparison and exports remain unchanged.
+              Narrows User A and User B selection choices only (OR within each selector, AND across selectors). Selected accounts and their comparison and exports remain unchanged.
             </p>
             {hasSelectionFilters && (
               <Button size="compact" variant="ghost" onClick={clearSelectionFilters}>
+                <Eraser size={14} aria-hidden="true" />
                 Clear selection filters
               </Button>
             )}
           </div>
-          {hasSelectionFilters && selectionPool.data && !selectionPool.isFetching && selectionPool.data.total === 0 && (
-            <p className="ui-description" role="status">
-              No SAP users match the active selection filters. Selected accounts remain unchanged.
-            </p>
+          {hasConflictingSelection && !facetedOptions.isFetching && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--warning)] bg-[color-mix(in_srgb,var(--warning)_10%,var(--surface))] px-3 py-2 text-sm" role="status">
+              <span>No SAP users match the combined selection filters. Existing selections are preserved — remove a filter or clear selection filters to restore matching candidates.</span>
+              <Button size="compact" onClick={clearSelectionFilters}>
+                <Eraser size={14} aria-hidden="true" />
+                Clear selection filters
+              </Button>
+            </div>
           )}
         </div>
         {[

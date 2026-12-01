@@ -1,5 +1,17 @@
 import type {Configuration} from '@/api/configuration'
 import type {CSVSource} from '@/api/sources'
+
+/** Key-order-independent structural equality for Settings draft vs saved configuration (prevents false dirty state after TanStack Query structuralSharing or preset key reordering). */
+export function settingsEqual(a: unknown, b: unknown): boolean {
+ if(Object.is(a,b))return true
+ if(typeof a!=='object'||typeof b!=='object'||a===null||b===null)return false
+ if(Array.isArray(a)!==Array.isArray(b))return false
+ if(Array.isArray(a)&&Array.isArray(b))return a.length===b.length&&a.every((item,index)=>settingsEqual(item,b[index]))
+ const keysA=Object.keys(a as Record<string,unknown>),keysB=Object.keys(b as Record<string,unknown>)
+ if(keysA.length!==keysB.length)return false
+ return keysA.every(key=>Object.prototype.hasOwnProperty.call(b,key)&&settingsEqual((a as Record<string,unknown>)[key],(b as Record<string,unknown>)[key]))
+}
+
 /** Only selected-source fields are adopted. Other unsaved Settings edits survive. */
 export function rebaseSourceDraft(draft:Configuration,saved:Configuration,source:CSVSource):Configuration {
  // Keep the saved key order (the server sorts keys): Settings compares draft and saved as JSON text, so a reordered object would read as an

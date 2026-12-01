@@ -3,7 +3,7 @@ BeforeAll {
         Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 }
 
-Describe 'Compiled Inno installer isolation' {
+Describe 'Compiled Inno installer isolation' -Tag 'NativeAcceptance' {
     It 'compiles <Mode> <Version> with only its own validation and transaction arguments' -ForEach @(
         @{Mode='Desktop';Version='2.0.0-alpha.1';Numeric='2.0.0.1'},@{Mode='Server';Version='2.0.0-alpha.1';Numeric='2.0.0.1'},
         @{Mode='Desktop';Version='2.0.0';Numeric='2.0.0.0'},@{Mode='Server';Version='2.0.0';Numeric='2.0.0.0'}) {

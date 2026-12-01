@@ -43,11 +43,30 @@ public static partial class V1DataSources
             catch (Exception error) when (error is DirectoryNotFoundException or FileNotFoundException) { return Results.Json(new { detail = "The folder does not exist or is not reachable from the AuthLens server.", category = "missing" }, statusCode: 404); }
             catch (Exception error) when (error is IOException or System.Net.Sockets.SocketException) { return Results.Json(new { detail = "The network location is unavailable from the AuthLens server.", category = "network_unavailable" }, statusCode: 503); }
         });
-        api.MapGet("/server/sources/roots", (HttpContext http, HostSettings host) =>
+        api.MapGet("/server/sources/roots", async (HttpContext http, HostSettings host, V1Settings store, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
             if (host.Mode != HostMode.Server) return Detail(404, "Approved folders apply to Server installations.");
-            try { return Results.Ok(new { approved = ServerSourceAuthorization.Roots(host), operator_roots = host.SourceRoots, max = ServerSourceAuthorization.MaxRoots }); }
+            try
+            {
+                var approved = ServerSourceAuthorization.Roots(host);
+                var settings = await store.GetAsync(ct);
+                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                var configured = PathField.Select(pair => (source: pair.Key, name: Names[pair.Key], path: ((string?)settings[pair.Value] ?? "").Trim()))
+                    .Where(item => item.path.Length > 0)
+                    .Select(item => { try { return (item.source, item.name, item.path, full: ServerSourcePolicy.Canonical(item.path)); } catch (SourcePolicyException) { return (item.source, item.name, item.path, full: ""); } })
+                    .Where(item => item.full.Length > 0).ToArray();
+                var dependencies = new Dictionary<string, object[]>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+                foreach (var root in approved.Concat(host.SourceRoots).Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
+                {
+                    var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
+                    dependencies[root] = configured
+                        .Where(item => item.full.StartsWith(normalizedRoot, comparison))
+                        .Select(item => (object)new { item.source, item.name, item.path })
+                        .ToArray();
+                }
+                return Results.Ok(new { host = Environment.MachineName, approved, operator_roots = host.SourceRoots, dependencies, max = ServerSourceAuthorization.MaxRoots });
+            }
             catch (SourcePolicyException) { return Detail(409, "The protected source authority could not be read; nothing is approved until the server operator reviews it."); }
         });
         api.MapPost("/server/sources/roots", async (HttpContext http, HostSettings host, CancellationToken ct) =>

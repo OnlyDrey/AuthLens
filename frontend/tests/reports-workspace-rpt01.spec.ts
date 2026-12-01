@@ -6,48 +6,42 @@ let directory: string
 test.beforeEach(async ({ request }) => { directory = await seedGovernance(request) })
 test.afterEach(async ({ request }) => { await cleanup(request, directory) })
 
-test('Reports catalog enforces the approved 5 tabs, 7 reports, format pills and excludes contextual exports', async ({ page }) => {
+test('Reports catalog consolidates 3 tabs, 3 categories, 7 interactive tiles and excludes contextual exports', async ({ page }) => {
   await openSod(page, 'Reports')
-  await expect(page).toHaveURL(/#\/reports\/review$/)
+  await expect(page).toHaveURL(/#\/reports$/)
   const views = page.getByRole('navigation', { name: 'Report views', exact: true })
   await expect(views.getByRole('link')).toHaveText([
-    'Review Reports',
-    'Access Reports',
-    'SoD Reports',
+    'Reports',
     'Evidence',
     'Saved Templates',
   ])
 
-  // Review Reports: Formal Access Review (PDF, DOCX) and Access Remediation (CSV, XLSX, PDF, DOCX)
-  const list = page.getByRole('list', { name: 'Available reports', exact: true })
-  await expect(list.getByRole('listitem')).toHaveCount(2)
-  await expect(list.getByRole('listitem', { name: 'Formal Access Review report', exact: true })).toContainText('PDF')
-  await expect(list.getByRole('listitem', { name: 'Formal Access Review report', exact: true })).toContainText('DOCX')
-  await expect(list.getByRole('listitem', { name: 'Access Remediation report', exact: true })).toContainText('XLSX')
-  await expect(list.getByRole('listitem', { name: 'Work Queue report' })).toHaveCount(0)
-  await expect(list.getByRole('listitem', { name: 'Account Review report' })).toHaveCount(0)
+  // Single Reports tab shows 3 clearly separated category headings with all 7 approved reports as clickable tiles
+  const reviewRegion = page.getByRole('region', { name: 'Review Reports', exact: true })
+  await expect(reviewRegion.getByRole('button')).toHaveCount(2)
+  await expect(reviewRegion.getByRole('button', { name: /Formal Access Review/ })).toBeVisible()
+  await expect(reviewRegion.getByRole('button', { name: /Access Remediation/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Work Queue/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Account Review/ })).toHaveCount(0)
 
-  // Local catalog search filters without network noise
-  await page.getByRole('searchbox', { name: 'Find a report', exact: true }).fill('Remediation')
-  await expect(list.getByRole('listitem')).toHaveCount(1)
+  const accessRegion = page.getByRole('region', { name: 'Access Reports', exact: true })
+  await expect(accessRegion.getByRole('button')).toHaveCount(2)
+  await expect(accessRegion.getByRole('button', { name: /User Access Profile/ })).toBeVisible()
+  await expect(accessRegion.getByRole('button', { name: /Release Access/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Compare Users/ })).toHaveCount(0)
+
+  const sodRegion = page.getByRole('region', { name: 'SoD Reports', exact: true })
+  await expect(sodRegion.getByRole('button')).toHaveCount(3)
+  await expect(sodRegion.getByRole('button', { name: /SoD Matrix/ })).toBeVisible()
+  await expect(sodRegion.getByRole('button', { name: /SoD Analysis/ })).toBeVisible()
+  await expect(sodRegion.getByRole('button', { name: /SoD Risk Summary/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /SoD Ruleset/ })).toHaveCount(0)
+
+  // Local catalog search filters across all categories without network noise
+  await page.getByRole('searchbox', { name: 'Find a report', exact: true }).fill('Access Remediation')
+  await expect(page.locator('.report-tile')).toHaveCount(1)
   await page.getByRole('button', { name: 'Clear Find a report', exact: true }).click()
-  await expect(list.getByRole('listitem')).toHaveCount(2)
-
-  // Access Reports: User Access Profile and Release Access only
-  await views.getByRole('link', { name: 'Access Reports', exact: true }).click()
-  await expect(list.getByRole('listitem')).toHaveCount(2)
-  await expect(list.getByRole('listitem', { name: 'User Access Profile report', exact: true })).toContainText('DOCX')
-  await expect(list.getByRole('listitem', { name: 'Release Access report', exact: true })).toContainText('XLSX')
-  await expect(list.getByRole('listitem', { name: 'Compare Users report' })).toHaveCount(0)
-
-  // SoD Reports: SoD Matrix, SoD Analysis, SoD Risk Summary only
-  await views.getByRole('link', { name: 'SoD Reports', exact: true }).click()
-  await expect(list.getByRole('listitem')).toHaveCount(3)
-  const riskSummaryTile = list.getByRole('listitem', { name: 'SoD Risk Summary report', exact: true })
-  await expect(riskSummaryTile).toContainText('XLSX')
-  await expect(riskSummaryTile).toContainText('PDF')
-  await expect(riskSummaryTile).toContainText('DOCX')
-  await expect(list.getByRole('listitem', { name: 'SoD Ruleset report' })).toHaveCount(0)
+  await expect(page.locator('.report-tile')).toHaveCount(7)
 
   // Evidence tab remains intact
   await views.getByRole('link', { name: 'Evidence', exact: true }).click()
@@ -56,25 +50,21 @@ test('Reports catalog enforces the approved 5 tabs, 7 reports, format pills and 
 
 test('SoD Matrix heatmap, SoD Analysis and SoD Risk Summary preview and export approved formats', async ({ page }) => {
   await openSod(page, 'Reports')
-  await page.getByRole('navigation', { name: 'Report views', exact: true })
-    .getByRole('link', { name: 'SoD Reports', exact: true }).click()
   await bridge(page)
 
-  // SoD Matrix -> Group Heatmap (XLSX) includes distinct Users, Risks, Activities & Distinct totals
-  await page.getByRole('listitem', { name: 'SoD Matrix report', exact: true })
-    .getByRole('button', { name: 'Configure & export', exact: true }).click()
+  // SoD Matrix -> Group Heatmap (XLSX) includes mode-specific summary columns & Totals
+  await page.getByRole('button', { name: 'SoD Matrix report', exact: true }).click()
   let dialog = page.getByRole('dialog', { name: 'SoD Matrix', exact: true })
   await dialog.getByLabel('Report dataset', { exact: true }).selectOption('group_heatmap')
   await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
-  await expect(dialog.getByRole('region', { name: 'Report preview', exact: true })).toContainText('Distinct totals')
+  await expect(dialog.getByRole('region', { name: 'Report preview', exact: true })).toContainText('Totals')
   await dialog.getByRole('group', { name: 'Export format', exact: true }).getByRole('button', { name: 'XLSX', exact: true }).click()
   await dialog.getByRole('button', { name: 'Export XLSX', exact: true }).click()
   await expect.poll(() => page.evaluate(() => (window as any).__saved?.name)).toMatch(/^authlens-sod-group-risk-heatmap-.*\.xlsx$/)
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 
   // SoD Risk Summary: XLSX, PDF, DOCX only (no CSV)
-  await page.getByRole('listitem', { name: 'SoD Risk Summary report', exact: true })
-    .getByRole('button', { name: 'Configure & export', exact: true }).click()
+  await page.getByRole('button', { name: 'SoD Risk Summary report', exact: true }).click()
   dialog = page.getByRole('dialog', { name: 'SoD Risk Summary', exact: true })
   const fmtGroup = dialog.getByRole('group', { name: 'Export format', exact: true })
   await expect(fmtGroup.getByRole('button')).toHaveText(['XLSX', 'PDF', 'DOCX'])
@@ -99,11 +89,9 @@ test('Report dialog inherits operational workspace filters without mutating them
   await groupButton.click()
   await expect(page.getByRole('button', { name: `Remove SAP user group ${groupName}`, exact: true })).toBeVisible()
 
-  // Navigate to Reports > SoD Reports > SoD Matrix and confirm the operational filter is inherited
+  // Navigate to Reports > SoD Matrix and confirm the operational filter is inherited
   await mainNavigation(page).getByRole('link', { name: 'Reports', exact: true }).click()
-  await page.getByRole('navigation', { name: 'Report views', exact: true }).getByRole('link', { name: 'SoD Reports', exact: true }).click()
-  await page.getByRole('listitem', { name: 'SoD Matrix report', exact: true })
-    .getByRole('button', { name: 'Configure & export', exact: true }).click()
+  await page.getByRole('button', { name: 'SoD Matrix report', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'SoD Matrix', exact: true })
   await expect(dialog).toContainText('Inherited from workspace')
   const groupInput = dialog.getByRole('textbox', { name: 'SAP user group', exact: true })
@@ -119,17 +107,13 @@ test('Report dialog inherits operational workspace filters without mutating them
 
   // Go back to SoD > Risk Matrix — original operational filter must remain untouched
   await page.goBack()
-  await page.goBack()
   await expect(page).toHaveURL(/#\/sod\/risk-matrix/)
   await expect(page.getByRole('button', { name: `Remove SAP user group ${groupName}`, exact: true })).toBeVisible()
 })
 
 test('Named templates support save, list, open, generate, duplicate, rename, delete and survive reload', async ({ page }) => {
   await openSod(page, 'Reports')
-  await page.getByRole('navigation', { name: 'Report views', exact: true })
-    .getByRole('link', { name: 'SoD Reports', exact: true }).click()
-  await page.getByRole('listitem', { name: 'SoD Risk Summary report', exact: true })
-    .getByRole('button', { name: 'Configure & export', exact: true }).click()
+  await page.getByRole('button', { name: 'SoD Risk Summary report', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'SoD Risk Summary', exact: true })
 
   // Save a personal template
@@ -195,8 +179,7 @@ test('Reports workspace and configuration dialog keep zero horizontal overflow a
     }
   }
   await page.setViewportSize({ width: 375, height: 900 })
-  await page.getByRole('listitem', { name: 'Access Remediation report', exact: true })
-    .getByRole('button', { name: 'Configure & export', exact: true }).click()
+  await page.getByRole('button', { name: 'Access Remediation report', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Access Remediation', exact: true })
   await expect(dialog).toBeVisible()
   const modalOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)

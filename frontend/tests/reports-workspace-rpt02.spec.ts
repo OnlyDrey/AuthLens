@@ -36,33 +36,31 @@ test('Reports workspace exposes all 7 catalog tiles, every configuration dialog,
   await openSod(page, 'Reports')
   const views = page.getByRole('navigation', { name: 'Report views', exact: true })
   await expect(views.getByRole('link')).toHaveText([
-    'Review Reports',
-    'Access Reports',
-    'SoD Reports',
+    'Reports',
     'Evidence',
     'Saved Templates',
   ])
 
-  const expectedByTab: Array<{
-    tab: string
+  const expectedByCategory: Array<{
+    category: string
     reports: Array<{ name: string; formats: string[] }>
   }> = [
     {
-      tab: 'Review Reports',
+      category: 'Review Reports',
       reports: [
         { name: 'Formal Access Review', formats: ['PDF', 'DOCX'] },
         { name: 'Access Remediation', formats: ['CSV', 'XLSX', 'PDF', 'DOCX'] },
       ],
     },
     {
-      tab: 'Access Reports',
+      category: 'Access Reports',
       reports: [
         { name: 'User Access Profile', formats: ['CSV', 'XLSX', 'PDF', 'DOCX'] },
         { name: 'Release Access', formats: ['CSV', 'XLSX'] },
       ],
     },
     {
-      tab: 'SoD Reports',
+      category: 'SoD Reports',
       reports: [
         { name: 'SoD Matrix', formats: ['CSV', 'XLSX'] },
         { name: 'SoD Analysis', formats: ['CSV', 'XLSX'] },
@@ -71,14 +69,13 @@ test('Reports workspace exposes all 7 catalog tiles, every configuration dialog,
     },
   ]
 
-  for (const group of expectedByTab) {
-    await views.getByRole('link', { name: group.tab, exact: true }).click()
-    const list = page.getByRole('list', { name: 'Available reports', exact: true })
-    await expect(list.getByRole('listitem')).toHaveCount(group.reports.length)
+  for (const group of expectedByCategory) {
+    const section = page.getByRole('region', { name: group.category, exact: true })
+    await expect(section.locator('.report-tile')).toHaveCount(group.reports.length)
     for (const item of group.reports) {
-      const tile = list.getByRole('listitem', { name: `${item.name} report`, exact: true })
+      const tile = section.getByRole('button', { name: `${item.name} report`, exact: true })
       await expect(tile).toBeVisible()
-      await tile.getByRole('button', { name: 'Configure & export', exact: true }).click()
+      await tile.click()
       const dialog = page.getByRole('dialog', { name: item.name, exact: true })
       await expect(dialog).toBeVisible()
       await expect(dialog.getByRole('group', { name: 'Export format', exact: true }).getByRole('button')).toHaveText(item.formats)
@@ -120,13 +117,12 @@ test('Reports workspace shows explicit error state with working Retry when avail
   // Retry recovers cleanly to the full catalog
   failAvailability = false
   await alertCard.getByRole('button', { name: 'Retry', exact: true }).click()
-  const list = page.getByRole('list', { name: 'Available reports', exact: true })
-  await expect(list.getByRole('listitem')).toHaveCount(2)
+  await expect(page.locator('.report-tile')).toHaveCount(7)
 })
 
 test('Open browser tab immediately flags an in-place Server upgrade via X-AuthLens-UI-Asset mismatch', async ({ page }) => {
   await openSod(page, 'Reports')
-  await expect(page.getByRole('list', { name: 'Available reports', exact: true }).getByRole('listitem')).toHaveCount(2)
+  await expect(page.locator('.report-tile')).toHaveCount(7)
 
   // Simulate an in-place Server upgrade returning a newer hashed entry script on the next API response
   await page.route('**/api/reports/availability', async route => {

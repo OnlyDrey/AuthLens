@@ -97,15 +97,17 @@ export async function expandFilterSection(scope: Page | Locator, title: string) 
 }
 
 /** Default landing page of each multi-page module (NAV-1) and the module of each subpage (NAV-2, NAV-3, NAV-4). */
-const moduleLanding: Record<string, string> = { Users: 'User Directory', SoD: 'Overview', Reviews: 'Overview', Reports: 'Review Reports' }
+const moduleLanding: Record<string, string> = { Users: 'User Directory', SoD: 'Overview', Reviews: 'Overview', Reports: 'Reports' }
 const subpageModule: Record<string, string> = {
   'User Directory': 'Users', 'Compare Users': 'Users', 'Release Access': 'Users',
   'Work Queue': 'Reviews', 'Position Changes': 'Reviews', 'Account Review': 'Reviews', 'Bulk Review': 'Reviews', 'Remediation': 'Reviews', 'Review Periods': 'Reviews',
-  'Review Reports': 'Reports', 'Access Reports': 'Reports', 'SoD Reports': 'Reports', 'Evidence': 'Reports',
+  'Evidence': 'Reports', 'Saved Templates': 'Reports',
 }
+const reportCategoryAlias = new Set(['Review Reports', 'Access Reports', 'SoD Reports'])
 /** Open a main navigation destination (a module, which opens its default landing page) or a module subpage, through the visible navigation:
  *  the drawer below 1024 px, otherwise the main link or the module's dropdown. */
-export const goTo = async (page: Page, name: string) => {
+export const goTo = async (page: Page, rawName: string) => {
+  const name = reportCategoryAlias.has(rawName) ? 'Reports' : rawName
   const module = subpageModule[name], target = module ?? name
   if((page.viewportSize()?.width??1280)<1024){
     await page.getByRole('button',{name:'Open navigation',exact:true}).click()

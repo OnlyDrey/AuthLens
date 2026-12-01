@@ -35,6 +35,7 @@ public static class V1Configuration
         exported["employee_snapshot_id"] = null;
         exported["data_lifecycle"] = defaults["data_lifecycle"]?.DeepClone();
         exported["revision"] = 0;
+        if (V1Settings.IsDefaultSessionInactivity(exported)) exported.Remove("session_inactivity");
         // The logo travels only in a private export, as its validated image; a missing or altered file drops the reference (v1).
         var image = includePrivate ? logos?.Read((string?)current["logo_id"]) : null;
         exported["logo_id"] = image is null ? null : current["logo_id"]?.DeepClone();
@@ -77,6 +78,8 @@ public static class V1Configuration
         // Missing fields take v1 defaults (the package is a full AppConfig); local, server-managed state is kept.
         var candidate = defaults;
         foreach (var (key, value) in settings) candidate[key] = value?.DeepClone();
+        if (!settings.ContainsKey("session_inactivity") && current["session_inactivity"] is { } existingSession)
+            candidate["session_inactivity"] = existingSession.DeepClone();
         foreach (var key in new[] { "desktop", "data_csv_path", "user_csv_path", "sod_csv_path", "employee_csv_path", "employee_snapshot_id", "data_lifecycle", "revision", "schema_version" })
             candidate[key] = current[key]?.DeepClone();
         if (stagedLogo is not null) candidate["logo_id"] = stagedLogo;
@@ -137,7 +140,17 @@ public static class V1Configuration
             }, ct);
         }
         catch (ImportConflictException) { return Detail(409, "Settings changed. Reload before applying your edits."); }
-        return Json(await V1Compatibility.ConfigurationResponse(store, factory, ct));
+        var accounts = http.RequestServices.GetService<AuthLens.Application.Accounts.AccountStore>();
+        if (accounts is not null)
+        {
+            var hasSession = V1Settings.TryReadSessionInactivity(candidate, out var enabled, out var minutes);
+            if (!hasSession) (enabled, minutes) = (true, V1Settings.DefaultSessionInactivityMinutes);
+            var (prevEnabled, prevIdleSeconds, _) = await accounts.ReadInactivityPolicyAsync();
+            if (prevEnabled != enabled || prevIdleSeconds != minutes * 60L)
+                try { await accounts.UpdateInactivityPolicyAsync(Actors.Current(http), enabled, minutes * 60L); }
+                catch (AuthLens.Application.Accounts.AuthException error) { return V1Auth.Refused(error); }
+        }
+        return Json(await V1Compatibility.ConfigurationResponse(store, factory, ct, accounts));
     }
 
     public static void Map(RouteGroupBuilder api)

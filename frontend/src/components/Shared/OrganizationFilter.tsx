@@ -23,7 +23,7 @@ export function subjectFilterParams(value:SubjectFiltersValue){
 /** Functional Group and Manager filters for user-level views. Selection is sent to the server (OR within a filter, AND with every other filter)
  *  so paginated results and totals stay correct. Options show the number of SAP users. */
 export function OrganizationFilter({ kind, values, onChange, hideEmptyNote = false }: { kind: 'functional_group' | 'manager'; values: string[]; onChange: (values: string[]) => void; /** Suppresses the inline empty-directory note when a parent filter row renders one consolidated note. */ hideEmptyNote?: boolean }) {
-  const options = useQuery({ queryKey: organizationKey, queryFn: fetchOrganizationOptions, staleTime: 15_000 })
+  const options = useQuery({ queryKey: organizationKey, queryFn: () => fetchOrganizationOptions(), staleTime: 15_000 })
   const items = (kind === 'manager' ? options.data?.managers : options.data?.functional_groups) ?? []
   const label = kind === 'manager' ? 'Manager' : 'Functional Group'
   return (<>
@@ -36,7 +36,7 @@ export function OrganizationFilter({ kind, values, onChange, hideEmptyNote = fal
 
 /** Display label for a stored filter value (for removable chips). Falls back to the raw value while options load. */
 export function useOrganizationLabel() {
-  const options = useQuery({ queryKey: organizationKey, queryFn: fetchOrganizationOptions, staleTime: 15_000 })
+  const options = useQuery({ queryKey: organizationKey, queryFn: () => fetchOrganizationOptions(), staleTime: 15_000 })
   return (kind: 'functional_group' | 'manager', value: string) => {
     const items = (kind === 'manager' ? options.data?.managers : options.data?.functional_groups) ?? []
     return items.find(item => item.value === value)?.label ?? value

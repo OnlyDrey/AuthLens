@@ -29,7 +29,8 @@ Describe 'Protected server source authority provisioning' {
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-1-0'),'Read','Allow'))
         $accessOnly=[Security.AccessControl.DirectorySecurity]::new()
         $accessOnly.SetSecurityDescriptorSddlForm($acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access),[Security.AccessControl.AccessControlSections]::Access)
-        [IO.Directory]::SetAccessControl($path,$accessOnly)
+        if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($path), $accessOnly) }
+        else { [IO.Directory]::SetAccessControl($path, $accessOnly) }
         {Initialize-ALSourceAuthorityDirectory $config}|Should -Throw '*unrecognized principal*'
     }
 }

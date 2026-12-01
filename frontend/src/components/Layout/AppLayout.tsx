@@ -10,7 +10,7 @@ import { ExportNotice } from '@/components/Shared/ExportNotice'
 import { RefreshBanner } from '@/components/Shared/RefreshReport'
 import { useApplicationData } from '@/state/ApplicationData'
 import { Notification } from '@/components/Shared/Notification'
-import { useHistoryValue } from '@/hooks/useViewHistory'
+import { useHistoryValue, useViewHistory, pageHref } from '@/hooks/useViewHistory'
 import { type ReactNode, lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { RefreshCw, Sun, Moon, Settings, Loader2, Database, Menu, UserRound, LogOut } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
@@ -25,6 +25,7 @@ interface Props {
   navigation: ReactNode
   children: ReactNode
   onDataChanged: () => void
+  onNavigateDashboard?: () => void
   isDark: boolean
   onToggleTheme: () => Promise<void>
 }
@@ -33,6 +34,7 @@ export function AppLayout({
   children,
   navigation,
   onDataChanged,
+  onNavigateDashboard,
   isDark,
   onToggleTheme
 }: Props) {
@@ -66,8 +68,15 @@ export function AppLayout({
     staleTime: Infinity
   })
   const [savedFeedback, setSavedFeedback] = useState(false)
+  const [accessDeniedNotice, setAccessDeniedNotice] = useState(false)
+  const { change: changeView } = useViewHistory()
   const [settingsOpen, setSettingsOpen] = useHistoryValue('settings')
-  useEffect(()=>{if(!auth.can('admin')&&settingsOpen)setSettingsOpen(false)},[auth,settingsOpen,setSettingsOpen])
+  useEffect(()=>{
+    if(!auth.can('admin')&&settingsOpen){
+      setAccessDeniedNotice(true)
+      changeView({settings:false,settingsTarget:undefined},true)
+    }
+  },[auth,settingsOpen,changeView])
   // Settings is large but must exist early (it opens itself on first launch and listens for the native bridge). It loads as its own chunk right after the first render instead of inside the entry bundle, and then stays mounted so drafts survive.
   const [settingsMounted, setSettingsMounted] = useState(false)
   useEffect(() => { setSettingsMounted(true) }, [])
@@ -95,11 +104,11 @@ export function AppLayout({
   }
 
   return (
-    <div className={`${settingsOpen ? 'h-dvh overflow-hidden' : 'min-h-screen'} flex min-w-0 flex-col bg-[var(--bg)] transition-colors duration-300`}>
-      {/* â”€â”€ Header â”€â”€ */}
+    <div className="app-shell transition-colors duration-300">
+      {/* Header */}
       <header
         ref={setHeaderNode}
-        className=" sticky top-0 z-30 shrink-0"
+        className="app-header sticky top-0 z-30 shrink-0"
         style={{
           backgroundColor: 'var(--primary)',
           color: 'var(--on-primary)'
@@ -108,9 +117,17 @@ export function AppLayout({
       >
         <div className="app-header-row max-w-screen-2xl mx-auto px-3 sm:px-4 min-h-[3.5rem] lg:min-h-[4.5rem] flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-3">
           <div className="app-navigation-trigger lg:hidden"><IconButton label="Open navigation" variant="ghost" aria-haspopup="dialog" aria-expanded={navigationOpen} disabled={settingsOpen} onClick={()=>setNavigationOpen(true)}><Menu size={22} aria-hidden="true"/></IconButton></div>
-          {/* Brand: logo image + name */}
-          <div className="app-brand flex min-w-0 items-center gap-3">
-            {/* Logo image â€” fallback to styled "E" if file not found */}
+          {/* Brand: clickable organization logo + identity navigating to Dashboard */}
+          <a
+            href={pageHref('dashboard')}
+            aria-label="Go to Dashboard"
+            className="app-brand app-brand-link"
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+              event.preventDefault()
+              onNavigateDashboard?.()
+            }}
+          >
             <img
               src={
                 organization?.name.trim()
@@ -128,7 +145,7 @@ export function AppLayout({
                   e.currentTarget.src = '/logo.png'
               }}
             />
-            <div>
+            <div className="min-w-0">
               <p
                 className="text-[var(--on-primary)] text-md leading-tight font-semibold truncate max-w-[38vw]"
                 title={organization?.name.trim() || 'AuthLens'}
@@ -146,7 +163,7 @@ export function AppLayout({
                 {organization?.client || '100'}
               </p>
             </div>
-          </div>
+          </a>
 
           <div className="hidden min-w-0 lg:block">{navigation}</div>
 
@@ -160,9 +177,16 @@ export function AppLayout({
           </div>
         </div>
 
-        {savedFeedback && <Notification variant="success" onDismiss={()=>setSavedFeedback(false)}>Settings saved successfully.</Notification>}
+        {savedFeedback && !settingsOpen && <Notification variant="success" onDismiss={()=>setSavedFeedback(false)}>Settings saved successfully.</Notification>}
+        {accessDeniedNotice && !auth.canAdmin && <Notification variant="warning" onDismiss={()=>setAccessDeniedNotice(false)}>Administrator access is required to open Settings and Data Sources &amp; Configuration.</Notification>}
         {err && <Notification variant="error" onDismiss={()=>setErr(null)}>{err}</Notification>}
       </header>
+
+      {sessionIssue && settingsOpen && (
+        <div className="w-full max-w-screen-2xl mx-auto px-4 sm:px-6 pt-3 shrink-0">
+          <SessionNotice onRetry={() => void configurationQuery.refetch()} retrying={configurationQuery.isFetching} />
+        </div>
+      )}
 
       {navigationOpen&&<Dialog title="Navigation" presentation="drawer" footer={null} onClose={()=>setNavigationOpen(false)}>
         <div className="mobile-navigation" onClick={event=>{const target=event.target as HTMLElement;if(target.closest('a[href]'))setNavigationOpen(false)}}>
@@ -182,53 +206,73 @@ export function AppLayout({
           const target=[...document.querySelectorAll<HTMLButtonElement>('[aria-label="Open settings"],[aria-label="Open navigation"]')].find(button=>button.getClientRects().length>0&&!button.disabled)
           target?.focus()
         }}
-        onSaved={() => setSavedFeedback(true)}
+        onSaved={() => setSavedFeedback(false)}
         onDataChanged={onDataChanged}
       />
       </Suspense>}
-      {configuration?.error && !configuration.loading && !settingsOpen && (
-        <div className="w-full max-w-screen-2xl mx-auto px-4 sm:px-6 mt-4">
-        <div
-          role="alert"
-          className="p-4 rounded-lg border border-[var(--warning)] text-[var(--text)] flex flex-wrap items-center gap-3"
-        >
-          <span className="text-sm mr-auto">{configuration.error}</span>
-          <button
-            type="button"
-            onClick={reviewDataSource}
-            className="settings-secondary-button data-source-action"
-          >
-            <Database size={16} aria-hidden="true" className="shrink-0"/>
-            Review data source
-          </button>
-        </div>
-        </div>
-      )}
-      {uiMismatch && <div role="alert" className="service-notice" data-ui-version-mismatch="true">
-        <strong>Application update available.</strong><span>AuthLens was updated on the server. Reload to load the matching interface; unsaved form edits are kept until you reload.</span>
-        <button type="button" className="settings-secondary-button" onClick={recoverTrustedSession}>Reload application</button>
-      </div>}
-      {!settingsOpen && <SessionNotice onRetry={() => void configurationQuery.refetch()} retrying={configurationQuery.isFetching} />}
-      {configurationQuery.isError && !settingsOpen && !sessionIssue && <div role="alert" className="service-notice">
-        <strong>{configurationQuery.error instanceof ApiError&&configurationQuery.error.kind==='session'?'Local session changed.':configurationQuery.error instanceof ApiError&&['authentication','permission'].includes(configurationQuery.error.kind)?'Access needs attention.':'Local service unavailable.'}</strong><span>{configurationQuery.error instanceof Error?configurationQuery.error.message:'The current view is retained. Retry the connection.'}</span>
-        <button className="settings-secondary-button" onClick={() => void configurationQuery.refetch()} disabled={configurationQuery.isFetching}>Retry connection</button>
-      </div>}
-      {dataState.loading && !configurationQuery.isError && !settingsOpen && <div role="status" className="service-notice">
-        <Loader2 size={20} className="animate-spin shrink-0" aria-hidden="true"/>
-        <div><h2 className="font-semibold">Loading CSV data…</h2><p className="text-sm text-[var(--muted)]">Previous data remains visible while replacements are validated. Review or cancel a slow read in Settings.</p></div>
-        <button className="settings-secondary-button" onClick={reviewDataSource}>Review data source</button>
-      </div>}
-      <main
-        className={
-          settingsOpen
-            ? 'hidden'
-            : 'flex-1 min-w-0 max-w-screen-2xl mx-auto w-full px-4 sm:px-6 py-5'
-        }
-        id="main-content" tabIndex={-1}
+      <div
+        className={settingsOpen ? 'hidden' : 'app-scroll-region'}
+        data-app-scroll-container={settingsOpen ? undefined : 'true'}
       >
-        {dataState.report&&<RefreshBanner report={dataState.report} onDismiss={dataState.dismissReport}/>}
-        {children}
-      </main>
+        {sessionIssue && !settingsOpen && (
+          <div className="w-full max-w-screen-2xl mx-auto px-4 sm:px-6 pt-3">
+            <SessionNotice onRetry={() => void configurationQuery.refetch()} retrying={configurationQuery.isFetching} />
+          </div>
+        )}
+        {configuration?.error && !configuration.loading && !settingsOpen && (
+          <div className="w-full max-w-screen-2xl mx-auto px-4 sm:px-6 mt-4">
+          <div
+            role="alert"
+            className="p-4 rounded-lg border border-[var(--warning)] text-[var(--text)] flex flex-wrap items-center gap-3"
+          >
+            <span className="text-sm mr-auto">{configuration.error}</span>
+            {auth.canAdmin && (
+              <button
+                type="button"
+                onClick={reviewDataSource}
+                className="settings-secondary-button data-source-action"
+              >
+                <Database size={16} aria-hidden="true" className="shrink-0"/>
+                Review data source
+              </button>
+            )}
+          </div>
+          </div>
+        )}
+        {uiMismatch && (
+          <div className="w-full max-w-screen-2xl mx-auto px-4 sm:px-6 mt-4">
+            <div role="alert" className="service-notice" data-ui-version-mismatch="true">
+              <strong>Application update available.</strong><span>AuthLens was updated on the server. Reload to load the matching interface; unsaved form edits are kept until you reload.</span>
+              <button type="button" className="settings-secondary-button" onClick={recoverTrustedSession}>Reload application</button>
+            </div>
+          </div>
+        )}
+        {configurationQuery.isError && !sessionIssue && (
+          <div className="w-full max-w-screen-2xl mx-auto px-4 sm:px-6 mt-4">
+            <div role="alert" className="service-notice">
+              <strong>{configurationQuery.error instanceof ApiError&&configurationQuery.error.kind==='session'?'Local session changed.':configurationQuery.error instanceof ApiError&&['authentication','permission'].includes(configurationQuery.error.kind)?'Access needs attention.':'Local service unavailable.'}</strong><span>{configurationQuery.error instanceof Error?configurationQuery.error.message:'The current view is retained. Retry the connection.'}</span>
+              <button className="settings-secondary-button" onClick={() => void configurationQuery.refetch()} disabled={configurationQuery.isFetching}>Retry connection</button>
+            </div>
+          </div>
+        )}
+        {dataState.loading && !configurationQuery.isError && (
+          <div className="w-full max-w-screen-2xl mx-auto px-4 sm:px-6 mt-4">
+            <div role="status" className="service-notice">
+              <Loader2 size={20} className="animate-spin shrink-0" aria-hidden="true"/>
+              <div><h2 className="font-semibold">Loading CSV data…</h2><p className="text-sm text-[var(--muted)]">Previous data remains visible while replacements are validated.{auth.canAdmin ? ' Review or cancel a slow read in Settings.' : ''}</p></div>
+              {auth.canAdmin && <button className="settings-secondary-button" onClick={reviewDataSource}>Review data source</button>}
+            </div>
+          </div>
+        )}
+        <main
+          className="flex-1 min-w-0 max-w-screen-2xl mx-auto w-full px-4 sm:px-6 py-5"
+          id="main-content" tabIndex={-1}
+        >
+          {auth.canAdmin&&dataState.report&&<RefreshBanner report={dataState.report} onDismiss={dataState.dismissReport}/>}
+          {children}
+        </main>
+        <ApplicationFooter version={application?.version} mode={application?.mode} note={organization?.footer}/>
+      </div>
 
       <ExportNotice />
       {!configuration?.loading && !configuration?.error && (
@@ -236,8 +280,6 @@ export function AppLayout({
           Ready
         </p>
       )}
-      {!settingsOpen&&<ApplicationFooter version={application?.version} mode={application?.mode} note={organization?.footer}/>}
-
     </div>
   )
 }

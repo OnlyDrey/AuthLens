@@ -61,7 +61,7 @@ Describe 'Installed tool layout outside the repository' -Skip:([Environment]::OS
         $inventory = $script:Inventory
         $inventory | Should -Contain 'deploy/Deploy-AuthLens.ps1'
         Push-Location ([IO.Path]::GetTempPath())
-        try { $output = @(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $script:Tools 'deploy\Deploy-AuthLens.ps1') -Action Status -ConfigFile $script:ConfigFile 2>&1 | ForEach-Object { "$_" }) }
+        try { $output = @(& (Get-TestPowerShellExecutable) -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $script:Tools 'deploy\Deploy-AuthLens.ps1') -Action Status -ConfigFile $script:ConfigFile 2>&1 | ForEach-Object { "$_" }) }
         finally { Pop-Location }
         $line = @($output | Where-Object { $_ -like 'AUTHLENS-RESULT: *' })[-1]
         $result = $line.Substring(17) | ConvertFrom-Json
@@ -72,7 +72,7 @@ Describe 'Installed tool layout outside the repository' -Skip:([Environment]::OS
         ($output -join "`n") | Should -Not -Match 'RepositoryPath'
     }
     It 'refuses a repository build from the installed tools with a clear message instead of a configuration error' {
-        $output = @(& (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $script:Tools 'deploy\Deploy-AuthLens.ps1') -Action Deploy -ConfigFile $script:ConfigFile -DryRun 2>&1 | ForEach-Object { "$_" })
+        $output = @(& (Get-TestPowerShellExecutable) -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $script:Tools 'deploy\Deploy-AuthLens.ps1') -Action Deploy -ConfigFile $script:ConfigFile -DryRun 2>&1 | ForEach-Object { "$_" })
         $result = (@($output | Where-Object { $_ -like 'AUTHLENS-RESULT: *' })[-1]).Substring(17) | ConvertFrom-Json
         $result.exit | Should -Not -Be 0
         $result.result.error | Should -BeLike '*builds from a source repository*'

@@ -31,3 +31,56 @@ public static partial class SapDates
 
     public static string IntervalStatus(string? start, string? end, DateOnly today) => IntervalStatus(Parse(start), Parse(end), today);
 }
+
+/// <summary>RC-BUG-12: single source of truth for inclusive SAP assignment validity-date and Valid-to expiration filtering.
+/// Validity end dates are inclusive (valid_to == today is active, valid_to &lt; today is expired, 9999-12-31 is open-ended maximum SAP date,
+/// null/00000000 is missing/unknown). Upcoming expiration presets (7/30/90 days) include assignments expiring today through today+N and
+/// exclude already-expired, missing-end, and open-ended assignments.</summary>
+public sealed record AssignmentDateFilter(
+    DateOnly? FromMin = null,
+    DateOnly? FromMax = null,
+    DateOnly? ToMin = null,
+    DateOnly? ToMax = null,
+    string OpenEnded = "",
+    bool IncludeMissingEnd = true,
+    string ValidToPreset = "")
+{
+    public static readonly string[] SupportedPresets = ["", "all", "expired", "expiring_7", "expiring_30", "expiring_90", "custom"];
+
+    public bool HasFilter => FromMin is not null || FromMax is not null || ToMin is not null || ToMax is not null
+        || OpenEnded.Length > 0 || !IncludeMissingEnd || ValidToPreset is not ("" or "all");
+
+    /// <summary>True when this filter explicitly targets expired assignments (expired preset or custom end range overlapping dates before today).</summary>
+    public bool IncludesExpired(DateOnly today) => ValidToPreset == "expired"
+        || (ToMin is { } min && min < today)
+        || (ToMax is { } max && max < today);
+
+    public bool Matches(string? validFrom, string? validTo, DateOnly today)
+    {
+        var from = SapDates.Parse(validFrom);
+        if ((FromMin is not null || FromMax is not null) && (from is null || from < FromMin || from > FromMax)) return false;
+        var to = SapDates.Parse(validTo);
+        switch (ValidToPreset)
+        {
+            case "expired":
+                if (to is null || to >= today) return false;
+                break;
+            case "expiring_7":
+                if (to is null || to < today || to > today.AddDays(7)) return false;
+                break;
+            case "expiring_30":
+                if (to is null || to < today || to > today.AddDays(30)) return false;
+                break;
+            case "expiring_90":
+                if (to is null || to < today || to > today.AddDays(90)) return false;
+                break;
+            default:
+                if (to is null) { if (!IncludeMissingEnd) return false; }
+                else if ((ToMin is not null || ToMax is not null) && (to < ToMin || to > ToMax)) return false;
+                break;
+        }
+        if (OpenEnded == "only" && validTo != "9999-12-31") return false;
+        if (OpenEnded == "exclude" && validTo == "9999-12-31") return false;
+        return true;
+    }
+}

@@ -1,8 +1,9 @@
 # WP22 recovery tooling: parse, fail-closed prerequisites and machine-readable reports. The native capture and the isolated restore
 # rehearsal are acceptance steps (they need an installation and a real bundle) and are not run here.
 BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestHelpers.ps1')
     $script:Recovery = Join-Path (Split-Path $PSScriptRoot -Parent) 'recovery'
-    $script:Ps = Join-Path $PSHOME 'powershell.exe'
+    $script:Ps = Get-TestPowerShellExecutable
 }
 
 Describe 'Recovery tooling scripts' {
@@ -15,7 +16,7 @@ Describe 'Recovery tooling scripts' {
             $text | Should -Not -Match 'alpha\.1|8c6ea68|arkasa|acceptance-admin|tls-prototype'
         }
     }
-    It 'refuses bundle creation without elevation and still writes a failed report' -Skip:(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    It 'refuses bundle creation without elevation and still writes a failed report' -Skip:([Environment]::OSVersion.Platform -ne 'Win32NT' -or ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         $reports = Join-Path $TestDrive 'reports'; New-Item -ItemType Directory $reports | Out-Null
         $out = & $script:Ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:Recovery 'New-AuthLensRecoveryBundle.ps1') -RecoveryRoot (Join-Path $TestDrive 'root') -ReportDirectory $reports 2>&1
         $LASTEXITCODE | Should -Be 1

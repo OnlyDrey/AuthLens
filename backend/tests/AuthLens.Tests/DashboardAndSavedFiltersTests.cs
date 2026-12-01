@@ -341,16 +341,18 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
             Assert.Equal(0, (int)empty["totals"]!["risks"]!);
             Assert.Equal(0, (int)empty["totals"]!["activities"]!);
 
-            // CSV export includes per-group risks/activities and distinct overall totals.
+            // CSV export includes mode-specific per-group summary column and distinct overall totals.
             var csv = await _client.GetStringAsync($"/api/sod/matrix/{kind}/group-export?context=current");
             var lines = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
             var header = lines[0].Trim('\r').Split(';').Select(c => c.Trim('"')).ToArray();
-            Assert.Equal(["SAP_USER_GROUP", kind == "risk" ? "RISK_ID" : "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "ACTIVITIES_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL"], header);
+            var expectedHeader = kind == "risk"
+                ? new[] { "SAP_USER_GROUP", "RISK_ID", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL" }
+                : new[] { "SAP_USER_GROUP", "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "ACTIVITIES_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL" };
+            Assert.Equal(expectedHeader, header);
             Assert.True(lines.Length > 1);
             var first = lines[1].Trim('\r').Split(';').Select(c => c.Trim('"')).ToArray();
-            Assert.Equal(groupsByUser.Count.ToString(), first[6]);
-            Assert.Equal(allExpectedRisks.Count.ToString(), first[7]);
-            Assert.Equal(allExpectedActivities.Count.ToString(), first[8]);
+            Assert.Equal(groupsByUser.Count.ToString(), first[5]);
+            Assert.Equal((kind == "risk" ? allExpectedRisks.Count : allExpectedActivities.Count).ToString(), first[6]);
         }
 
         // Frozen review period context produces matching distinct summary counters.

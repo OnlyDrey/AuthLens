@@ -2,8 +2,8 @@
 # No installation, service or deployment command is touched: the runner and the snapshot are replaced.
 BeforeAll {
     $root = Split-Path $PSScriptRoot -Parent
-    Import-Module (Join-Path $root 'acceptance\AuthLens.Acceptance.psm1') -Force
-    $script:Cases = Join-Path $root 'acceptance\cases'
+    Import-Module (Join-Path (Join-Path $root 'acceptance') 'AuthLens.Acceptance.psm1') -Force
+    $script:Cases = Join-Path (Join-Path $root 'acceptance') 'cases'
     function New-Case([hashtable]$Expect, [string[]]$Arguments = @('-Action', 'Status')) { [pscustomobject]@{ id = 'c'; args = $Arguments; expect = [pscustomobject]$Expect } }
     function New-Output([hashtable]$Result, [string]$Text = '') { @($Text, ('AUTHLENS-RESULT: ' + (@{ exit = 0; result = $Result } | ConvertTo-Json -Compress))) }
 }

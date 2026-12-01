@@ -108,7 +108,7 @@ test('role change resets sidebar search, provenance distinguishes missing descri
 test('All roles default, match codes only and one toolbar preserve search and CSV export', async ({ page }) => {
   const detail = await openUser(page)
   const sections = detail.getByRole('tablist', { name: 'User role sections' })
-  await expect(sections.getByRole('tab')).toHaveText(['All roles', 'Business Roles — ZC:*', 'Release Roles — ZO:*'])
+  await expect(sections.getByRole('tab')).toHaveText(['All roles', 'Business Roles — ZC:*', 'Release Roles — ZO:*', 'Other Roles'])
   await expect(sections.getByRole('tab', { name: 'All roles', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(detail).not.toContainText('ZD:HIDDEN'); await expect(detail).not.toContainText('ZZ:HIDDEN')
   const row = detail.getByRole('row').filter({ has: page.getByRole('button', { name: 'Copy role identifier ZC:BC:EXACT', exact: true }) })
