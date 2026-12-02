@@ -831,12 +831,68 @@ export function ReportConfigDialog({
             )}
             {preview.summary && (
               <dl className="grid gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                {Object.entries(preview.summary).map(([k, v]) => (
-                  <div key={k} className="rounded-control border border-[var(--border)] bg-[var(--surface2)] px-3 py-2">
-                    <dt className="text-xs text-[var(--muted)]">{k.replace(/_/g, ' ')}</dt>
-                    <dd className="text-base font-semibold">{v.toLocaleString()}</dd>
-                  </div>
-                ))}
+                {Object.entries(preview.summary)
+                  .filter(([k]) => !(k === 'user_risk_findings' && 'total_risk_findings' in preview.summary!))
+                  .map(([k, v]) => {
+                    const labels: Record<string, string> = {
+                      configured_enabled_risks: 'Configured enabled risks',
+                      configured_total_risks: 'Configured total risks',
+                      total_risk_findings: 'Total Risk Findings',
+                      total_activity_findings: 'Total Activity Findings',
+                      distinct_affected_users: 'Distinct affected users',
+                      distinct_detected_risks: 'Distinct detected risks',
+                      distinct_detected_activities: 'Distinct detected activities',
+                      users_with_multiple_risks: 'Users with 2+ risks',
+                      users_with_conflicts: 'Users with conflicts',
+                      distinct_users: 'Distinct users',
+                      distinct_risks: 'Distinct risks',
+                      distinct_activities: 'Distinct activities',
+                      removal_recommended: 'Removal recommended',
+                      open_remediation_actions: 'Open remediation actions',
+                      overdue_remediation_actions: 'Overdue remediation actions',
+                      verified_removals: 'Verified removals',
+                      eligible_role_removals: 'Eligible role removals',
+                      remediation_rows: 'Remediation rows',
+                    }
+                    return (
+                      <div key={k} className="rounded-control border border-[var(--border)] bg-[var(--surface2)] px-3 py-2">
+                        <dt className="text-xs text-[var(--muted)]">{labels[k] ?? k.replace(/_/g, ' ')}</dt>
+                        <dd className="text-base font-semibold">{v.toLocaleString()}</dd>
+                      </div>
+                    )
+                  })}
+              </dl>
+            )}
+            {preview.findings_comparison && (
+              <dl className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Findings comparison against previous baseline">
+                <div className="rounded-control border border-[var(--border)] bg-[var(--surface2)] px-3 py-2">
+                  <dt className="text-xs text-[var(--muted)]">Previous findings</dt>
+                  <dd className="text-base font-semibold">{preview.findings_comparison.previous_findings.toLocaleString()}</dd>
+                </div>
+                <div className="rounded-control border border-[var(--border)] bg-[var(--surface2)] px-3 py-2">
+                  <dt className="text-xs text-[var(--muted)]">Current findings</dt>
+                  <dd className="text-base font-semibold">{preview.findings_comparison.current_findings.toLocaleString()}</dd>
+                </div>
+                <div className="rounded-control border border-[var(--border)] bg-[var(--surface2)] px-3 py-2">
+                  <dt className="text-xs text-[var(--muted)]">Newly detected</dt>
+                  <dd className="text-base font-semibold">{preview.findings_comparison.newly_detected.toLocaleString()}</dd>
+                </div>
+                <div className="rounded-control border border-[var(--border)] bg-[var(--surface2)] px-3 py-2">
+                  <dt className="text-xs text-[var(--muted)]">No longer detected</dt>
+                  <dd className="text-base font-semibold">{preview.findings_comparison.no_longer_detected.toLocaleString()}</dd>
+                </div>
+                <div className="rounded-control border border-[var(--border)] bg-[var(--surface2)] px-3 py-2">
+                  <dt className="text-xs text-[var(--muted)]">Net reduction</dt>
+                  <dd className="text-base font-semibold">{preview.findings_comparison.net_reduction.toLocaleString()}</dd>
+                </div>
+                <div className="rounded-control border border-[var(--border)] bg-[var(--surface2)] px-3 py-2">
+                  <dt className="text-xs text-[var(--muted)]">Reduction %</dt>
+                  <dd className="text-base font-semibold">
+                    {preview.findings_comparison.reduction_pct !== null
+                      ? `${preview.findings_comparison.reduction_pct.toFixed(1)}%`
+                      : 'N/A'}
+                  </dd>
+                </div>
               </dl>
             )}
             {preview.sections && preview.sections.length > 0 && (

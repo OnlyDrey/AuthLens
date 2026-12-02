@@ -443,9 +443,29 @@ public static class SodReports
         else
         {
             var changed = previous["changed_risks"]!.AsArray().Select(r => S(r)).ToList();
-            Section("changes", ["Missing records or changed coverage do not establish resolved access.",
+            var prevSummary = previous["summary"]!.AsObject();
+            var fc = previous["findings_comparison"] as JsonObject;
+            int PrevVal(string k) => (int)(prevSummary[k] ?? 0);
+            var prevFindings = fc is not null ? (int)(fc["previous_findings"] ?? 0) : PrevVal("Unchanged") + PrevVal("Changed") + PrevVal("Resolved") + PrevVal("Not observed / coverage changed");
+            var currFindings = fc is not null ? (int)(fc["current_findings"] ?? 0) : PrevVal("Unchanged") + PrevVal("Changed") + PrevVal("New") + PrevVal("Reopened");
+            var newlyDetected = fc is not null ? (int)(fc["newly_detected"] ?? 0) : PrevVal("New") + PrevVal("Reopened");
+            var noLongerDetected = fc is not null ? (int)(fc["no_longer_detected"] ?? 0) : PrevVal("Resolved") + PrevVal("Not observed / coverage changed");
+            var netReduction = fc is not null ? (int)(fc["net_reduction"] ?? (prevFindings - currFindings)) : prevFindings - currFindings;
+            var reductionPctText = prevFindings > 0
+                ? $"{Math.Round(netReduction * 100.0 / prevFindings, 1).ToString("0.0", CultureInfo.InvariantCulture)}%"
+                : "N/A (no baseline findings)";
+            var comparisonTable = new JsonArray(
+                Row("Findings metric", "Value", "Definition"),
+                Row("Previous findings", N(prevFindings), "Distinct (SAP user, Risk ID) findings in baseline period"),
+                Row("Current findings", N(currFindings), "Distinct (SAP user, Risk ID) findings in current period"),
+                Row("Newly detected", N(newlyDetected), "Distinct findings present now that were not in the baseline"),
+                Row("No longer detected", N(noLongerDetected), "Baseline findings absent now (not proof of verified SAP removal)"),
+                Row("Net reduction", N(netReduction), "Previous findings minus current findings (positive indicates reduction)"),
+                Row("Reduction %", reductionPctText, "Net reduction as a percentage of previous findings"));
+            Section("changes", ["Missing records or changed coverage do not establish resolved access. No-longer-detected findings reflect evidence comparison and remain distinct from verified SAP removals.",
                     $"Source coverage changed: {((bool)previous["source_coverage_changed"]! ? "True" : "False")}. Changed risk definitions: {(changed.Count > 0 ? string.Join(", ", changed) : "None")}."],
-                Table(Row("Change classification", "Findings"), previous["summary"]!.AsObject().Select(p => Row(p.Key, S(p.Value)))));
+                comparisonTable,
+                Table(Row("Change classification", "Findings"), prevSummary.Select(p => Row(p.Key, S(p.Value)))));
         }
         Section("conclusion",
         [

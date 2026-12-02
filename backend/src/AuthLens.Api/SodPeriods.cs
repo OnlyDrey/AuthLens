@@ -746,9 +746,26 @@ public static class SodPeriods
         }
         var summary = new JsonObject();
         foreach (var name in new[] { "New", "Resolved", "Unchanged", "Changed", "Reopened", "Not observed / coverage changed" }) summary[name] = changes.Count(c => (string?)c!["status"] == name);
+        // RC-UX-08: distinct-identity (SAP user, Risk ID) findings delta between baseline and current period (zero-baseline safe).
+        var prevFindingsCount = a.Count;
+        var currFindingsCount = b.Count;
+        var newlyDetectedCount = b.Keys.Count(k => !a.ContainsKey(k));
+        var noLongerDetectedCount = a.Keys.Count(k => !b.ContainsKey(k));
+        var netReduction = prevFindingsCount - currFindingsCount;
+        double? reductionPct = prevFindingsCount > 0 ? Math.Round(netReduction * 100.0 / prevFindingsCount, 1) : null;
+        var findingsComparison = new JsonObject
+        {
+            ["previous_findings"] = prevFindingsCount,
+            ["current_findings"] = currFindingsCount,
+            ["newly_detected"] = newlyDetectedCount,
+            ["no_longer_detected"] = noLongerDetectedCount,
+            ["net_reduction"] = netReduction,
+            ["reduction_pct"] = reductionPct,
+        };
         var result = new JsonObject
         {
             ["left"] = leftPeriod.DeepClone(), ["right"] = rightPeriod.DeepClone(), ["items"] = changes, ["summary"] = summary,
+            ["findings_comparison"] = findingsComparison,
             ["changed_risks"] = new JsonArray([.. riskA.Keys.Concat(riskB.Keys).Distinct().Order(StringComparer.Ordinal).Where(r => riskA.GetValueOrDefault(r) != riskB.GetValueOrDefault(r)).Select(r => (JsonNode?)r)]),
             ["source_coverage_changed"] = !JsonNode.DeepEquals(left["source_counts"], right["source_counts"]),
             ["review_counts"] = new JsonObject { ["before"] = left["reviews"]!["summary"]!.DeepClone(), ["after"] = right["reviews"]!["summary"]!.DeepClone() },

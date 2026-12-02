@@ -611,4 +611,207 @@ public sealed class ReportsWorkspaceTests : IAsyncLifetime
         Assert.False((bool)allOff["features"]!["user_role_mapping"]!);
         Assert.Empty(allOff["pages"]!.AsArray());
     }
+
+    [Fact]
+    public async Task Sod_reports_expose_distinct_risk_and_activity_findings_and_historical_deltas_without_summing_or_hiding_accepted_risks()
+    {
+        await SeedAllAsync();
+        async Task<HttpResponseMessage> Post(string path, object body) =>
+            await _client.PostAsync(path, new StringContent(System.Text.Json.JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"));
+
+        // 1. Authoritative baseline counts from SoD Risk Matrix and Activity Matrix APIs
+        var apiRiskMatrix = JsonNode.Parse(await _client.GetStringAsync("/api/sod/matrix/risk?context=current&group_by=group&summary=true"))!;
+        var apiActMatrix = JsonNode.Parse(await _client.GetStringAsync("/api/sod/matrix/activity?context=current&group_by=group&summary=true"))!;
+        var expectedUsers = (int)apiRiskMatrix["totals"]!["users"]!;
+        var expectedRiskFindings = (int)apiRiskMatrix["totals"]!["user_risk"]!;
+        var expectedActivityFindings = (int)apiActMatrix["totals"]!["user_activity"]!;
+        Assert.True(expectedRiskFindings > 0);
+        Assert.True(expectedActivityFindings > 0);
+
+        // 2. SoD Risk Summary: Preview, XLSX (Executive Summary + Organizational Exposure + Distinct totals footer), PDF, DOCX
+        var sumPreview = await Post("/api/reports/preview/sod_risk_summary", new { dataset = "risk_summary", format = "xlsx", context = "current" });
+        Assert.True(sumPreview.IsSuccessStatusCode, await sumPreview.Content.ReadAsStringAsync());
+        var sumJson = JsonNode.Parse(await sumPreview.Content.ReadAsStringAsync())!["summary"]!;
+        Assert.Equal(expectedRiskFindings, (int)sumJson["total_risk_findings"]!);
+        Assert.Equal(expectedActivityFindings, (int)sumJson["total_activity_findings"]!);
+        Assert.Equal(expectedRiskFindings, (int)sumJson["user_risk_findings"]!);
+
+        var sumXlsx = await Post("/api/reports/run/sod_risk_summary", new { dataset = "risk_summary", format = "xlsx", context = "current" });
+        Assert.True(sumXlsx.IsSuccessStatusCode);
+        using (var ms = new MemoryStream(await sumXlsx.Content.ReadAsByteArrayAsync()))
+        using (var wb = SpreadsheetDocument.Open(ms, false))
+        {
+            static List<string[]> ReadRows(SpreadsheetDocument doc, string sheetName)
+            {
+                var s = doc.WorkbookPart!.Workbook.Sheets!.Elements<Sheet>().Single(x => x.Name!.Value == sheetName);
+                var ws = ((WorksheetPart)doc.WorkbookPart.GetPartById(s.Id!)).Worksheet;
+                return ws.GetFirstChild<SheetData>()!.Elements<Row>()
+                    .Select(r => r.Elements<Cell>().Select(c => c.InlineString?.Text?.Text ?? c.CellValue?.Text ?? "").ToArray())
+                    .ToList();
+            }
+            var execRows = ReadRows(wb, "Executive Summary");
+            Assert.Contains(execRows, r => r.Length >= 2 && r[0] == "Total Risk Findings" && r[1] == expectedRiskFindings.ToString());
+            Assert.Contains(execRows, r => r.Length >= 2 && r[0] == "Total Activity Findings" && r[1] == expectedActivityFindings.ToString());
+
+            var orgRows = ReadRows(wb, "Organizational Exposure");
+            Assert.Equal(["SAP User Group", "Distinct Users", "Distinct Risks", "Distinct Activities", "Risk Findings", "Activity Findings"], orgRows[0]);
+            var orgFooter = orgRows.Last();
+            Assert.Equal("Distinct totals", orgFooter[0]);
+            Assert.Equal(expectedUsers.ToString(), orgFooter[1]);
+            Assert.Equal(expectedRiskFindings.ToString(), orgFooter[4]);
+            Assert.Equal(expectedActivityFindings.ToString(), orgFooter[5]);
+        }
+
+        var sumDocx = await Post("/api/reports/run/sod_risk_summary", new { dataset = "risk_summary", format = "docx", context = "current" });
+        Assert.True(sumDocx.IsSuccessStatusCode);
+        using (var ms = new MemoryStream(await sumDocx.Content.ReadAsByteArrayAsync()))
+        using (var doc = WordprocessingDocument.Open(ms, false))
+        {
+            var body = doc.MainDocumentPart!.Document.Body!.InnerText;
+            Assert.Contains("Total Risk Findings", body);
+            Assert.Contains("Total Activity Findings", body);
+            Assert.Contains("Risk Findings", body);
+            Assert.Contains("Activity Findings", body);
+        }
+
+        // 3. SoD Matrix (risk_matrix & activity_matrix) and SoD Analysis expose distinct findings counts
+        var rmPrev = JsonNode.Parse(await (await Post("/api/reports/preview/sod_matrix", new { dataset = "risk_matrix", format = "xlsx", context = "current" })).Content.ReadAsStringAsync())!;
+        Assert.Equal(expectedRiskFindings, (int)rmPrev["summary"]!["total_risk_findings"]!);
+        var amPrev = JsonNode.Parse(await (await Post("/api/reports/preview/sod_matrix", new { dataset = "activity_matrix", format = "xlsx", context = "current" })).Content.ReadAsStringAsync())!;
+        Assert.Equal(expectedActivityFindings, (int)amPrev["summary"]!["total_activity_findings"]!);
+        var anaPrev = JsonNode.Parse(await (await Post("/api/reports/preview/sod_analysis", new { dataset = "users", format = "xlsx", context = "current" })).Content.ReadAsStringAsync())!;
+        Assert.Equal(expectedRiskFindings, (int)anaPrev["summary"]!["total_risk_findings"]!);
+        Assert.Equal(expectedActivityFindings, (int)anaPrev["summary"]!["total_activity_findings"]!);
+
+        // 4. Accepting a risk NEVER reduces detected Total Risk Findings or Total Activity Findings
+        var queue = JsonNode.Parse(await _client.GetStringAsync("/api/sod/queue?context=current&kind=acceptance&limit=1"))!;
+        var generation = (string)queue["generation"]!;
+        var item = queue["items"]!.AsArray().First()!.AsObject();
+        var acceptResp = await Post("/api/sod/decisions/acceptance", new
+        {
+            expected_revision = 0,
+            expected_generation = generation,
+            decision = "Accepted",
+            reviewer = "Test Reviewer",
+            justification = "Business risk accepted for RC-UX-08 verification",
+            items = new[]
+            {
+                new
+                {
+                    key = (string)item["key"]!,
+                    user = (string)item["user"]!,
+                    @ref = (string)item["ref"]!,
+                    evidence_version = (string)item["evidence_version"]!,
+                },
+            },
+        });
+        Assert.True(acceptResp.IsSuccessStatusCode, await acceptResp.Content.ReadAsStringAsync());
+
+        var afterAccept = JsonNode.Parse(await (await Post("/api/reports/preview/sod_risk_summary", new { dataset = "risk_summary", format = "xlsx", context = "current" })).Content.ReadAsStringAsync())!["summary"]!;
+        Assert.Equal(expectedRiskFindings, (int)afterAccept["total_risk_findings"]!);
+        Assert.Equal(expectedActivityFindings, (int)afterAccept["total_activity_findings"]!);
+
+        // 5. Historical comparison between two periods in Formal Access Review (distinct-identity deltas + zero-baseline safe math)
+        async Task<int> PeriodRev() => (int)JsonNode.Parse(await _client.GetStringAsync("/api/sod/periods"))!["revision"]!;
+        async Task<string> CreatePeriod(string name, string start, string end, string evalDate)
+        {
+            var r = await Post("/api/sod/periods", new { name, start, end, evaluation_date = evalDate, expected_revision = await PeriodRev() });
+            Assert.True(r.IsSuccessStatusCode, await r.Content.ReadAsStringAsync());
+            return (string)JsonNode.Parse(await r.Content.ReadAsStringAsync())!["period"]!["id"]!;
+        }
+        async Task DecideAll(string ctx, string kind, string decision, Dictionary<string, object?>? extra = null)
+        {
+            var q = JsonNode.Parse(await _client.GetStringAsync($"/api/sod/queue?context={ctx}&kind={kind}&limit=200"))!;
+            var allItems = q["items"]!.AsArray().Select(i => i!.AsObject()).ToList();
+            for (var offset = 200; offset < (int)q["total"]!; offset += 200)
+                allItems.AddRange(JsonNode.Parse(await _client.GetStringAsync($"/api/sod/queue?context={ctx}&kind={kind}&limit=200&offset={offset}"))!["items"]!.AsArray().Select(i => i!.AsObject()));
+            foreach (var chunk in allItems.Chunk(100))
+            {
+                var info = JsonNode.Parse(await _client.GetStringAsync($"/api/sod/context?context={ctx}"))!;
+                var payload = new JsonObject
+                {
+                    ["context"] = ctx,
+                    ["expected_revision"] = (int)info["revision"]!,
+                    ["expected_generation"] = (string)info["generation"]!,
+                    ["decision"] = decision,
+                    ["justification"] = "RC-UX-08 historical comparison verification",
+                    ["items"] = new JsonArray([.. chunk.Select(i => (JsonNode?)new JsonObject
+                    {
+                        ["key"] = i["key"]!.DeepClone(),
+                        ["user"] = i["user"]!.DeepClone(),
+                        ["ref"] = i["ref"]!.DeepClone(),
+                        ["evidence_version"] = i["evidence_version"]!.DeepClone(),
+                    })]),
+                };
+                foreach (var (k, v) in extra ?? []) payload[k] = JsonValue.Create(v);
+                var r = await _client.PostAsync($"/api/sod/decisions/{kind}", new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json"));
+                Assert.True(r.IsSuccessStatusCode, await r.Content.ReadAsStringAsync());
+            }
+        }
+        async Task Transition(string pid, string toState, Dictionary<string, object?>? extra = null)
+        {
+            var info = JsonNode.Parse(await _client.GetStringAsync($"/api/sod/context?context={pid}"))!;
+            var payload = new JsonObject
+            {
+                ["state"] = toState,
+                ["expected_revision"] = await PeriodRev(),
+                ["expected_review_revision"] = (int)info["revision"]!,
+            };
+            foreach (var (k, v) in extra ?? []) payload[k] = JsonValue.Create(v);
+            var r = await _client.PostAsync($"/api/sod/periods/{pid}/transition", new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json"));
+            Assert.True(r.IsSuccessStatusCode, await r.Content.ReadAsStringAsync());
+        }
+
+        var p1Id = await CreatePeriod("Baseline P1", "2026-01-01", "2026-03-31", "2026-03-31");
+        await Transition(p1Id, "In review");
+        await DecideAll(p1Id, "activity", "Approved");
+        await DecideAll(p1Id, "acceptance", "Accepted", new() { ["approver"] = "Approver", ["expires"] = "2099-12-31" });
+        await Transition(p1Id, "Ready for approval");
+        await Transition(p1Id, "Approved", new() { ["confirm"] = true, ["approval_date"] = "2026-03-31" });
+
+        var p2Id = await CreatePeriod("Followup P2", "2026-04-01", "2026-06-30", "2026-06-30");
+
+        var cmpJson = JsonNode.Parse(await _client.GetStringAsync($"/api/sod/periods/compare?left={p1Id}&right={p2Id}"))!;
+        var fc = cmpJson["findings_comparison"]!;
+        Assert.Equal(expectedRiskFindings, (int)fc["previous_findings"]!);
+        Assert.Equal(expectedRiskFindings, (int)fc["current_findings"]!);
+        Assert.Equal(0, (int)fc["newly_detected"]!);
+        Assert.Equal(0, (int)fc["no_longer_detected"]!);
+        Assert.Equal(0, (int)fc["net_reduction"]!);
+        Assert.Equal(0.0, (double)fc["reduction_pct"]!);
+
+        var formalPrev = await Post("/api/reports/preview/formal_access_review", new
+        {
+            dataset = "formal_review",
+            format = "docx",
+            context_mode = "fixed",
+            context = p2Id,
+            document_options = new { previous_period_id = p1Id, include_appendices = false },
+        });
+        Assert.True(formalPrev.IsSuccessStatusCode, await formalPrev.Content.ReadAsStringAsync());
+        var formalPrevJson = JsonNode.Parse(await formalPrev.Content.ReadAsStringAsync())!;
+        Assert.Equal(expectedRiskFindings, (int)formalPrevJson["summary"]!["total_risk_findings"]!);
+        Assert.Equal(expectedActivityFindings, (int)formalPrevJson["summary"]!["total_activity_findings"]!);
+
+        var formalDocx = await Post("/api/reports/run/formal_access_review", new
+        {
+            dataset = "formal_review",
+            format = "docx",
+            context_mode = "fixed",
+            context = p2Id,
+            document_options = new { previous_period_id = p1Id, include_appendices = false },
+        });
+        Assert.True(formalDocx.IsSuccessStatusCode, await formalDocx.Content.ReadAsStringAsync());
+        using (var ms = new MemoryStream(await formalDocx.Content.ReadAsByteArrayAsync()))
+        using (var doc = WordprocessingDocument.Open(ms, false))
+        {
+            var body = doc.MainDocumentPart!.Document.Body!.InnerText;
+            Assert.Contains("Previous findings", body);
+            Assert.Contains("Current findings", body);
+            Assert.Contains("Newly detected", body);
+            Assert.Contains("No longer detected", body);
+            Assert.Contains("Net reduction", body);
+            Assert.Contains("Reduction %", body);
+        }
+    }
 }
