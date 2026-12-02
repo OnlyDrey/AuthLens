@@ -7,7 +7,7 @@ import {ConfigurableTable} from '@/components/Shared/ConfigurableTable'
 import {useReviewerName} from '@/hooks/useReviewerIdentity'
 import { Dialog } from '@/components/Shared/Dialog'
 import { type ReviewEvidence } from '@/components/Shared/ReviewFindings'
-import { PageHeader, MetadataList } from '@/components/Shared/Presentation'
+import { PageHeader, StatusBadge } from '@/components/Shared/Presentation'
 import { ClipboardCheck as PageIcon } from 'lucide-react'
 import { Kpi } from '@/components/Shared/Kpi'
 import { kpiTone } from '@/lib/kpiTone'
@@ -97,6 +97,8 @@ interface Results {
 }
 const SORTS = [{ value: 'username', label: 'SAP username' }, { value: 'name', label: 'Employee' }, { value: 'sap_validity', label: 'SAP validity' }, { value: 'lock_status', label: 'SAP lock status' }, { value: 'ad_status', label: 'AD status' }, { value: 'review_state', label: 'Review state' }, { value: 'priority', label: 'Priority' }]
 const matchLabel = (status: string) => ({matched:'Matched',duplicate_email:'Duplicate Email',missing_email:'Missing Email',ambiguous:'Ambiguous Match',unmatched:'Unmatched',disabled:'Disabled',unavailable:'Unavailable'} as Record<string,string>)[status] || status.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())
+const matchTone = (status: string): 'success' | 'warning' | 'error' | 'neutral' =>
+  status === 'matched' ? 'success' : status === 'ambiguous' || status === 'duplicate_email' ? 'error' : status === 'unmatched' || status === 'missing_email' ? 'warning' : 'neutral'
 const changeText = (change: PositionChange) => [
   change.fields.includes('department') && `Department ${change.previous_department} → ${change.current_department}`,
   change.fields.includes('title') && `Job title ${change.previous_title} → ${change.current_title}`,
@@ -302,114 +304,147 @@ export function AccountReview({ onUser, mode = 'review' }: { onUser: (name: stri
       const name = await downloadFile(positions ? '/api/account-review/positions/export' : '/api/account-review/export', { params: new URLSearchParams(params), namePattern: /^authlens-(account-review-review|position-changes)-\d{4}-\d{2}-\d{2}\.csv$/, isCurrent: () => generation.current === started })
       setFeedback(!name ? 'Export cancelled because the filters changed.' : positions ? `Position changes exported to ${name}.` : 'Review CSV exported.')
     })
+  const saveDecision = () => {
+    if (!editing) return
+    void action(async () => {
+      await apiRequest(
+        `/api/account-review/decision/${encodeURIComponent(editing.username)}`,
+        'POST',
+        {
+          state: decision,
+          reviewer: reviewer.trim(),
+          rationale: rationale.trim(),
+          evidence_version: editing.evidence_version,
+          expected_decision: editing.decision?.timestamp ?? '',
+        },
+      )
+      await qc.invalidateQueries({
+        predicate: (q) =>
+          ['account-review', 'review-history', 'dashboard'].includes(
+            String(q.queryKey[0]),
+          ),
+      })
+      setEditing(null)
+      setFeedback('Review decision saved locally.')
+    })
+  }
   const editor = editing ? (
-        <Dialog title={`Review account · ${editing.username}`} onClose={closeEditor}><section
+        <Dialog
+          title={`Review account · ${editing.username}`}
+          size="medium"
+          onClose={closeEditor}
+          footer={(
+            <>
+              <Button disabled={busy} onClick={closeEditor}>
+                Cancel review changes
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!reviewIdentity.canReview || reviewIdentity.loading || busy || !reviewer.trim() || !rationale.trim()}
+                onClick={saveDecision}
+              >
+                <Save size={16} aria-hidden="true" />
+                Save review decision
+              </Button>
+            </>
+          )}
+        ><section
           className="review-dialog"
           aria-label={`Review decision for ${editing.username}`}
         >
-          <section aria-label="SAP identity" className="review-dialog-section"><h3>SAP identity</h3>
-            <MetadataList items={[
-              {label:'SAP username',value:<SAPUserLink reviewSupported={false} username={editing.username} copyLabel="username"/>},
-              {label:'Employee',value:editing.name||'Name unavailable'},
-              {label:'SAP user group',value:editing.groups.join(', ')||'Group unavailable'},
-              {label:'Directory match',value:matchLabel(editing.match_status)},
-            ]}/>
-            <div className="ui-toolbar"><Button onClick={()=>{if(rationale!==(editing.decision?.rationale||'')||decision!==editing.review_state){if(!window.confirm('Discard unsaved review changes and investigate this user?'))return}setEditing(null);onUser(editing.username)}}><ArrowUpRight size={16} aria-hidden="true"/>Investigate SAP user</Button></div>
+          <section aria-label="SAP identity" className="review-dialog-card review-identity-card">
+            <div className="review-identity-head">
+              <div className="review-identity-primary">
+                <h3 className="sr-only">SAP identity</h3>
+                <span className="review-identity-username">
+                  <SAPUserLink reviewSupported={false} username={editing.username} copyLabel="username" />
+                </span>
+                <StatusBadge tone={matchTone(editing.match_status)}>{matchLabel(editing.match_status)}</StatusBadge>
+              </div>
+              <Button size="compact" onClick={()=>{if(rationale!==(editing.decision?.rationale||'')||decision!==editing.review_state){if(!window.confirm('Discard unsaved review changes and investigate this user?'))return}setEditing(null);onUser(editing.username)}}>
+                <ArrowUpRight size={14} aria-hidden="true"/>Investigate SAP user
+              </Button>
+            </div>
+            <dl className="review-identity-meta">
+              <div><dt>Employee</dt><dd>{editing.name || 'Name unavailable'}</dd></div>
+              <div><dt>SAP user group</dt><dd>{editing.groups.join(', ') || 'Group unavailable'}</dd></div>
+              <div><dt>Directory match</dt><dd>{matchLabel(editing.match_status)}</dd></div>
+            </dl>
           </section>
-          {editing.classification.status !== 'Unassigned' && <FunctionalGroupReview username={editing.username}
+          {(editing.classification.status !== 'Unassigned' || Boolean(editing.manager_change)) && <FunctionalGroupReview username={editing.username}
             department={editing.position_change?.fields.includes('department') ? { previous: editing.position_change.previous_department, current: editing.position_change.current_department } : undefined}
             title={editing.position_change?.fields.includes('title') ? { previous: editing.position_change.previous_title, current: editing.position_change.current_title } : undefined}
             manager={editing.manager_change ? { previous: editing.manager_change.previous_manager, current: editing.manager_change.current_manager } : null}
             detectedAt={editing.position_change?.detected_at ?? editing.manager_change?.detected_at} />}
-          {editing.position_change&&<section aria-label="Position change that triggered this review" className="review-dialog-section review-dialog-trigger"><h3>Organizational position changes</h3>
-            <ConfigurableTable aria-label="Position change comparison" className="review-change-table"><thead><tr><th scope="col"><span className="sr-only">Field</span></th><th scope="col" data-wrap="text">Previous (last known)</th><th scope="col" data-wrap="text">Current</th></tr></thead><tbody>
+          {editing.position_change&&<section aria-label="Position change that triggered this review" className="review-dialog-card review-dialog-trigger"><h3>Organizational position changes</h3>
+            <div className="overflow-x-auto"><ConfigurableTable aria-label="Position change comparison" className="review-change-table"><thead><tr><th scope="col"><span className="sr-only">Field</span></th><th scope="col" data-wrap="text">Previous (last known)</th><th scope="col" data-wrap="text">Current</th></tr></thead><tbody>
               <tr><th scope="row">Department</th><td>{editing.position_change.previous_department||'—'}</td><td data-changed={editing.position_change.fields.includes('department')||undefined}>{editing.position_change.current_department||'—'}</td></tr>
               <tr><th scope="row">Job title</th><td>{editing.position_change.previous_title||'—'}</td><td data-changed={editing.position_change.fields.includes('title')||undefined}>{editing.position_change.current_title||'—'}</td></tr>
               <tr><th scope="row">Employee Directory snapshot</th><td>{editing.position_change.previous_imported_at?`Imported ${formatTimestamp(editing.position_change.previous_imported_at)}`:'Import time not recorded'}</td><td>First detected {formatTimestamp(editing.position_change.detected_at)}</td></tr>
-            </tbody></ConfigurableTable>
+            </tbody></ConfigurableTable></div>
             <p className="ui-description">The organizational change itself happened at an unknown time between the two imports. A position change prompts a review; it is not evidence that access is inappropriate.</p></section>}
-          {actionError&&feedback&&<p role="alert">{feedback}</p>}
-          <section aria-label="Review decision" className="review-dialog-section"><h3>Review decision</h3>
-          <div className="review-dialog-fields">
-          <Filter label="Reviewer">
-            <input
-              className={inputClass}
-              disabled={busy}
-              maxLength={120}
-              readOnly
-              value={reviewer}
-              onChange={(e) => setReviewer(e.target.value)}
-            />
-          </Filter>
-          <Filter label="Decision">
-            <Select
-              className={inputClass}
-              aria-label="Decision"
-              disabled={busy}
-              value={decision}
-              onChange={(e) => setDecision(e.target.value)}
-            >
-              {data?.review_states.map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </Select>
-          </Filter>
-          </div>
-          <Filter label="Rationale">
-            <textarea
-              className={inputClass}
-              disabled={busy}
-              maxLength={2000}
-              rows={4}
-              placeholder="Why this decision follows from the current evidence"
-              value={rationale}
-              onChange={(e) => setRationale(e.target.value)}
-            />
-          </Filter>
-          <p className="text-xs">
-            Review decisions are application annotations. Identity provenance is recorded; Desktop profiles are
-            self-declared, not an authenticated approval, and nothing is sent to
-            or changed in SAP or Active Directory.
-          </p>
-          <div className="review-decision-actions"><Button
-            variant="primary"
-            disabled={!reviewIdentity.canReview || reviewIdentity.loading || busy || !reviewer.trim() || !rationale.trim()}
-            onClick={() =>
-              void action(async () => {
-                await apiRequest(
-                  `/api/account-review/decision/${encodeURIComponent(editing.username)}`,
-                  'POST',
-                  {
-                    state: decision,
-                    reviewer: reviewer.trim(),
-                    rationale: rationale.trim(),
-                    evidence_version: editing.evidence_version,
-                    expected_decision: editing.decision?.timestamp ?? '',
-                  },
-                )
-                await qc.invalidateQueries({
-                  predicate: (q) =>
-                    ['account-review', 'review-history', 'dashboard'].includes(
-                      String(q.queryKey[0]),
-                    ),
-                })
-                setEditing(null)
-                setFeedback('Review decision saved locally.')
-              })
-            }
-          >
-            <Save size={16} />
-            Save review decision
-          </Button>
-          <Button
-            className="settings-secondary-button"
-            disabled={busy}
-            onClick={closeEditor}
-          >
-            Cancel review changes
-          </Button></div>
+          {actionError&&feedback&&<p role="alert" className="text-sm text-[var(--error)]">{feedback}</p>}
+          <section aria-label="Review decision" className="review-dialog-card">
+            <h3>Review decision</h3>
+            <div className="review-dialog-fields">
+              <Filter label="Reviewer">
+                <input
+                  className={inputClass}
+                  disabled={busy}
+                  maxLength={120}
+                  readOnly
+                  value={reviewer}
+                  onChange={(e) => setReviewer(e.target.value)}
+                />
+              </Filter>
+              <Filter label="Decision">
+                <Select
+                  className={inputClass}
+                  aria-label="Decision"
+                  disabled={busy}
+                  value={decision}
+                  onChange={(e) => setDecision(e.target.value)}
+                >
+                  {data?.review_states.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </Select>
+              </Filter>
+            </div>
+            <Filter label="Rationale">
+              <textarea
+                className={inputClass}
+                disabled={busy}
+                maxLength={2000}
+                rows={3}
+                placeholder="Why this decision follows from the current evidence"
+                value={rationale}
+                onChange={(e) => setRationale(e.target.value)}
+              />
+            </Filter>
+            <p className="ui-description text-xs">
+              Review decisions are application annotations. Identity provenance is recorded; Desktop profiles are
+              self-declared, not an authenticated approval, and nothing is sent to
+              or changed in SAP or Active Directory.
+            </p>
           </section>
-          <section aria-label="Review history" className="review-dialog-section"><h3>Previous decisions</h3>{history.isError&&<p role="alert">Review history could not be loaded. Existing annotations are retained.</p>}{history.isLoading&&<p role="status">Loading review history…</p>}{history.data&&!history.data.total&&<p>No previous decisions recorded.</p>}{history.data?.items.map((event,index)=><article key={`${event.timestamp}-${index}`} className="review-history-entry"><div><strong>{event.state}</strong><span>{event.reviewer} · {formatTimestamp(event.timestamp)}</span></div><p>{event.rationale}</p></article>)}<Pagination label="Review history pages" offset={historyOffset} total={history.data?.total||0} limit={25} onChange={setHistoryOffset}/></section>
+          <section aria-label="Review history" className="review-dialog-card">
+            <h3>Previous decisions</h3>
+            {history.isError&&<p role="alert">Review history could not be loaded. Existing annotations are retained.</p>}
+            {history.isLoading&&<p role="status">Loading review history…</p>}
+            {history.data&&!history.data.total&&<p className="ui-description">No previous decisions recorded.</p>}
+            {!!history.data?.items.length && (
+              <div className="review-history-list">
+                {history.data.items.map((event,index)=>(
+                  <article key={`${event.timestamp}-${index}`} className="review-history-entry">
+                    <div><strong>{event.state}</strong><span>{event.reviewer} · {formatTimestamp(event.timestamp)}</span></div>
+                    <p>{event.rationale}</p>
+                  </article>
+                ))}
+              </div>
+            )}
+            <Pagination label="Review history pages" offset={historyOffset} total={history.data?.total||0} limit={25} onChange={setHistoryOffset}/>
+          </section>
         </section></Dialog>
   ) : null
   if (positions) {
