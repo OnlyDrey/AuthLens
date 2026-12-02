@@ -286,7 +286,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
 .detail-button:hover { background:var(--hover); }
 .detail-button:focus-visible { outline:var(--focus-width) solid var(--focus); outline-offset:var(--focus-offset); }
 .detail-button svg { flex-shrink:0; }
-.service-notice { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-3); width:calc(100% - 48px); max-width:1488px; margin:16px auto 0; border:1px solid var(--border); border-radius:var(--radius-card); background:var(--surface); padding:16px; }
+.service-notice { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-3); width:100%; margin:0; border:1px solid var(--border); border-radius:var(--radius-card); background:var(--surface); padding:16px; }
 .service-notice > button { margin-left:auto; }
 
 /* Only the empty/error data-source action; shared controls retain their styles. */

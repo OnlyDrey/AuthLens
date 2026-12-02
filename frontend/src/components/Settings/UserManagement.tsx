@@ -25,9 +25,11 @@ const roleName=(role:string)=>role.charAt(0).toUpperCase()+role.slice(1)
 
 /** Settings → Users & Security (BUG-08): three focused tabs — Users, Session Management and Security Audit.
  *  Every account mutation is authorized and audited by the server; session settings reuse the shared Settings draft and Apply settings workflow. */
-export function UserManagement({draft,saved,onChange}:{draft?:Configuration|null;saved?:Configuration|null;onChange?:(next:Configuration)=>void}){
+export function UserManagement({draft,saved,onChange,tab:controlledTab,onTabChange}:{draft?:Configuration|null;saved?:Configuration|null;onChange?:(next:Configuration)=>void;tab?:'users'|'session'|'audit';onTabChange?:(next:'users'|'session'|'audit')=>void}){
  const qc=useQueryClient(),me=useAuthentication().user
- const [tab,setTab]=useState<'users'|'session'|'audit'>('users')
+ const [localTab,setLocalTab]=useState<'users'|'session'|'audit'>('users')
+ const tab = controlledTab ?? localTab
+ const setTab = (next: 'users'|'session'|'audit') => { setLocalTab(next); onTabChange?.(next) }
  const sessionPolicy:SessionInactivitySettings=draft?.session_inactivity??DEFAULT_SESSION_INACTIVITY
  const savedPolicy:SessionInactivitySettings=saved?.session_inactivity??DEFAULT_SESSION_INACTIVITY
  const sessionDirty=Boolean(draft&&saved&&(sessionPolicy.enabled!==savedPolicy.enabled||sessionPolicy.timeout_minutes!==savedPolicy.timeout_minutes))

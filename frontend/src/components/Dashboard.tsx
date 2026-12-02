@@ -8,7 +8,7 @@ import {ModuleBadge} from '@/components/Modules/ModuleBadge'
 import {useSourceEvidence} from '@/components/Settings/SourceStatus'
 import { PageHeader, SectionHeader, StatusBadge, Toolbar } from '@/components/Shared/Presentation'
 import { ModeBadge } from '@/components/Shared/StatusBadges'
-import { RefreshCw, AlertTriangle, Loader2, CircleDashed, LayoutDashboard, ShieldAlert, ShieldCheck, HeartPulse, BarChart3, SlidersHorizontal, UsersRound as ConflictUsers, Layers, ExternalLink, Eraser } from 'lucide-react'
+import { RefreshCw, AlertTriangle, CheckCircle2, Loader2, CircleDashed, LayoutDashboard, ShieldAlert, ShieldCheck, HeartPulse, BarChart3, SlidersHorizontal, UsersRound as ConflictUsers, Layers, ExternalLink, Eraser } from 'lucide-react'
 import { formatTimestamp } from '@/lib/dateFormat'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
@@ -75,8 +75,9 @@ function DataLifecycleStatus({ state, validatedAt, warning, onConfigure, canAdmi
   if (!text[state]) return null
   return (
     <p className="dashboard-status" data-state={state} role={state === 'refresh-failed' ? 'alert' : 'status'} aria-live="polite">
-      {(state === 'refreshing' || state === 'initial-load' || state === 'loading') && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
-      {state === 'refresh-failed' && <AlertTriangle size={14} aria-hidden="true" />}
+      {(state === 'refreshing' || state === 'initial-load' || state === 'loading') && <Loader2 size={14} className="dashboard-status-icon animate-spin" aria-hidden="true" />}
+      {state === 'ready' && <CheckCircle2 size={14} className="dashboard-status-icon" data-tone="success" aria-hidden="true" />}
+      {(state === 'refresh-failed' || state === 'unavailable') && <AlertTriangle size={14} className="dashboard-status-icon" data-tone="warning" aria-hidden="true" />}
       <span>{text[state]}</span>
     </p>
   )
@@ -416,7 +417,7 @@ export function Dashboard() {
       <DashboardSection key="sod" title="Segregation of Duties" icon={<ShieldAlert size={18} aria-hidden="true" />} footnote={footnote}>
         <div className="dashboard-card-state">
           <p className="text-sm text-[var(--muted)]">SoD analysis is not available. {cause}</p>
-          {g.reason !== 'sod_disabled' && canAdmin && <Button size="compact" onClick={() => change({ settings: true, settingsTarget: first.target })}><Database size={14} aria-hidden="true"/>Open {first.label === 'SoD matrix' ? 'SoD' : first.label} source</Button>}
+          {g.reason !== 'sod_disabled' && canAdmin && <Button size="compact" onClick={() => change({ settings: true, settingsTarget: `data-sources/${first.target}` })}><Database size={14} aria-hidden="true"/>Open {first.label === 'SoD matrix' ? 'SoD' : first.label} source</Button>}
         </div>
       </DashboardSection>
     )
@@ -458,7 +459,7 @@ export function Dashboard() {
               return (
                 <li key={source.id}>
                   {canAdmin ? (
-                    <button type="button" className="dashboard-source" data-state={state.key} data-source={source.id} aria-label={`${SOURCE_NAMES[source.id] ?? source.name}: ${state.label}. Open source settings`} onClick={() => change({ settings: true, settingsTarget: source.id as 'roles' | 'users' | 'employees' | 'sod' })}>
+                    <button type="button" className="dashboard-source" data-state={state.key} data-source={source.id} aria-label={`${SOURCE_NAMES[source.id] ?? source.name}: ${state.label}. Open source settings`} onClick={() => change({ settings: true, settingsTarget: `data-sources/${source.id}` as 'data-sources/roles' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod' })}>
                       {body}
                     </button>
                   ) : (

@@ -194,8 +194,8 @@ export function RefreshReportDialog({
                       onClose()
                       changeView({
                         settings: true,
-                        settingsTarget: result.source as
-                          'roles' | 'users' | 'employees' | 'sod',
+                        settingsTarget: `data-sources/${result.source}` as
+                          'data-sources/roles' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod',
                       })
                     }}
                   >

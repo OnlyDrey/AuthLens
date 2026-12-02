@@ -1,7 +1,7 @@
 import {useSodSubject,useSodContext} from '@/components/Sod/SodShared'
 import { MainNavigation, MainNavigationGroup, MainNavigationItem } from '@/components/Shared/Navigation'
 import { availableReportsNavigation, availableReviewsViews, SOD_VIEWS, USERS_VIEWS } from '@/lib/navigationItems'
-import { pageHref, reportsHref, reviewsHref, sodHref, usersHref, useHistoryValue, useViewHistory } from '@/hooks/useViewHistory'
+import { destinationKey, pageHref, reportsHref, reviewsHref, sodHref, usersHref, useHistoryValue, useViewHistory } from '@/hooks/useViewHistory'
 import { useReportAvailability } from '@/api/reports'
 import { DISCARD_PROMPT, settingsDirty } from '@/lib/settingsGuard'
 import { getAppScrollTop, setAppScrollTop } from '@/lib/appScroll'
@@ -33,7 +33,8 @@ export function App() {
   const [settingsOpen] = useHistoryValue('settings')
   const [kpiNavigation] = useHistoryValue('kpiNavigation')
   const [catalogueArea] = useHistoryValue('catalogueArea')
-  const { change } = useViewHistory()
+  const { view, change } = useViewHistory()
+  const activeDest = destinationKey(view)
   const configuration = useQuery({ queryKey: ['configuration'], queryFn: fetchConfiguration })
   // Unknown (still loading or unreadable) keeps the entry; only an explicit saved "off" hides it.
   const sodEnabled = configuration.data?.settings.features?.sod !== false
@@ -44,23 +45,24 @@ export function App() {
   const showReportsNav = reportPages.length > 0 || reportAvailability.isError || reportAvailability.incompatible || page === 'reports'
   const [visited, setVisited] = useState(() => new Set([page]))
   const scrollPositions = useRef<Record<string, number>>({})
-  // BUG-08: main navigation is a page boundary. Each visit through it opens the page fresh: pages kept mounted are remounted (their search and
-  // temporary filters reset) and the page's temporary filter state in the view history is cleared. Saved Filters stay stored and can be applied
-  // again. Contextual navigation (Dashboard tiles, Open in Reviews, user or role links) carries its explicit destination context through
-  // change() and is unaffected; Back and Forward restore the history entry they return to. Panels, modals, paging, sorting, refreshes, review
-  // decisions and theme changes never pass this boundary.
+  // RC-BUG-22: every destination page/tab transition resets transient page filters (history-stored filters are cleared in useViewHistory.change
+  // unless explicitly supplied by a drilldown/link; kept-alive pages remount on destination change so local search/filter state resets cleanly).
+  // Saved Filters definitions, column visibility, page size, theme, sodContext, same-page panels/sorting/paging and Back/Forward stay intact.
   const [visits, setVisits] = useState<Record<string, number>>({})
+  const previousDest = useRef(activeDest)
+  useLayoutEffect(() => {
+    if (previousDest.current !== activeDest) {
+      previousDest.current = activeDest
+      setVisits(previous => ({ ...previous, [activeDest]: (previous[activeDest] || 0) + 1 }))
+    }
+  }, [activeDest])
   const freshPage = (next: string, force = false): Record<string, unknown> => {
-    // Views of one module (Users pages including Release Access; SoD and Reviews as one review workspace) share their filters by design: only a module change resets.
-    const workspace = (value: string) => value === 'sod' || value === 'reviews' ? 'review' : value === 'releases' ? 'users' : value
-    // A main-navigation link is a boundary (`force`): it opens the landing page fresh, also from another page of the same module. The review workspace
-    // (SoD and Reviews) is the exception by design: its filters, subject and review context are shared, so moving between them never changes scope.
-    if ((!force || workspace(next) === 'review') && workspace(page) === workspace(next) && !settingsOpen) return {}
+    if (!force && page === next && !settingsOpen) return {}
     setVisits(previous => ({ ...previous, [next]: (previous[next] || 0) + 1 }))
     return next === 'roles' ? { catalogueArea: undefined }
       : next === 'users' ? { accessSubjectFilters: undefined, accountReviewFilters: undefined, userComparison: undefined, reviewFindings: undefined, assignmentBand: undefined, user: '', userContext: {}, userTrail: [] }
       : next === 'releases' ? { release: null, releaseContext: '', accessSubjectFilters: undefined }
-      : next === 'sod' || next === 'reviews' ? { sodFilters: undefined, sodExplorer: undefined, bulkSelectMatching: undefined, accountReviewFilters: undefined, reviewFindings: undefined }
+      : next === 'sod' || next === 'reviews' ? { sodFilters: undefined, queueProgress: undefined, sodExplorer: undefined, bulkSelectMatching: undefined, bulkPicks: undefined, accountReviewFilters: undefined, reviewFindings: undefined }
       : {}
   }
   const navigate = (next: 'dashboard'|'roles'|'users'|'releases'|'sod'|'reviews'|'reports') => { scrollPositions.current[page] = getAppScrollTop(); scrollPositions.current[next] = 0; setVisited(previous => new Set([...previous, next])); change({page:next, detailRole:null, settings:false, ...freshPage(next)} as never) }
@@ -148,7 +150,7 @@ export function App() {
           />
       }
       </div>}
-      {visited.has('users') && <div hidden={page!=='users'}><MappingAvailability><UserAccess key={`${JSON.stringify(userContext)}:${kpiNavigation?.users || 0}:${visits.users || 0}`} initialUser={selectedUser} initialRole={userContext.role} initialTcode={userContext.tcode} onRole={setDetailRole} onRelease={investigateRelease}/></MappingAvailability></div>}
+      {visited.has('users') && <div hidden={page!=='users'}><MappingAvailability><UserAccess key={`${JSON.stringify(userContext)}:${kpiNavigation?.users || 0}:${visits['users:directory'] || 0}:${visits['users:compare'] || 0}:${visits.users || 0}`} initialUser={selectedUser} initialRole={userContext.role} initialTcode={userContext.tcode} onRole={setDetailRole} onRelease={investigateRelease}/></MappingAvailability></div>}
       {visited.has('releases') && <div hidden={page!=='releases'}><MappingAvailability><ReleaseRoles key={`${releaseContext}:${kpiNavigation?.releases || 0}:${visits.releases || 0}`} initialRole={releaseDrill?.role || ''} onUser={user=>investigateUsers({user})}/></MappingAvailability></div>}
       {sodEnabled&&subject&&!detailRole&&!settingsOpen&&<Suspense fallback={null}><SodInvestigation context={sodContext} user={subject.user} risk={subject.risk} activity={subject.activity} role={subject.role} onClose={()=>setSubject(null)} onScope={setSubject}/></Suspense>}
       <RoleDetailPanel navigation={page === 'roles' && detailRole ? catalogueNavigation : undefined} parent={page === 'sod' ? 'SoD' : page === 'reviews' ? 'Reviews' : page === 'reports' ? 'Reports' : page === 'users' ? 'Users' : page === 'releases' ? 'Release Access' : 'Role Lookup'} roleName={detailRole} onClose={() => setDetailRole(null)} onUsers={role=>investigateUsers({role})} onTcodeUsers={tcode=>investigateUsers({tcode})}/>
