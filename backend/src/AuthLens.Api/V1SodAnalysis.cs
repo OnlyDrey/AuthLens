@@ -76,7 +76,8 @@ public static class V1SodAnalysis
             c.Snapshot.Ids.Roles, c.Snapshot.Ids.Users, c.Snapshot.Ids.Sod, c.Snapshot.Ids.Employees, c.Revision, query.AsOf.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), query.Validity, query.SelectedRoles,
             mapping, directoryEnabled, sodEnabled, references.ToJsonString(),
         });
-        lock (Cache) if (Cache.TryGetValue(generation, out var cached)) return (cached, null);
+        var cacheKey = $"{services.GetRequiredService<HostSettings>().DataDirectory}|{generation}";
+        lock (Cache) if (Cache.TryGetValue(cacheKey, out var cached)) return (cached, null);
         var entries = c.Storage["entries"]!.AsObject();
         var enabled = entries.ToDictionary(p => p.Key, p => (bool?)p.Value!["metadata"]!["enabled"] ?? true, StringComparer.Ordinal);
         var sod = sodEnabled ? c.Snapshot.Sod : null;
@@ -131,7 +132,7 @@ public static class V1SodAnalysis
                 ["historical"] = "All-validity findings do not prove concurrent historical access.", ["role_validity"] = "Catalogue role coverage has no assignment validity.",
             },
             new JsonObject { ["sod_content_hash"] = sod?.ContentHash, ["sap_revision"] = null, ["references"] = references });
-        lock (Cache) { if (Cache.Count > 8) Cache.Clear(); Cache[generation] = captured; }
+        lock (Cache) { if (Cache.Count > 8) Cache.Clear(); Cache[cacheKey] = captured; }
         return (captured, null);
     }
 

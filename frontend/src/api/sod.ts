@@ -20,7 +20,7 @@ export interface ActivityColumn { activity: string; risks: string[]; users: numb
 export interface RiskCell { decision_summary?:DecisionSummary; review_coverage?: ReviewCoverage; finding_id: string; criticality: string; acceptance: Lifecycle; activities: Record<string, number> }
 export interface ActivityCell { decision_summary?:DecisionSummary; review_coverage?: ReviewCoverage; key: string; decision: Lifecycle; roles: number; risks: string[]; duplicate: boolean }
 export interface GroupCell { users: number }
-export interface MatrixRow<Cell> { user: string; groups: string[]; users?: number; risks?: number; activities?: number; cells: Record<string, Cell | GroupCell>; /** Grouped view only: the one SAP user group this user is listed under. */ group?: string }
+export interface MatrixRow<Cell> { user: string; groups: string[]; users?: number; risks?: number; activities?: number; findings?: number; risk_findings?: number; activity_findings?: number; cells: Record<string, Cell | GroupCell>; /** Grouped view only: the one SAP user group this user is listed under. */ group?: string }
 export interface GroupSummary { name: string; users: number; findings: number; start: number }
 export interface MatrixResult<Column, Cell> extends ContextInfo {
   kind: 'risk' | 'activity'
@@ -33,7 +33,7 @@ export interface MatrixResult<Column, Cell> extends ContextInfo {
   total_rows: number
   offset: number
   limit: number
-  totals: { users: number; user_risk?: number; user_activity?: number; risks?: number; activities?: number }
+  totals: { users: number; user_risk?: number; user_activity?: number; risks?: number; activities?: number; findings?: number }
   criticality?: Record<string, { risks: number; user_risk: number; users: number }>
   status_counts: Record<string, number>
 }

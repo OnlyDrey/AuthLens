@@ -121,7 +121,7 @@ public static partial class V1SodGovernance
         var rows = matrix["rows"]!.AsArray().Select(r => r!.AsObject()).ToList();
         if (q!.Sort == "findings")
         {
-            rows = [.. rows.OrderBy(r => -r["cells"]!.AsObject().Count).ThenBy(r => (string)r["user"]!, Ordinal)];
+            rows = [.. rows.OrderBy(r => -(int)(r["findings"] ?? r["cells"]!.AsObject().Count)).ThenBy(r => (string)r["user"]!, Ordinal)];
             if (q.Descending) rows.Reverse();
         }
         else if (q.Sort == "group") rows = ByGroup(rows, q.Descending);
@@ -164,17 +164,20 @@ public static partial class V1SodGovernance
         var totalUsers = S(totals["users"]);
         var totalRisks = S(totals["risks"]);
         var totalActivities = S(totals["activities"]);
+        var totalFindings = S(totals["findings"]);
         var isRisk = kind == "risk";
         var rows = grouped["rows"]!.AsArray().SelectMany(r => r!["cells"]!.AsObject().Select(c => new[]
         {
             (string?)r["user"], c.Key, S(c.Value!["users"]), S(r["users"]),
             isRisk ? S(r["risks"]) : S(r["activities"]),
+            S(r["findings"]),
             totalUsers,
             isRisk ? totalRisks : totalActivities,
+            totalFindings,
         }));
         return Csv(http, isRisk
-            ? ["SAP_USER_GROUP", "RISK_ID", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL"]
-            : ["SAP_USER_GROUP", "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "ACTIVITIES_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL"],
+            ? ["SAP_USER_GROUP", "RISK_ID", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "FINDINGS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL", "DISTINCT_FINDINGS_TOTAL"]
+            : ["SAP_USER_GROUP", "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "ACTIVITIES_IN_GROUP", "FINDINGS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL", "DISTINCT_FINDINGS_TOTAL"],
             rows, $"group-{kind}-heatmap");
     }
 
