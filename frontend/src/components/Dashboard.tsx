@@ -486,7 +486,7 @@ export function Dashboard() {
   return (
     <section aria-label="Dashboard" className="space-y-4">
       <PageHeader title="Dashboard" icon={<LayoutDashboard size={22} aria-hidden="true"/>}/>
-      <FilterLayout workspace="dashboard" label="Filters" storageKey="authlens-dashboard-filter-sidebar" defaultOpen={false} activeCount={activeCount}
+      <FilterLayout workspace="dashboard" label="Filters" storageKey="authlens-dashboard-filter-sidebar" defaultOpen={false} persistOpen={false} activeCount={activeCount}
         onClear={()=>setFilters(emptyDashboardFilters())} clearDisabled={!filtered} clearLabel="Reset dashboard filters"
         toolbar={<PageToolbar lead={<div className="flex flex-wrap items-center gap-2"><ScopeBadge kind={filtered ? 'filtered' : 'global'} /><p className="ui-description dashboard-scope" role="status" aria-label="Dashboard scope">{filtered
           ? `Filtered overview: user metrics count the selected user population${dashboardOnly&&query.data&&!population?'; drill-down opens with the organization filters only because the population has more than 500 users':''}. Global totals are marked.`

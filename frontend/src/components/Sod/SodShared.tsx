@@ -238,10 +238,10 @@ function MultiOptionField({ field, listName, label, values, onChange, filters }:
 }
 
 /** Filters relevant to the page. The sidebar owns search and every filter; the toolbar keeps only sort, direction, actions and Reset. Hidden fields are cleared when a Saved Filter is applied so they cannot silently narrow results. */
-export function SodFilters({ view, workspace, filters, setFilters, fields, sorts, actions, children, defaults = emptyFilters, searchLabel = 'Search SoD data', extra, onReset, storageKey, defaultOpen }: {
+export function SodFilters({ view, workspace, filters, setFilters, fields, sorts, actions, children, defaults = emptyFilters, searchLabel = 'Search SoD data', extra, onReset, storageKey, defaultOpen, persistOpen }: {
   view: string; /** Isolated workspace key for section expansion preferences when several pages share one Saved Filters view. */ workspace?: string; filters: Filters; setFilters: (value: Filters) => void; fields: FilterField[]; sorts?: { value: string; label: string }[]; actions?: ReactNode; children: ReactNode
   defaults?: Filters; searchLabel?: string; extra?: ReactNode; onReset?: () => void
-  /** A page's own remembered sidebar state (the Reviews Overview starts closed), see FilterLayout. */ storageKey?: string; defaultOpen?: boolean
+  /** A page's own remembered sidebar state (dashboards start closed with persistOpen=false), see FilterLayout. */ storageKey?: string; defaultOpen?: boolean; persistOpen?: boolean
 }) {
   const text = (name: string) => (typeof filters[name] === 'string' ? (filters[name] as string) : '')
   const update = (name: string, value: string | boolean) => setFilters({ ...filters, [name]: value })
@@ -344,7 +344,7 @@ export function SodFilters({ view, workspace, filters, setFilters, fields, sorts
     </PageToolbar>
   )
   const utility = <SavedFilters view={view} state={filters as Record<string, string | boolean | number | string[]>} apply={apply} clear={clear} showClear={false} />
-  return <FilterLayout workspace={workspace ?? view} activeCount={active} utility={utility} sidebar={sidebar} toolbar={toolbar} onClear={clear} clearLabel="Clear page filters" clearDisabled={!active && !text('search')} storageKey={storageKey} defaultOpen={defaultOpen}>{children}</FilterLayout>
+  return <FilterLayout workspace={workspace ?? view} activeCount={active} utility={utility} sidebar={sidebar} toolbar={toolbar} onClear={clear} clearLabel="Clear page filters" clearDisabled={!active && !text('search')} storageKey={storageKey} defaultOpen={defaultOpen} persistOpen={persistOpen}>{children}</FilterLayout>
 }
 
 export function AlertNote({ children }: { children: ReactNode }) {

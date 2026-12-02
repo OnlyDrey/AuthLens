@@ -25,16 +25,19 @@ function useWide() {
 }
 
 /** Collapsible left filter sidebar on wide screens, an overlay drawer on narrow ones. Filter state belongs to the caller, so hiding never resets it. */
-export function FilterLayout({ activeCount, toolbar, utility, sidebar, children, label = 'Filters', onClear, clearDisabled = false, clearLabel = 'Clear filters', storageKey = defaultStorageKey, defaultOpen = true, workspace }: { /** Key of this workspace's section expansion preference (FLT-02/FLT-04); scoped per user and workspace. */ workspace?: string; activeCount: number; toolbar?: ReactNode; /** Shared utility controls (for example Saved Filters) shown above the filter groups without counting as a collapsible filter group. */ utility?: ReactNode; sidebar: ReactNode; children: ReactNode; label?: string; onClear?: () => void; clearDisabled?: boolean; /** Accessible name of the Clear action where it clears something narrower than every filter of the view. */ clearLabel?: string; /** Remembered open state of the wide sidebar; a view with its own key (Dashboard) does not share the investigation views' preference. */ storageKey?: string; /** Wide-screen state before the user chose one. */ defaultOpen?: boolean }) {
+export function FilterLayout({ activeCount, toolbar, utility, sidebar, children, label = 'Filters', onClear, clearDisabled = false, clearLabel = 'Clear filters', storageKey = defaultStorageKey, defaultOpen = true, persistOpen = true, workspace }: { /** Key of this workspace's section expansion preference (FLT-02/FLT-04); scoped per user and workspace. */ workspace?: string; activeCount: number; toolbar?: ReactNode; /** Shared utility controls (for example Saved Filters) shown above the filter groups without counting as a collapsible filter group. */ utility?: ReactNode; sidebar: ReactNode; children: ReactNode; label?: string; onClear?: () => void; clearDisabled?: boolean; /** Accessible name of the Clear action where it clears something narrower than every filter of the view. */ clearLabel?: string; /** Remembered open state of the wide sidebar; a view with its own key (Dashboard) does not share the investigation views' preference. */ storageKey?: string; /** Wide-screen state before the user chose one. */ defaultOpen?: boolean; /** Whether wide-screen sidebar open/closed state persists in localStorage (false for dashboards so they always open closed, RC-BUG-15). */ persistOpen?: boolean }) {
   const wide = useWide(),
     id = useId(),
-    [open, setOpen] = useState(() => { try { const stored = localStorage.getItem(storageKey); return stored ? stored !== 'closed' : defaultOpen } catch { return defaultOpen } }),
+    [open, setOpen] = useState(() => {
+      if (!persistOpen) return defaultOpen
+      try { const stored = localStorage.getItem(storageKey); return stored ? stored !== 'closed' : defaultOpen } catch { return defaultOpen }
+    }),
     [drawer, setDrawer] = useState(false),
     trigger = useRef<HTMLButtonElement>(null),
     filters = useFilterPanel(workspace)
   useEffect(()=>{if(wide)setDrawer(false)},[wide])
   const panelBody = <FilterPanelContext.Provider value={filters.panel}><FilterPanelTools query={filters.query} setQuery={filters.setQuery} setAll={filters.setAll} anyVisible={filters.anyVisible} />{utility && <div className="filter-utility" data-filter-utility>{utility}</div>}{sidebar}</FilterPanelContext.Provider>
-  const persist = (value: boolean) => { setOpen(value); try { localStorage.setItem(storageKey, value ? 'open' : 'closed') } catch { /* optional convenience */ } }
+  const persist = (value: boolean) => { setOpen(value); if (!persistOpen) return; try { localStorage.setItem(storageKey, value ? 'open' : 'closed') } catch { /* optional convenience */ } }
   const shown = wide ? open : drawer
   const toggle = () => (wide ? persist(!open) : setDrawer(!drawer))
   const close = () => { if (wide) persist(false); else { setDrawer(false); trigger.current?.focus() } }

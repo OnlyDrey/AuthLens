@@ -6,15 +6,19 @@ export interface BarDatum { key: string; label: ReactNode; value: number; /** Co
 /** Horizontal bar chart from real counts: label, proportional bar and value on one row. Rows are buttons only when they can open a filtered view. Bars scale to `max` (or the largest value shown when omitted). */
 export function BarChart({ label, data, empty = 'No data', max: scale, layout = 'default' }: { label: string; data: BarDatum[]; empty?: string; /** Common maximum the bars are scaled to (default: the largest value shown). */ max?: number; /** `detailed` allocates structured space for pill + long name + bar without overlap (SOD-03). */ layout?: 'default' | 'detailed' }) {
   const max = Math.max(1, scale ?? 0, ...data.map(item => item.value))
+  const hasNotes = data.some(item => Boolean(item.note))
   if (!data.length) return <p className="ui-description">{empty}</p>
   return (
-    <ul className="chart-bars" data-layout={layout !== 'default' ? layout : undefined} aria-label={label}>
+    <ul className="chart-bars" data-layout={layout !== 'default' ? layout : undefined} data-has-notes={hasNotes || undefined} aria-label={label}>
       {data.map(item => {
         const body = (
           <>
             <span className="chart-label">{item.label}</span>
             <span className="chart-track" aria-hidden="true"><span className="chart-fill" style={{ width: `${Math.min(100, (item.value / max) * 100)}%` }} /></span>
-            <span className="chart-value"><strong>{item.value.toLocaleString()}</strong>{item.note && <small>{item.note}</small>}</span>
+            <span className="chart-value" data-has-note={hasNotes || undefined}>
+              <strong className="chart-count">{item.value.toLocaleString()}</strong>
+              {hasNotes && <small className="chart-share">{item.note ?? ''}</small>}
+            </span>
             <span className="chart-arrow-slot" aria-hidden="true">{item.onOpen && <ArrowUpRight size={14} className="chart-arrow" />}</span>
           </>
         )
@@ -37,14 +41,23 @@ export interface Segment { key: string; label: string; value: number; tone: Char
 /** One stacked bar of mutually exclusive parts of a known total, with a legend whose entries open the matching list. Parts with no records take no width. */
 export function StackedBar({ label, segments, total, caption, inline, trailing }: { label: string; segments: Segment[]; total: number; caption?: ReactNode; /** Legend entries share one wrapping row instead of a list. */ inline?: boolean; /** Plain fact shown after the legend entries (inline only). */ trailing?: ReactNode }) {
   const sum = Math.max(1, total)
+  const hasNotes = segments.some(item => Boolean(item.note))
   return (
     <div className="chart-stack" data-inline={inline || undefined}>
       <div className="chart-stack-bar" role="img" aria-label={`${label}: ${segments.map(item => `${item.label} ${item.value}`).join(', ')} of ${total}`}>
         {segments.filter(item => item.value > 0).map(item => <span key={item.key} data-tone={item.tone} title={item.title ?? `${item.label}: ${item.value.toLocaleString()} of ${total.toLocaleString()}`} style={{ width: `${(item.value / sum) * 100}%` }} />)}
       </div>
-      <ul className="chart-legend" aria-label={`${label} legend`}>
+      <ul className="chart-legend" data-has-share={hasNotes || undefined} aria-label={`${label} legend`}>
         {segments.map(item => {
-          const body = <><span className="chart-swatch" data-tone={item.tone} aria-hidden="true" /><span className="chart-label">{item.label}</span><strong className="chart-value">{item.value.toLocaleString()}{item.note && <small>{item.note}</small>}</strong><span className="chart-arrow-slot" aria-hidden="true">{item.onOpen && <ArrowUpRight size={14} className="chart-arrow" />}</span></>
+          const body = (
+            <>
+              <span className="chart-swatch" data-tone={item.tone} aria-hidden="true" />
+              <span className="chart-label">{item.label}</span>
+              <strong className="chart-count">{item.value.toLocaleString()}</strong>
+              {hasNotes && <small className="chart-share">{item.note ?? ''}</small>}
+              <span className="chart-arrow-slot" aria-hidden="true">{item.onOpen && <ArrowUpRight size={14} className="chart-arrow" />}</span>
+            </>
+          )
           return <li key={item.key}>{item.onOpen ? <button type="button" className="chart-row" aria-label={`${item.label}: ${item.value.toLocaleString()}`} aria-pressed={item.active} data-active={item.active || undefined} title={item.title} onClick={item.onOpen}>{body}</button> : <div className="chart-row">{body}</div>}</li>
         })}
         {trailing && <li className="chart-trailing">{trailing}</li>}
@@ -94,14 +107,15 @@ export function DonutChart({ label, segments, total, centerValue, centerLabel, c
             {centerLabel && <span className="chart-donut-caption">{centerLabel}</span>}
           </div>
         </div>
-        <ul className="chart-legend chart-donut-legend" aria-label={`${label} legend`}>
+        <ul className="chart-legend chart-donut-legend" data-has-share="true" aria-label={`${label} legend`}>
           {segments.map(item => {
-            const share = total > 0 ? `${Math.round((item.value / total) * 100)}%` : undefined
+            const share = item.note ?? (total > 0 ? `${Math.round((item.value / total) * 100)}%` : '')
             const body = (
               <>
                 <span className="chart-swatch" data-tone={item.tone} aria-hidden="true" />
                 <span className="chart-label">{item.label}</span>
-                <strong className="chart-value">{item.value.toLocaleString()}{item.note ? <small>{item.note}</small> : share ? <small>{share}</small> : null}</strong>
+                <strong className="chart-count">{item.value.toLocaleString()}</strong>
+                <small className="chart-share">{share}</small>
                 <span className="chart-arrow-slot" aria-hidden="true">{item.onOpen && <ArrowUpRight size={14} className="chart-arrow" />}</span>
               </>
             )
