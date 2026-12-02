@@ -80,22 +80,25 @@ test('SOD-01/SOD-02 SoD Overview places full-width heatmap at top with mode-spec
   expect(expBox!.y).toBeGreaterThanOrEqual(kpiBox!.y + kpiBox!.height - 1)
   await expect(kpis.locator('[data-metric="enabled_risks"]')).toContainText('Global')
 
-  // Verify mode-specific summary counters (Risks mode -> Users + Risks; Activities mode -> Users + Activities) and Totals row.
+  // Verify mode-specific summary counters (Risks mode -> Users + Risks + Findings; Activities mode -> Users + Activities + Findings) and Totals row.
   const apiRisk = await (await request.get('/api/sod/matrix/risk?context=current&group_by=group&limit=200&summary=true', { headers })).json()
   for (const mode of ['Risks', 'Activities'] as const) {
     await heatmap.getByRole('button', { name: mode, exact: true }).click()
     const table = heatmap.getByRole('table')
+    await expect(table.locator('thead th').nth(2)).toHaveText(mode)
     const headTexts = await table.locator('thead th').allInnerTexts()
-    expect(headTexts.slice(0, 3)).toEqual(['SAP user group', 'Users', mode])
+    expect(headTexts.slice(0, 4)).toEqual(['SAP user group', 'Users', mode, 'Findings'])
     // Totals row preserves authoritative backend distinct counts (never summed across groups).
     const footCells = await table.locator('tfoot tr').first().locator('th, td').allInnerTexts()
     expect(footCells[0]).toBe('Totals')
     expect(footCells[1]).toBe(String(apiRisk.totals.users))
     expect(footCells[2]).toBe(String(mode === 'Risks' ? apiRisk.totals.risks : apiRisk.totals.activities))
-    for (const row of apiRisk.rows as { user: string; users: number; risks: number; activities: number }[]) {
+    expect(footCells[3]).toBe(String(mode === 'Risks' ? apiRisk.totals.user_risk : apiRisk.totals.user_activity))
+    for (const row of apiRisk.rows as { user: string; users: number; risks: number; activities: number; risk_findings: number; activity_findings: number }[]) {
       const cells = await table.locator('tbody tr').filter({ has: page.locator('th', { hasText: new RegExp(`^${row.user}$`) }) }).locator('th, td').allInnerTexts()
       expect(cells[1]).toBe(String(row.users))
       expect(cells[2]).toBe(String(mode === 'Risks' ? row.risks : row.activities))
+      expect(cells[3]).toBe(String(mode === 'Risks' ? row.risk_findings : row.activity_findings))
     }
   }
 
@@ -110,13 +113,13 @@ test('SOD-01/SOD-02 SoD Overview places full-width heatmap at top with mode-spec
   await page.getByRole('dialog', { name: /^Columns for / }).getByRole('button', { name: 'Reset columns', exact: true }).click()
   await page.getByRole('dialog', { name: /^Columns for / }).getByRole('button', { name: 'Done', exact: true }).click()
 
-  // Export heatmap CSV includes mode-specific summary columns and distinct totals.
+  // Export heatmap CSV includes mode-specific summary columns, Findings, and distinct totals.
   await heatmap.getByRole('button', { name: 'Risks', exact: true }).click()
   const download = page.waitForEvent('download')
   await heatmap.getByRole('button', { name: /Export heatmap CSV/ }).click()
   const csv = readFileSync((await (await download).path())!, 'utf8').replace(/^\ufeff/, '')
   const headerCols = csv.trim().split(/\r?\n/)[0].split(';').map(c => c.replace(/"/g, ''))
-  expect(headerCols).toEqual(['SAP_USER_GROUP', 'RISK_ID', 'USERS_WITH_ITEM', 'USERS_IN_GROUP_WITH_ITEMS', 'RISKS_IN_GROUP', 'DISTINCT_USERS_TOTAL', 'DISTINCT_RISKS_TOTAL'])
+  expect(headerCols).toEqual(['SAP_USER_GROUP', 'RISK_ID', 'USERS_WITH_ITEM', 'USERS_IN_GROUP_WITH_ITEMS', 'RISKS_IN_GROUP', 'FINDINGS_IN_GROUP', 'DISTINCT_USERS_TOTAL', 'DISTINCT_RISKS_TOTAL', 'DISTINCT_FINDINGS_TOTAL'])
 
   // Frozen review context preserves distinct counters.
   await page.getByRole('combobox', { name: 'Review context', exact: true }).selectOption(periodId)

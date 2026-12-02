@@ -29,21 +29,20 @@ const ADMIN = {
 }
 
 function addDays(base: Date, days: number): Date {
-  const next = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + days))
-  return next
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days)
 }
 
 function formatSap(d: Date): string {
-  const y = String(d.getUTCFullYear()).padStart(4, '0')
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
-  const day = String(d.getUTCDate()).padStart(2, '0')
+  const y = String(d.getFullYear()).padStart(4, '0')
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
   return `${y}${m}${day}`
 }
 
 function formatNorwegian(d: Date): string {
-  const y = String(d.getUTCFullYear()).padStart(4, '0')
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
-  const day = String(d.getUTCDate()).padStart(2, '0')
+  const y = String(d.getFullYear()).padStart(4, '0')
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
   return `${day}.${m}.${y}`
 }
 
