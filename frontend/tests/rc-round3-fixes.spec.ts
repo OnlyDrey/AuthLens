@@ -183,7 +183,9 @@ test('RC-BUG-18 & RC-UX-04 & RC-UX-05: heatmap mode sync, Findings column & tota
   await page.goto('/#session=browser-test-session')
   await goTo(page, 'SoD')
 
-  // RC-UX-04: Verify SoD Overview layout — Risk Exposure on left (wider), Reviews stacked above Remediation on right, Review period & Evidence sharing row below.
+  // RC-UX-04 / RC-UX-07: Verify unified 2/3 + 1/3 independent-stack SoD Overview layout:
+  // Left (2/3): Risk Exposure stacked above Evidence freshness and coverage.
+  // Right (1/3): Reviews stacked above Remediation stacked above Review period and approval.
   const exposure = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Risk Exposure', exact: true }) })
   const reviews = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Reviews', exact: true }) })
   const remediation = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Remediation', exact: true }) })
@@ -194,10 +196,12 @@ test('RC-BUG-18 & RC-UX-04 & RC-UX-05: heatmap mode sync, Findings column & tota
   const [bExp, bRev, bRem, bPer, bEvi] = await Promise.all([exposure, reviews, remediation, periods, evidence].map(e => e.boundingBox()))
   expect(bExp!.width).toBeGreaterThan(bRev!.width * 1.4)
   expect(Math.abs(bExp!.y - bRev!.y)).toBeLessThan(2)
+  expect(bEvi!.y).toBeGreaterThan(bExp!.y + bExp!.height - 2)
+  expect(Math.abs(bExp!.x - bEvi!.x)).toBeLessThan(2)
   expect(bRem!.y).toBeGreaterThan(bRev!.y + bRev!.height - 2)
   expect(Math.abs(bRev!.x - bRem!.x)).toBeLessThan(2)
-  expect(Math.abs(bPer!.y - bEvi!.y)).toBeLessThan(2)
-  expect(Math.abs(bPer!.width - bEvi!.width)).toBeLessThan(4)
+  expect(bPer!.y).toBeGreaterThan(bRem!.y + bRem!.height - 2)
+  expect(Math.abs(bRev!.x - bPer!.x)).toBeLessThan(2)
   await maybeShot(page, 'rc-ux04-05-sod-overview-dark.png')
 
   // Switch to light mode to inspect light theme too.

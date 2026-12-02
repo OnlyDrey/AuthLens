@@ -69,7 +69,9 @@ test('SoD Matrix heatmap, SoD Analysis and SoD Risk Summary preview and export a
   const fmtGroup = dialog.getByRole('group', { name: 'Export format', exact: true })
   await expect(fmtGroup.getByRole('button')).toHaveText(['XLSX', 'PDF', 'DOCX'])
   await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
-  await expect(dialog.getByRole('region', { name: 'Report preview', exact: true })).toContainText('distinct affected users')
+  await expect(dialog.getByRole('region', { name: 'Report preview', exact: true })).toContainText(/Distinct affected users/i)
+  await expect(dialog.getByRole('region', { name: 'Report preview', exact: true })).toContainText('Total Risk Findings')
+  await expect(dialog.getByRole('region', { name: 'Report preview', exact: true })).toContainText('Total Activity Findings')
   for (const [fmt, ext] of [['XLSX', 'xlsx'], ['PDF', 'pdf'], ['DOCX', 'docx']] as const) {
     await fmtGroup.getByRole('button', { name: fmt, exact: true }).click()
     await dialog.getByRole('button', { name: `Export ${fmt}`, exact: true }).click()
@@ -79,7 +81,7 @@ test('SoD Matrix heatmap, SoD Analysis and SoD Risk Summary preview and export a
   await expect(dialog).toHaveCount(0)
 })
 
-test('Report dialog inherits operational workspace filters without mutating them', async ({ page }) => {
+test('Navigating to Reports starts with clean default filters and local report edits never mutate previous workspace history', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await openSod(page, 'Risk Matrix')
   // Apply an operational filter in SoD > Risk Matrix by clicking a SAP user group in the heatmap
@@ -89,23 +91,21 @@ test('Report dialog inherits operational workspace filters without mutating them
   await groupButton.click()
   await expect(page.getByRole('button', { name: `Remove SAP user group ${groupName}`, exact: true })).toBeVisible()
 
-  // Navigate to Reports > SoD Matrix and confirm the operational filter is inherited
+  // RC-BUG-22: navigating to Reports resets transient page filters so stale Risk Matrix filters do not leak across pages
   await mainNavigation(page).getByRole('link', { name: 'Reports', exact: true }).click()
   await page.getByRole('button', { name: 'SoD Matrix report', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'SoD Matrix', exact: true })
-  await expect(dialog).toContainText('Inherited from workspace')
   const groupInput = dialog.getByRole('textbox', { name: 'SAP user group', exact: true })
-  await expect(groupInput).toHaveValue(groupName)
+  await expect(groupInput).toHaveValue('')
 
-  // Edit locally, then restore inherited, then clear locally
+  // Edit and clear locally inside the report dialog without mutating operational workspace history
   await groupInput.fill('LOCAL_ONLY_GRP')
-  await dialog.getByRole('button', { name: 'Restore inherited filters', exact: true }).click()
-  await expect(groupInput).toHaveValue(groupName)
+  await expect(groupInput).toHaveValue('LOCAL_ONLY_GRP')
   await dialog.getByRole('button', { name: 'Clear report filters', exact: true }).click()
   await expect(groupInput).toHaveValue('')
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 
-  // Go back to SoD > Risk Matrix — original operational filter must remain untouched
+  // Browser Back returns to SoD > Risk Matrix with its original operational filter intact
   await page.goBack()
   await expect(page).toHaveURL(/#\/sod\/risk-matrix/)
   await expect(page.getByRole('button', { name: `Remove SAP user group ${groupName}`, exact: true })).toBeVisible()
