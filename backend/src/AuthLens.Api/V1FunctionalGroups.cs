@@ -23,12 +23,28 @@ public static class V1FunctionalGroups
             catch (V1Problem problem) { return problem.ToResult(); }
         });
 
-        fg.MapGet("", async (FunctionalGroupStore store, bool? include_archived, CancellationToken ct) =>
-            Json(new JsonObject
+        fg.MapGet("", async (HttpContext http, FunctionalGroupStore store, SnapshotService snapshots, bool? include_archived, CancellationToken ct) =>
+        {
+            var data = await store.ReadAsync(ct);
+            var items = FunctionalGroupStore.ListGroups(data, include_archived ?? true);
+            var actor = Actors.Current(http);
+            if (!UserAccessScope.IsUnrestricted(actor))
             {
-                ["items"] = new JsonArray([.. FunctionalGroupStore.ListGroups(await store.ReadAsync(ct), include_archived ?? true)]),
+                var allowed = UserAccessScope.AllowedUserKeys(actor, (await snapshots.GetAsync(ct)).Users)!;
+                foreach (var group in items)
+                {
+                    var gid = (string)group["id"]!;
+                    var count = data["users"]!.AsObject().Count(p => p.Value!["memberships"]![gid] is not null
+                        && allowed.Contains(RoleNames.NormalizeUsername((string)p.Value["username"]!)));
+                    group["user_count"] = count;
+                }
+            }
+            return Json(new JsonObject
+            {
+                ["items"] = new JsonArray([.. items]),
                 ["statuses"] = new JsonArray([.. FunctionalGroupStore.Statuses.Select(s => (JsonNode)s)]),
-            }));
+            });
+        });
         fg.MapPost("", async (HttpContext http, FunctionalGroupStore store, CancellationToken ct) =>
         {
             var (body, invalid) = await Body(http, ["name", "description"], ct);
@@ -90,6 +106,7 @@ public static class V1FunctionalGroups
             var data = await store.ReadAsync(ct);
             if (data["groups"]![gid] is not JsonObject group) return Detail(404, "Functional Group not found.");
             var (snapshot, directory) = await StateAsync(http, ct);
+            var restricted = !UserAccessScope.IsUnrestricted(Actors.Current(http));
             var owners = directory is null ? null : EmployeeDirectory.SapEmailOwners(snapshot.Users.Users.Values);
             var people = snapshot.Users.Users.Values.ToDictionary(u => u.Username.Trim().PyUpper(), u => u);
             var needle = Fold((search ?? "").Trim());
@@ -99,6 +116,7 @@ public static class V1FunctionalGroups
                 if (user!["memberships"]![gid] is not JsonObject member) continue;
                 var username = (string)user["username"]!;
                 people.TryGetValue(username.Trim().PyUpper(), out var sap);
+                if (restricted && sap is null) continue;
                 Dictionary<string, object?>? employee = null;
                 var identity = "not_in_import";
                 if (sap is not null)
@@ -132,8 +150,13 @@ public static class V1FunctionalGroups
         {
             var data = await store.ReadAsync(ct);
             if (data["groups"]![gid] is not JsonObject group) return Detail(404, "Functional Group not found.");
-            var members = data["users"]!.AsObject().Where(p => p.Value!["memberships"]![gid] is not null).Select(p => (string)p.Value!["username"]!).ToList();
             var (snapshot, _) = await StateAsync(http, ct);
+            var restricted = !UserAccessScope.IsUnrestricted(Actors.Current(http));
+            var members = data["users"]!.AsObject()
+                .Where(p => p.Value!["memberships"]![gid] is not null)
+                .Select(p => (string)p.Value!["username"]!)
+                .Where(u => !restricted || snapshot.Users.Users.ContainsKey(RoleNames.NormalizeUsername(u)))
+                .ToList();
             return Json(Analyse(snapshot.Users, members, group, DateOnly.FromDateTime(clock.GetLocalNow().DateTime)));
         });
 
@@ -141,6 +164,8 @@ public static class V1FunctionalGroups
         {
             var (bulk, invalid) = await BulkBody(http, assign: false, ct);
             if (invalid is not null) return invalid;
+            var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+            if (UserAccessScope.RequireAllUsersAccess(Actors.Current(http), rawSnapshot, bulk!["usernames"]!.AsArray().Select(n => (string?)n)) is { } forbidden) return forbidden;
             var (snapshot, _) = await StateAsync(http, ct);
             var (known, missing, stale) = Resolve(snapshot, bulk!);
             if (stale is not null) return stale;
@@ -158,6 +183,8 @@ public static class V1FunctionalGroups
             var (who, refused) = await Reviewer(http, ct);
             if (refused is not null) return refused;
             if ((bool?)bulk!["replace_existing"] == true) return Detail(422, "Replacing memberships is not supported: assignment adds groups. Remove a membership on the user instead.");
+            var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+            if (UserAccessScope.RequireAllUsersAccess(Actors.Current(http), rawSnapshot, bulk["usernames"]!.AsArray().Select(n => (string?)n)) is { } forbidden) return forbidden;
             var groups = Targets(bulk);
             var (snapshot, _) = await StateAsync(http, ct);
             var (known, missing, stale) = Resolve(snapshot, bulk);
@@ -176,11 +203,12 @@ public static class V1FunctionalGroups
             if (counts == true)
             {
                 var (snapshot, directory) = await StateAsync(http, ct);
+                var restricted = !UserAccessScope.IsUnrestricted(Actors.Current(http));
                 var (eligible, notLinked, available) = Audience(snapshot, directory);
                 foreach (var rule in items)
                 {
                     rule["match_count"] = available ? eligible.Count(r => Applies(rule, r)) : null;
-                    rule["not_linked_count"] = available ? notLinked.Count(r => Applies(rule, r)) : null;
+                    rule["not_linked_count"] = available ? (restricted ? 0 : notLinked.Count(r => Applies(rule, r))) : null;
                 }
             }
             return Json(new JsonObject { ["items"] = new JsonArray([.. items]) });
@@ -211,7 +239,9 @@ public static class V1FunctionalGroups
             var rule = FunctionalGroupStore.ListRules(data).FirstOrDefault(r => (string?)r["id"] == ruleId);
             if (rule is null) return Detail(404, "Rule not found.");
             var (snapshot, directory) = await StateAsync(http, ct);
+            var restricted = !UserAccessScope.IsUnrestricted(Actors.Current(http));
             var (rows, unlinked) = RuleRows(snapshot, directory, data, rule, search ?? "", only_new ?? false);
+            if (restricted) unlinked = [];
             return Json(new JsonObject
             {
                 ["rule"] = rule, ["total"] = rows.Count, ["items"] = new JsonArray([.. rows.Skip(o).Take(l)]), ["offset"] = o, ["limit"] = l, ["not_linked_total"] = unlinked.Count,
@@ -240,10 +270,12 @@ public static class V1FunctionalGroups
 
         mapped.MapGet("/users/{**username}", async (string username, HttpContext http, FunctionalGroupStore store, CancellationToken ct) =>
         {
+            var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+            if (UserAccessScope.RequireUserAccess(Actors.Current(http), rawSnapshot, username) is { } forbidden) return forbidden;
             var (snapshot, directory) = await StateAsync(http, ct);
             var known = Known(snapshot, username);
             if (known is null) return Detail(404, "SAP user not found.");
-            await SyncOrganizationalChangesAsync(http.RequestServices, snapshot, directory, ct);
+            await SyncOrganizationalChangesAsync(http.RequestServices, rawSnapshot, directory, ct);
             var data = await store.ReadAsync(ct);
             var context = DirectoryContext(snapshot, directory, known);
             var current = FunctionalGroupStore.PublicUser(data, known.Username);
@@ -258,6 +290,8 @@ public static class V1FunctionalGroups
             if (invalid is not null) return invalid;
             var (fields, errors) = Classification(body!, membership: false);
             if (errors.Count > 0) return Errors(errors);
+            var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+            if (UserAccessScope.RequireUserAccess(Actors.Current(http), rawSnapshot, username) is { } forbidden) return forbidden;
             var (snapshot, _) = await StateAsync(http, ct);
             var known = Known(snapshot, username);
             if (known is null) return Detail(404, "SAP user not found.");
@@ -274,6 +308,8 @@ public static class V1FunctionalGroups
         {
             var (o, l) = (offset ?? 0, limit ?? 25);
             if (o < 0 || l is < 1 or > V1Access.TablePageMax) return Detail(422, "Invalid history query.");
+            var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+            if (UserAccessScope.RequireUserAccess(Actors.Current(http), rawSnapshot, username) is { } forbidden) return forbidden;
             var (snapshot, _) = await StateAsync(http, ct);
             var known = Known(snapshot, username);
             if (known is null) return Detail(404, "SAP user not found.");
@@ -287,6 +323,8 @@ public static class V1FunctionalGroups
         if (invalid is not null) return invalid;
         var (fields, errors) = Classification(body!, membership: true);
         if (errors.Count > 0) return Errors(errors);
+        var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+        if (UserAccessScope.RequireUserAccess(Actors.Current(http), rawSnapshot, fields.Username!) is { } forbidden) return forbidden;
         var (snapshot, _) = await StateAsync(http, ct);
         var known = Known(snapshot, fields.Username!);
         if (known is null) return Detail(404, "SAP user not found.");
@@ -419,7 +457,7 @@ public static class V1FunctionalGroups
 
     private static async Task<(Snapshot Snapshot, EmployeeDirectory? Directory)> StateAsync(HttpContext http, CancellationToken ct)
     {
-        var snapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+        var snapshot = UserAccessScope.ScopeSnapshot(Actors.Current(http), await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct));
         var settings = await http.RequestServices.GetRequiredService<V1Settings>().GetAsync(ct);
         return (snapshot, V1Employees.Available(snapshot, settings));
     }

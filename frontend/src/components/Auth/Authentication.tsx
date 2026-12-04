@@ -11,24 +11,51 @@ import {Dialog} from '@/components/Shared/Dialog'
 import {DataTable,LoadingState,MetadataList,StatusBadge} from '@/components/Shared/Presentation'
 import {formatTimestamp} from '@/lib/dateFormat'
 
-export interface Account {id:string;username:string;display_name:string;role:'administrator'|'reviewer'|'viewer';enabled:boolean;revision:number;last_login:number|null;permissions?:string[];theme?:'light'|'dark'|'system'|null;default_theme?:'light'|'dark'|'system'}
+export type AccessScope = 'all' | 'selected' | 'none'
+export interface Account {id:string;username:string;display_name:string;role:'administrator'|'reviewer'|'viewer';enabled:boolean;revision:number;last_login:number|null;access_scope?:AccessScope;access_groups?:string[];permissions?:string[];theme?:'light'|'dark'|'system'|null;default_theme?:'light'|'dark'|'system'}
 interface Auth {user:Account|null;session:boolean;canAdmin:boolean;canReview:boolean;can:(permission:string)=>boolean;reload:()=>Promise<void>;logout:()=>Promise<void>}
 const Context=createContext<Auth>({user:null,session:false,canAdmin:false,canReview:false,can:()=>false,reload:async()=>{},logout:async()=>{}})
 export const useAuthentication=()=>useContext(Context)
 export function Permission({permission,children}:{permission:string;children:ReactNode}){
  return useAuthentication().can(permission)?<>{children}</>:null
 }
-const messages:Record<string,string>={invalid_credentials:'Username or password was not accepted.',temporarily_throttled:'Too many attempts. Wait briefly before trying again.',invalid_activation:'The code is invalid, expired or exhausted. Request another code from the local administrator.',last_administrator:'Keep at least one enabled Administrator.',stale_user:'This account changed. Reload before saving.',password_length:'Use a passphrase of 12–1024 characters.'}
+const messages:Record<string,string>={invalid_credentials:'Username or password was not accepted.',temporarily_throttled:'Too many attempts. Wait briefly before trying again.',invalid_activation:'The code is invalid, expired or exhausted. Request another code from the local administrator.',last_administrator:'Keep at least one enabled Administrator.',stale_user:'This account changed. Reload before saving.',password_length:'Use a passphrase of 12–1024 characters.',invalid_access_scope:'Choose All SAP User Groups, Selected SAP User Groups, or No SAP user access.',access_groups_required:'Select at least one SAP User Group when using Selected SAP User Groups.',user_scope_forbidden:'You do not have access to this SAP user under your configured SAP User Group scope.'}
 const deletionMessages:Record<string,string>={cannot_delete_self:'You cannot delete your own account.',username_mismatch:'The account no longer matches your confirmation. Reload before deleting.',confirmation_required:'Confirm this action before continuing.'}
 export const authMessage=(error:unknown)=>error instanceof Error?(messages[error.message.split(' Reference:')[0]]||deletionMessages[error.message.split(' Reference:')[0]]||error.message):'The operation could not be completed.'
+
+export function describeAccessScope(account:Pick<Account,'role'|'access_scope'|'access_groups'>):{label:string;detail?:string;tone:'accent'|'info'|'warning'|'neutral'}{
+ if(account.role==='administrator'||account.access_scope==='all')return {label:'All SAP User Groups',tone:account.role==='administrator'?'accent':'neutral'}
+ if(account.access_scope==='selected'){
+  const groups=account.access_groups||[]
+  if(groups.length===0)return {label:'No SAP user access',detail:'No groups assigned',tone:'warning'}
+  const preview=groups.slice(0,3).join(', ')
+  return {label:`Selected (${groups.length})`,detail:groups.length>3?`${preview} +${groups.length-3} more`:preview,tone:'info'}
+ }
+ return {label:'No SAP user access',tone:'warning'}
+}
+
+function scopeFingerprint(account:Account|null){
+ if(!account)return ''
+ return `${account.id}|${account.role}|${account.access_scope??'none'}|${(account.access_groups||[]).join('\u001f')}`
+}
 
 export function AuthenticationGate({children}:{children:ReactNode}) {
  const qc=useQueryClient(),[notice,setNotice]=useState(''),[ready,setReady]=useState(false),[session,setSession]=useState(false),[setup,setSetup]=useState(false),[user,setUser]=useState<Account|null>(null),[error,setError]=useState('')
  const requestSequence=useRef(0)
+ const lastScopeRef=useRef('')
  const reload=useCallback(async(passive=false)=>{
   const sequence=++requestSequence.current,next=passive?await apiRead<Account>('/api/auth/me','passive'):await apiRequest<Account>('/api/auth/me')
-  if(sequence===requestSequence.current){setSessionRole(next.role);setUser(next)}
- },[])
+  if(sequence===requestSequence.current){
+   const nextFingerprint=scopeFingerprint(next)
+   if(lastScopeRef.current&&lastScopeRef.current!==nextFingerprint){
+    void qc.cancelQueries()
+    qc.clear()
+   }
+   lastScopeRef.current=nextFingerprint
+   setSessionRole(next.role)
+   setUser(next)
+  }
+ },[qc])
  useEffect(()=>{
   if(!session||!user)return
   // Background refreshes (theme and role changes made elsewhere) are passive: they never keep an abandoned session alive (BUG-04).
@@ -56,15 +83,15 @@ export function AuthenticationGate({children}:{children:ReactNode}) {
   const expired=(event:Event)=>{
    const reason=(event as CustomEvent<{reason?:string}>).detail?.reason
    setNotice(reason==='inactivity'?'You were signed out after a period of inactivity. Sign in again to continue; unsaved changes were not submitted.':reason==='absolute'?'Your session reached its maximum length. Sign in again to continue.':reason==='signed-out'?'You signed out in another window.':'Your session ended. Sign in again to continue.')
-   requestSequence.current++;void qc.cancelQueries();qc.clear();setUser(null);setSessionRole(null)}
+   requestSequence.current++;lastScopeRef.current='';void qc.cancelQueries();qc.clear();setUser(null);setSessionRole(null)}
   window.addEventListener('authlens-sign-in-required',expired)
   return()=>{mounted=false;window.removeEventListener('authlens-sign-in-required',expired)}
  },[qc,reload])
  const logout=async()=>{try{await apiRequest('/api/auth/logout','POST')}catch(error){if(!(error instanceof ApiError&&error.status===401))throw error}
   try{const channel=new BroadcastChannel(SESSION_CHANNEL);channel.postMessage({type:'signed-out'});channel.close()}catch{/* other windows notice on their next request */}
-  requestSequence.current++;void qc.cancelQueries();qc.clear();setUser(null);setSessionRole(null);setNotice('')}
+  requestSequence.current++;lastScopeRef.current='';void qc.cancelQueries();qc.clear();setUser(null);setSessionRole(null);setNotice('')}
  if(!ready)return <div className="startup-screen"><div className="startup-card">{error?<><p role="alert">{error}</p><Button onClick={()=>location.reload()}>Retry connection</Button></>:<LoadingState/>}</div></div>
- if(session&&!user)return <Login setup={setup} notice={notice} onActivated={()=>setSetup(false)} onReady={async()=>{setSetup(false);setNotice('');await reload()}}/>
+ if(session&&!user)return <Login setup={setup} notice={notice} onActivated={()=>setSetup(false)} onReady={async()=>{setSetup(false);setNotice('');qc.clear();await reload()}}/>
  const can=(permission:string)=>!session||!!user?.permissions?.includes(permission)
  return <Context.Provider value={{user,session,canAdmin:can('admin'),canReview:can('review'),can,reload:()=>reload(),logout}}>{children}{session&&user&&<SessionTimeout onSignOut={logout}/>}</Context.Provider>
 }
@@ -119,7 +146,7 @@ export function MyProfile({onClose}:{onClose:()=>void}){
   footer={<><Button variant="ghost" loading={busy==='logout'} disabled={!!busy&&busy!=='logout'} onClick={()=>void run('logout',setSessionFeedback,auth.logout)}><LogOut size={16} aria-hidden="true"/>Sign out</Button><Button disabled={!!busy} onClick={onClose}>Close</Button></>}>
  <section className="account-section" aria-labelledby="profile-information">
   <header><h3 id="profile-information">Profile information</h3><p className="ui-description">Your display name appears in review history and audit records.</p></header>
-  <MetadataList items={[{label:'Username',value:<span className="font-mono">{user?.username}</span>},{label:'Role',value:user?<RoleBadge role={user.role}/>:'—'},{label:'Last sign-in',value:formatAccountTime(user?.last_login)}]}/>
+  <MetadataList items={[{label:'Username',value:<span className="font-mono">{user?.username}</span>},{label:'Role',value:user?<RoleBadge role={user.role}/>:'—'},{label:'SAP user scope',value:user?(()=>{const s=describeAccessScope(user);return <span className="inline-flex flex-wrap items-center gap-1.5"><StatusBadge tone={s.tone}>{s.label}</StatusBadge>{s.detail&&<span className="text-xs text-[var(--muted)]">{s.detail}</span>}</span>})():'—'},{label:'Last sign-in',value:formatAccountTime(user?.last_login)}]}/>
   <form className="grid gap-3" onSubmit={event=>{event.preventDefault();if(!nameChanged||!trimmed)return;void run('profile',setProfileFeedback,async()=>{await apiRequest('/api/auth/profile','POST',{display_name:trimmed,expected_revision:user?.revision});await auth.reload();setName(trimmed);return 'Profile saved.'})}}>
    <FormField label="Display name" description={!trimmed?'Enter a display name.':undefined}><Input value={name} maxLength={120} autoComplete="name" required aria-invalid={!trimmed||undefined} onChange={e=>{setName(e.target.value);setProfileFeedback(null)}}/></FormField>
    <div className="account-actions"><FeedbackText value={profileFeedback}/><Button type="submit" variant="primary" size="compact" loading={busy==='profile'} disabled={(!!busy&&busy!=='profile')||!nameChanged||!trimmed}>Save changes</Button></div>

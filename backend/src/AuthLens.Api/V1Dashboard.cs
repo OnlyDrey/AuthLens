@@ -16,17 +16,19 @@ public static class V1Dashboard
 
     public static void Map(RouteGroupBuilder api)
     {
-        api.MapGet("/dashboard/filter-options", async (SnapshotService snapshots, V1Settings store, IServiceProvider services, CancellationToken ct) =>
+        api.MapGet("/dashboard/filter-options", async (HttpContext http, SnapshotService snapshots, V1Settings store, IServiceProvider services, CancellationToken ct) =>
         {
             var state = await snapshots.GetAsync(ct);
             if (state.Ids.Users is null) return Results.Ok(new { available = false });
-            return Results.Ok(await SubjectSelection.OptionsAsync(services, state, await store.GetAsync(ct), ct));
+            return Results.Ok(await SubjectSelection.OptionsAsync(services, state, await store.GetAsync(ct), ct, Actors.Current(http)));
         });
         api.MapGet("/dashboard", async (HttpContext http, SnapshotService snapshots, V1Settings store, IServiceProvider services, CancellationToken ct) =>
         {
-            var state = await snapshots.GetAsync(ct);
+            var actor = Actors.Current(http);
+            var state = UserAccessScope.ScopeSnapshot(actor, await snapshots.GetAsync(ct));
             var settings = await store.GetAsync(ct);
-            var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(services, http.Request.Query, ct);
+            var hasExplicitFilters = SubjectSelection.HasExplicitFilters(http.Request.Query);
+            var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(services, http.Request.Query, ct, actor: actor);
             if (selectionError is not null) return selectionError;
             var people = state.Users.Users.Values.Where(u => selectedNames is null || selectedNames.Contains(SubjectSelection.Key(u.Username))).ToList();
             var today = DateOnly.FromDateTime(DateTime.Now);
@@ -99,7 +101,7 @@ public static class V1Dashboard
                 "Includes missing SAP email, unmatched and ambiguous evidence; open data quality.", coverageReason);
             if (mapping)
             {
-                var rows = (await V1AccountReview.CurrentAsync(services, ct)).Rows.Where(r => selectedNames is null || selectedNames.Contains(SubjectSelection.Key((string)r["username"]!))).ToList();
+                var rows = (await V1AccountReview.CurrentAsync(services, ct, actor)).Rows.Where(r => selectedNames is null || selectedNames.Contains(SubjectSelection.Key((string)r["username"]!))).ToList();
                 Add("account_review", "Accounts requiring review", rows.Count(r => (bool)r["needs_review"]!), "review",
                     "Review supported account evidence and stale annotations, not effective authorization or license savings.");
                 var reviewed = rows.Count(r => V1AccountReview.Has(r, "reviewed"));
@@ -122,7 +124,7 @@ public static class V1Dashboard
 
             // WP30: with a population the distribution counts the catalogue roles that population currently holds; without one, the whole catalogue.
             var areaOf = catalogue ? state.Catalogue.Ordered.GroupBy(r => RoleNames.Normalize(r.AgrName), StringComparer.Ordinal).ToDictionary(g => g.Key, g => string.IsNullOrEmpty(g.First().FunctionKey) ? "UNCLASSIFIED" : g.First().FunctionKey, StringComparer.Ordinal) : null;
-            Dictionary<string, int>? roleDistribution = !catalogue ? null : selectedNames is null
+            Dictionary<string, int>? roleDistribution = !catalogue ? null : !hasExplicitFilters
                 ? state.Catalogue.Ordered.GroupBy(r => string.IsNullOrEmpty(r.FunctionKey) ? "UNCLASSIFIED" : r.FunctionKey, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count())
                 : currentAccess.SelectMany(a => a.CatalogueRoles).Select(RoleNames.Normalize).Distinct(StringComparer.Ordinal).GroupBy(r => areaOf!.GetValueOrDefault(r, "UNCLASSIFIED"), StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count());
             Dictionary<string, int>? assignmentDistribution = null;
@@ -151,10 +153,10 @@ public static class V1Dashboard
             {
                 metrics,
                 review_population = mapping ? people.Count : (int?)null,
-                scope = new { user_filters_applied = selectedNames is not null, organizational_basis = "current", access_semantics = matchingAccess is null ? "user_population" : "matching_access", role_distribution = selectedNames is null ? "catalogue" : "population",
+                scope = new { user_filters_applied = hasExplicitFilters, organizational_basis = "current", access_semantics = matchingAccess is null ? "user_population" : "matching_access", role_distribution = !hasExplicitFilters ? "catalogue" : "population",
                     global_metrics = administrator ? new[] { "roles", "areas", "mappings", "employees" } : new[] { "roles", "areas", "mappings" } },
                 // Drill-down context: the resolved population as exact usernames when small enough to carry (detail pages apply exact usernames).
-                population_usernames = selectedNames is not null && selectedNames.Count <= 500 ? state.Users.Users.Values.Where(u => selectedNames.Contains(SubjectSelection.Key(u.Username))).Select(u => u.Username).OrderBy(u => u, StringComparer.Ordinal).ToArray() : null,
+                population_usernames = hasExplicitFilters && selectedNames is not null && selectedNames.Count <= 500 ? state.Users.Users.Values.Where(u => selectedNames.Contains(SubjectSelection.Key(u.Username))).Select(u => u.Username).OrderBy(u => u, StringComparer.Ordinal).ToArray() : null,
                 role_distribution = roleDistribution,
                 assignment_distribution = assignmentDistribution,
                 last_successful_refresh = administrator ? IsoTimestamp.Repair((string?)lifecycle?["last_successful_refresh"]) : null,

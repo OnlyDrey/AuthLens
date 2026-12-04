@@ -91,7 +91,7 @@ public static class V1ReleaseRoles
     {
         var (filters, error) = Parse(http.Request.Query);
         if (error is not null) return (null, error);
-        var (names, selectionError) = await SubjectSelection.ResolveAsync(http.RequestServices, http.Request.Query, ct);
+        var (names, selectionError) = await SubjectSelection.ResolveAsync(http.RequestServices, http.Request.Query, ct, actor: Actors.Current(http));
         return selectionError is null ? (filters! with { Subjects = names }, null) : (null, selectionError);
     }
 
@@ -184,7 +184,7 @@ public static class V1ReleaseRoles
     {
         var (f, error) = await ParseAsync(http, ct);
         if (error is not null) return (null, error);
-        var snapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+        var snapshot = UserAccessScope.ScopeSnapshot(Actors.Current(http), await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct));
         if (snapshot.Ids.Users is null) return (null, Detail(409, "No validated User Access dataset is loaded."));
         var today = V1Access.Today();
         if (dataset == "release_roles")
@@ -234,7 +234,7 @@ public static class V1ReleaseRoles
             var areas = Bounded(q["release_areas"]);
             var groups = Bounded(q["release_groups"]);
             var userGroups = Exact(q["user_groups"], q["group"].FirstOrDefault() ?? "");
-            var snapshot = await snapshots.GetAsync(ct);
+            var snapshot = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
             var today = V1Access.Today();
             var values = new HashSet<string>(StringComparer.Ordinal);
             foreach (var a in snapshot.Users.Assignments)
@@ -265,7 +265,7 @@ public static class V1ReleaseRoles
         {
             var (filters, error) = await ParseAsync(http, ct);
             if (error is not null) return error;
-            var snapshot = await snapshots.GetAsync(ct);
+            var snapshot = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
             if (snapshot.Ids.Users is null) return Detail(409, "No validated User Access dataset is loaded.");
             var roles = DistinctRoles(snapshot, filters!, V1Access.Today());
             return Results.Ok(new { items = roles, total = roles.Count });
@@ -275,7 +275,7 @@ public static class V1ReleaseRoles
         {
             var (filters, error) = await ParseAsync(http, ct);
             if (error is not null) return error;
-            var snapshot = await snapshots.GetAsync(ct);
+            var snapshot = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
             if (snapshot.Ids.Users is null) return Detail(409, "No validated User Access dataset is loaded.");
             var today = V1Access.Today();
             var roles = DistinctRoles(snapshot, filters!, today);
@@ -300,7 +300,7 @@ public static class V1ReleaseRoles
         {
             var (filters, error) = await ParseAsync(http, ct);
             if (error is not null) return error;
-            var snapshot = await snapshots.GetAsync(ct);
+            var snapshot = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
             if (snapshot.Ids.Users is null) return Detail(409, "No validated User Access dataset is loaded.");
             var today = V1Access.Today();
             var entries = Filtered(snapshot.Users, filters!, today).ToList();
@@ -350,7 +350,7 @@ public static class V1ReleaseRoles
                 || TooLong(q, "anchor", 512))
                 return Detail(422, "Offsets must be ≥ 0 and limit between 1 and 250.");
             var byUserGroup = V1Access.Flag(q, "group_by_user_group");
-            var snapshot = await snapshots.GetAsync(ct);
+            var snapshot = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
             var today = V1Access.Today();
             var buckets = new Dictionary<string, List<Assignment>>(StringComparer.Ordinal);
             var cells = new Dictionary<(string G, string D, string R, string S), HashSet<string>>();
@@ -469,10 +469,10 @@ public static class V1ReleaseRoles
             var anyStrategies = q["strategies"].Count > 0;
             var ungrouped = V1Access.Flag(q, "ungrouped");
             var userGroups = Exact(q["user_groups"], q["group"].FirstOrDefault() ?? "");
-            var snapshot = await snapshots.GetAsync(ct);
+            var snapshot = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
             var today = V1Access.Today();
             var wantedRole = RoleNames.Normalize(role);
-            var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(http.RequestServices, q, ct);
+            var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(http.RequestServices, q, ct, actor: Actors.Current(http));
             if (selectionError is not null) return selectionError;
             var entries = snapshot.Users.Assignments.Where(a =>
             {

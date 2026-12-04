@@ -20,6 +20,7 @@ const AUDIT_OPERATION_LABELS: Record<string, string> = {
   'profile.update': 'Profile updated',
   'policy.update': 'Session policy updated',
   'policy.session_inactivity_update': 'Inactivity timeout updated',
+  'system.access_scope_migration': 'SAP User Group access scope migrated',
   'backup.reauthenticated': 'Backup key reauthentication succeeded',
   'backup.reauthentication_denied': 'Backup key reauthentication denied',
   'backup.key_verification_authorized': 'Backup key verification authorized',

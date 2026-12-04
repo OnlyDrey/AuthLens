@@ -1,4 +1,5 @@
 using AuthLens.Application;
+using AuthLens.Application.Accounts;
 using AuthLens.Domain.Roles;
 using AuthLens.Domain.Text;
 using AuthLens.Domain.Users;
@@ -78,7 +79,7 @@ public static class SubjectSelection
         return tests.Count == 0 ? null : a => tests.Values.All(t => t(a));
     }
 
-    public static async Task<(HashSet<string>? Names, IResult? Error)> ResolveAsync(IServiceProvider services, IQueryCollection query, CancellationToken ct, bool includeSearch = false)
+    public static async Task<(HashSet<string>? Names, IResult? Error)> ResolveAsync(IServiceProvider services, IQueryCollection query, CancellationToken ct, bool includeSearch = false, Principal? actor = null)
     {
         var groups = query["functional_groups"].OfType<string>().Where(v => v.Length > 0).Distinct().ToList();
         var managers = query["managers"].OfType<string>().Where(v => v.Length > 0).Distinct().ToList();
@@ -93,8 +94,13 @@ public static class SubjectSelection
             return (null, Results.Json(new { detail = "Choose at most 50 Functional Groups or managers, 500 valid exact SAP usernames and 200 values per filter." }, statusCode: 422));
         if (scope is not ("" or "population" or "matching"))
             return (null, Results.Json(new { detail = "access_scope must be population or matching." }, statusCode: 422));
-        if (groups.Count == 0 && managers.Count == 0 && exact.Requested.Count == 0 && search.Length == 0 && legacyUsername.Length == 0 && dimensions.Values.All(v => v.Count == 0)) return (null, null);
-        var snapshot = await services.GetRequiredService<SnapshotService>().GetAsync(ct);
+        var hasQueryFilters = groups.Count > 0 || managers.Count > 0 || exact.Requested.Count > 0 || search.Length > 0 || legacyUsername.Length > 0 || dimensions.Values.Any(v => v.Count > 0);
+        var restricted = actor is not null && !UserAccessScope.IsUnrestricted(actor);
+        if (!hasQueryFilters && !restricted) return (null, null);
+        var rawSnapshot = await services.GetRequiredService<SnapshotService>().GetAsync(ct);
+        var allowed = restricted ? UserAccessScope.AllowedUserKeys(actor!, rawSnapshot.Users) : null;
+        if (!hasQueryFilters) return (allowed ?? new HashSet<string>(StringComparer.Ordinal), null);
+        var snapshot = restricted ? UserAccessScope.ScopeSnapshot(actor!, rawSnapshot) : rawSnapshot;
         var settings = await services.GetRequiredService<V1Settings>().GetAsync(ct);
         if ((bool?)settings["features"]?["user_role_mapping"] == false || snapshot.Ids.Users is null)
             return (null, Results.Json(new { detail = "Organizational and exact SAP username filters require enabled, loaded User–Role Mapping data." }, statusCode: 409));
@@ -110,24 +116,33 @@ public static class SubjectSelection
         if (dimensions["sod_risks"].Count > 0)
         {
             var risks = dimensions["sod_risks"].ToHashSet(StringComparer.Ordinal);
-            var model = await SodModelAsync(services, settings, ct);
+            var model = await SodModelAsync(services, settings, ct, actor);
             if (model is null) return (null, Results.Json(new { detail = "SoD risk filters require enabled SoD with a loaded SoD matrix." }, statusCode: 409));
             sodUsers = model.Where(p => p.Value.Findings.Keys.Any(risks.Contains)).Select(p => Key(p.Key)).ToHashSet(StringComparer.Ordinal);
         }
         if (dimensions["review_states"].Count > 0)
         {
             var wanted = dimensions["review_states"].ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var rows = (await V1AccountReview.CurrentAsync(services, ct)).Rows;
+            var rows = (await V1AccountReview.CurrentAsync(services, ct, actor)).Rows;
             reviewUsers = rows.Where(r => ReviewStates(r).Any(wanted.Contains)).Select(r => Key((string)r["username"]!)).ToHashSet(StringComparer.Ordinal);
         }
         var requested = exact.Requested.Select(Key).ToHashSet(StringComparer.Ordinal);
         var more = Dimensional(snapshot, settings, dimensions, scope == "matching");
-        return (snapshot.Users.Users.Values.Where(u => (keep is null || keep(u)) && (more is null || more(u)) && (requested.Count == 0 || requested.Contains(Key(u.Username)))
+        var matched = snapshot.Users.Users.Values.Where(u => (keep is null || keep(u)) && (more is null || more(u)) && (requested.Count == 0 || requested.Contains(Key(u.Username)))
                 && (sodUsers is null || sodUsers.Contains(Key(u.Username))) && (reviewUsers is null || reviewUsers.Contains(Key(u.Username)))
                 && (legacyUsername.Length == 0 || TextMatching.TextMatches(u.Username, legacyUsername))
                 && (search.Length == 0 || TextMatching.TextMatches(string.Join(' ', new[] { u.Username }.Concat(u.Groups).Concat(u.Names.Select(n => n.First + " " + n.Last))), search)))
-            .Select(u => Key(u.Username)).ToHashSet(StringComparer.Ordinal), null);
+            .Select(u => Key(u.Username)).ToHashSet(StringComparer.Ordinal);
+        return (UserAccessScope.Intersect(matched, allowed), null);
     }
+
+    public static bool HasExplicitFilters(IQueryCollection query, bool includeSearch = false) =>
+        query["functional_groups"].OfType<string>().Any(v => v.Length > 0)
+        || query["managers"].OfType<string>().Any(v => v.Length > 0)
+        || V1Access.ParseUsernames(string.Join(' ', query["usernames"].OfType<string>())).Requested.Count > 0
+        || (includeSearch && !string.IsNullOrWhiteSpace(query["search"].FirstOrDefault()))
+        || (includeSearch && !string.IsNullOrWhiteSpace(query["username"].FirstOrDefault()))
+        || Dimensions.Any(d => query[d].OfType<string>().Any(v => !string.IsNullOrWhiteSpace(v)));
 
     /// <summary>Review status of one Account Review row: completed, or pending (outdated reviews are also pending, as on the dashboard).</summary>
     private static IEnumerable<string> ReviewStates(Dictionary<string, object?> row)
@@ -138,10 +153,10 @@ public static class SubjectSelection
     }
 
     /// <summary>The current SoD user model, or null when SoD is disabled or its inputs are not loaded.</summary>
-    private static async Task<IReadOnlyDictionary<string, AuthLens.Domain.Sod.SodUserEntry>?> SodModelAsync(IServiceProvider services, System.Text.Json.Nodes.JsonObject settings, CancellationToken ct)
+    private static async Task<IReadOnlyDictionary<string, AuthLens.Domain.Sod.SodUserEntry>?> SodModelAsync(IServiceProvider services, System.Text.Json.Nodes.JsonObject settings, CancellationToken ct, Principal? actor = null)
     {
         if ((bool?)settings["features"]?["sod"] != true) return null;
-        try { return SodScope.Model(await SodScope.LoadAsync(services, "current", "active", null, ct)); }
+        try { return SodScope.Model(await SodScope.LoadAsync(services, "current", "active", null, ct, actor)); }
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return null; }   // missing matrix or mapping: reported as unavailable, never as an empty population
     }
@@ -187,13 +202,14 @@ public static class SubjectSelection
     /// <summary>Selectable values with user counts for each dimension, from the current snapshots and evaluations only (nothing invented).
     /// Directory values come from matched identities; access values from currently valid assignments; large dimensions keep the 2,000 most
     /// frequent values. SoD and review values are listed only when that evaluation is available.</summary>
-    public static async Task<Dictionary<string, object?>> OptionsAsync(IServiceProvider services, Snapshot snapshot, System.Text.Json.Nodes.JsonObject settings, CancellationToken ct)
+    public static async Task<Dictionary<string, object?>> OptionsAsync(IServiceProvider services, Snapshot snapshot, System.Text.Json.Nodes.JsonObject settings, CancellationToken ct, Principal? actor = null)
     {
-        var users = snapshot.Users.Users.Values.ToList();
+        var scoped = actor is null ? snapshot : UserAccessScope.ScopeSnapshot(actor, snapshot);
+        var users = scoped.Users.Users.Values.ToList();
         var today = DateOnly.FromDateTime(DateTime.Now);
         static object[] Count(IEnumerable<string> values, int limit = 2000) => values.Where(v => !string.IsNullOrWhiteSpace(v)).GroupBy(v => v, StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase).Take(limit).Select(g => (object)new { value = g.Key, count = g.Count() }).ToArray();
-        var directory = V1Employees.Available(snapshot, settings);
+        var directory = V1Employees.Available(scoped, settings);
         var matched = new List<Dictionary<string, object?>>();
         if (directory is not null)
         {
@@ -201,7 +217,7 @@ public static class SubjectSelection
             foreach (var user in users) if (directory.MatchSapIdentity(user, owners) is ("matched", { } employee)) matched.Add(employee);
         }
         string F(Dictionary<string, object?> e, string name) => e.TryGetValue(name, out var v) ? v?.ToString() ?? "" : "";
-        var suffixes = Suffixes(snapshot);
+        var suffixes = Suffixes(scoped);
         List<Assignment> Current(SapUser u) => u.Assignments.Where(a => IsCurrent(a, today)).ToList();
         var result = new Dictionary<string, object?>
         {
@@ -217,10 +233,10 @@ public static class SubjectSelection
             ["org_suffixes"] = Count(users.SelectMany(u => Current(u).Select(a => Suffix(a.RoleName, suffixes)).OfType<string>().Distinct(StringComparer.Ordinal))),
             ["directory_available"] = directory is not null, ["matched_identities"] = matched.Count,
         };
-        var model = await SodModelAsync(services, settings, ct);
+        var model = await SodModelAsync(services, settings, ct, actor);
         result["sod_available"] = model is not null;
         result["sod_risks"] = model is null ? Array.Empty<object>() : Count(model.Values.SelectMany(e => e.Findings.Keys));
-        var rows = (await V1AccountReview.CurrentAsync(services, ct)).Rows;
+        var rows = (await V1AccountReview.CurrentAsync(services, ct, actor)).Rows;
         result["review_states"] = Count(rows.SelectMany(ReviewStates));
         return result;
     }

@@ -131,7 +131,7 @@ public static class V1ReportEngine
             return Bad("Select a review period for Formal Access Review.");
         var (options, errors) = SodReports.ParseOptions(req.DocumentOptions);
         if (options is null) return Results.Json(new { detail = errors }, statusCode: 422);
-        var model = await SodReports.BuildModelAsync(http.RequestServices, req.Context, options, ct);
+        var model = await SodReports.BuildModelAsync(http.RequestServices, req.Context, options, ct, Actors.Current(http));
         if (preview)
         {
             var sections = (model["sections"] as JsonArray ?? []).Select(s => new
@@ -194,12 +194,13 @@ public static class V1ReportEngine
                 else if (selectedCols.Select(i => dsCols[i].Key).FirstOrDefault(currentOnly.Contains) is { } badCol)
                     return Bad($"{badCol} needs current data; frozen review-period evidence does not contain it and current data is never substituted.");
             }
-            var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: true, ct);
-            var scope = await SodScope.ScopedAsync(services, q, ct);
+            var actor = Actors.Current(http);
+            var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: true, ct, actor);
+            var scope = await SodScope.ScopedAsync(services, q, ct, actor);
             Func<string, string> employee = _ => "", functional = _ => "", department = _ => "", manager = _ => "", description = _ => "";
             if (!frozen && selectedCols.Any(i => currentOnly.Contains(dsCols[i].Key)))
             {
-                var snapshot = await services.GetRequiredService<SnapshotService>().GetAsync(ct);
+                var snapshot = UserAccessScope.ScopeSnapshot(actor, await services.GetRequiredService<SnapshotService>().GetAsync(ct));
                 var settings = await services.GetRequiredService<V1Settings>().GetAsync(ct);
                 var byKey = snapshot.Users.Users.Values.GroupBy(u => SubjectSelection.Key(u.Username)).ToDictionary(g => g.Key, g => g.First(), Ordinal);
                 var directory = V1Employees.Available(snapshot, settings);
@@ -296,7 +297,7 @@ public static class V1ReportEngine
         var (remOpts, remErrors) = SodReports.ParseRemediationOptions(remOptsNode);
         if (remOpts is null) return Results.Json(new { detail = remErrors }, statusCode: 422);
         var popFilters = PickOrgFilters(req.Filters);
-        var model = await SodReports.BuildRemediationAsync(services, req.Context, remOpts, ct, popFilters.Count > 0 ? popFilters : null);
+        var model = await SodReports.BuildRemediationAsync(services, req.Context, remOpts, ct, popFilters.Count > 0 ? popFilters : null, Actors.Current(http));
         var rawRows = (model["rows"] as JsonArray ?? []).Select(r => r!.AsObject()).ToList();
         var tableRows = rawRows.Select(r => new string?[]
         {
@@ -355,8 +356,9 @@ public static class V1ReportEngine
     private static async Task<IResult> RunUserAccessProfileAsync(HttpContext http, V1Reports.CatalogEntry def, ReportRequest req, bool preview, CancellationToken ct)
     {
         var services = http.RequestServices;
+        var actor = Actors.Current(http);
         var snapshots = services.GetRequiredService<SnapshotService>();
-        var snapshot = await snapshots.GetAsync(ct);
+        var snapshot = UserAccessScope.ScopeSnapshot(actor, await snapshots.GetAsync(ct));
         if (snapshot.Ids.Users is null) return Results.Json(new { detail = "No validated User Access dataset is loaded." }, statusCode: 409);
         var settings = await services.GetRequiredService<V1Settings>().GetAsync(ct);
         var today = V1Access.Today();
@@ -383,7 +385,7 @@ public static class V1ReportEngine
         var fgData = await services.GetRequiredService<FunctionalGroupStore>().ReadAsync(ct);
         var fgClasses = FunctionalGroupStore.ClassificationMap(fgData);
         var fgLabels = FunctionalGroupStore.ListGroups(fgData).ToDictionary(g => (string)g["id"]!, g => (string)g["name"]!, Ordinal);
-        var (subjectNames, selErr) = await SubjectSelection.ResolveAsync(services, q, ct);
+        var (subjectNames, selErr) = await SubjectSelection.ResolveAsync(services, q, ct, actor: actor);
         if (selErr is not null) return selErr;
 
         Dictionary<string, object?>? MatchDir(SapUser sap) =>
@@ -611,8 +613,9 @@ public static class V1ReportEngine
     private static async Task<IResult> RunSodMatrixAsync(HttpContext http, ReportRequest req, bool preview, CancellationToken ct)
     {
         var services = http.RequestServices;
-        var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct);
-        var scope = await SodScope.ScopedAsync(services, q, ct);
+        var actor = Actors.Current(http);
+        var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct, actor);
+        var scope = await SodScope.ScopedAsync(services, q, ct, actor);
 
         if (req.Dataset == "group_heatmap")
         {
@@ -797,9 +800,10 @@ public static class V1ReportEngine
 
         if (req.Dataset is "users" or "assignments" or "roles")
         {
+            var actor = Actors.Current(http);
             var table = req.Dataset switch { "users" => "user_risk", "assignments" => "access_list", _ => "lookup" };
-            var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct);
-            var scope = await SodScope.ScopedAsync(services, q, ct);
+            var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct, actor);
+            var scope = await SodScope.ScopedAsync(services, q, ct, actor);
             evalDate = scope.Bundle.AsOf;
             distinctUsersCount = scope.View.Count;
             totalRiskFindingsCount = scope.View.Values.Sum(e => e.Findings.Count);
@@ -819,8 +823,9 @@ public static class V1ReportEngine
             var (parsed, err) = V1SodAnalysis.Parse(q);
             if (err is not null) return err;
             var effective = parsed! with { Kind = req.Dataset == "role_conflicts" ? "roles" : "users" };
-            effective = await V1SodAnalysis.OrganizationalAsync(services, effective, q, ct);
-            var (captured, capErr) = await V1SodAnalysis.CaptureAsync(services, effective, ct);
+            var actor = Actors.Current(http);
+            effective = await V1SodAnalysis.OrganizationalAsync(services, effective, q, ct, actor);
+            var (captured, capErr) = await V1SodAnalysis.CaptureAsync(services, effective, ct, actor);
             if (capErr is not null) return capErr;
             evalDate = captured!.AsOf;
             var source = req.Dataset == "role_conflicts" ? captured.Roles : captured.Users;
@@ -888,9 +893,10 @@ public static class V1ReportEngine
     private static async Task<IResult> RunSodRiskSummaryAsync(HttpContext http, ReportRequest req, bool preview, CancellationToken ct)
     {
         var services = http.RequestServices;
+        var actor = Actors.Current(http);
         var today = V1Access.Today();
-        var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct);
-        var scope = await SodScope.ScopedAsync(services, q, ct);
+        var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct, actor);
+        var scope = await SodScope.ScopedAsync(services, q, ct, actor);
         var catCtx = await V1SodCatalogue.ContextAsync(services, ct);
         var entries = catCtx.Storage["entries"]!.AsObject();
         var configuredEnabled = entries.Count(p => (bool?)p.Value?["metadata"]?["enabled"] ?? true);
@@ -1271,14 +1277,14 @@ public static class V1ReportEngine
         return model;
     }
 
-    private static async Task<SodQuery> BuildSodQueryAsync(IServiceProvider services, string context, JsonObject filters, bool reviewPopulation, CancellationToken ct)
+    private static async Task<SodQuery> BuildSodQueryAsync(IServiceProvider services, string context, JsonObject filters, bool reviewPopulation, CancellationToken ct, Principal? actor = null)
     {
         var dict = new Dictionary<string, StringValues>(Ordinal) { ["context"] = context };
         AddJsonToQuery(dict, filters);
         var (q, err) = SodScope.Parse(new QueryCollection(dict));
         if (err is not null) throw new SodReports.ReportException(422, "Invalid report filter parameters.");
         var query = q! with { ReviewPopulation = reviewPopulation };
-        return await SodScope.OrganizationalAsync(services, query, ct);
+        return await SodScope.OrganizationalAsync(services, query, ct, actor);
     }
 
     private static IQueryCollection BuildQueryCollection(JsonObject filters, JsonObject parameters)

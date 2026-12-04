@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using AuthLens.Application;
+using AuthLens.Application.Accounts;
 using AuthLens.Domain.Directory;
 using AuthLens.Domain.Json;
 using AuthLens.Domain.Roles;
@@ -183,16 +184,17 @@ public static class V1AccountReview
         };
     }
 
-    internal static async Task<(Snapshot State, EmployeeDirectory? Directory, List<Dictionary<string, object?>> Rows, string Generation, JsonObject Settings)> CurrentAsync(IServiceProvider services, CancellationToken ct)
+    internal static async Task<(Snapshot State, EmployeeDirectory? Directory, List<Dictionary<string, object?>> Rows, string Generation, JsonObject Settings)> CurrentAsync(IServiceProvider services, CancellationToken ct, Principal? actor = null)
     {
-        var state = await services.GetRequiredService<SnapshotService>().GetAsync(ct);
+        var rawState = await services.GetRequiredService<SnapshotService>().GetAsync(ct);
         var settings = await services.GetRequiredService<V1Settings>().GetAsync(ct);
         await using var db = await services.GetRequiredService<IDbContextFactory<AuthLensDb>>().CreateDbContextAsync(ct);
         var saved = await LoadAsync(db, ct);
-        var directory = V1Employees.Available(state, settings);
+        var directory = V1Employees.Available(rawState, settings);
         var groups = settings["unlicensed_user_groups"]?.AsArray().Select(g => (string)g!).ToList() ?? [];
         var today = DateOnly.FromDateTime(DateTime.Now);
-        await V1FunctionalGroups.SyncOrganizationalChangesAsync(services, state, directory, ct);
+        await V1FunctionalGroups.SyncOrganizationalChangesAsync(services, rawState, directory, ct);
+        var state = actor is null ? rawState : UserAccessScope.ScopeSnapshot(actor, rawState);
         var classifications = FunctionalGroupStore.ClassificationMap(await services.GetRequiredService<FunctionalGroupStore>().ReadAsync(ct));
         var changes = directory is null ? null : await services.GetRequiredService<PositionChangeStore>().ReadAsync(ct);
         var position = changes is null ? null : PositionChanges.LatestRecent(changes["events"]!.AsArray().OfType<System.Text.Json.Nodes.JsonObject>(), today);
@@ -246,11 +248,12 @@ public static class V1AccountReview
             || wanted.Count > 32 || functionalGroups.Count > 50 || managers.Count > 50 || positionStatus is not ("" or "pending" or "reviewed" or "all")
             || positionType is not ("" or "department" or "title" or "both")) return AccountReviewList.Failed(Detail(422, "Invalid account review query."));
         if (wanted.Any(w => !FilterNames.Contains(w))) return AccountReviewList.Failed(Detail(422, "Unknown review finding."));
-        var (state, directory, items, generation, _) = await CurrentAsync(services, ct);
+        var actor = Actors.Current(http);
+        var (state, directory, items, generation, _) = await CurrentAsync(services, ct, actor);
         // COR-2: `review_states` is this page's decision filter (applied to the effective review state below). The shared population resolver has a
         // governance dimension of the same name (pending/completed); passing it through emptied the population, so it is not forwarded.
         var populationQuery = new Microsoft.AspNetCore.Http.QueryCollection(q.Where(p => p.Key is not ("review_states" or "review_state")).ToDictionary(p => p.Key, p => p.Value));
-        var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(services, populationQuery, ct);
+        var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(services, populationQuery, ct, actor: actor);
         if (selectionError is not null) return AccountReviewList.Failed(selectionError);
         var loaded = state.Ids.Users is not null;
         var term = search.Trim();
@@ -355,7 +358,9 @@ public static class V1AccountReview
                     .AsObject().ToDictionary(p => p.Key, p => (object?)(string?)p.Value);
 
             var reviewer = sessionUser ? actor.Username : (string)identity["display_name"]!;
-            var (snapshot, _, items, _, _) = await CurrentAsync(services, ct);
+            var rawSnapshot = await services.GetRequiredService<SnapshotService>().GetAsync(ct);
+            if (UserAccessScope.RequireUserAccess(actor, rawSnapshot, username) is { } forbidden) return forbidden;
+            var (snapshot, _, items, _, _) = await CurrentAsync(services, ct, actor);
             var row = items.FirstOrDefault(r => ((string)r["username"]!).Trim().PyUpper() == username.Trim().PyUpper());
             if (row is null) return Detail(404, "SAP user not found.");
             if ((string)row["evidence_version"]! != evidence) return Detail(409, "Identity evidence changed. Refresh the review before saving.");
@@ -376,11 +381,12 @@ public static class V1AccountReview
             return Json(new { status = "saved" });
         });
 
-        group.MapGet("/history/{**username}", async (string username, HttpContext http, IDbContextFactory<AuthLensDb> factory, CancellationToken ct) =>
+        group.MapGet("/history/{**username}", async (string username, HttpContext http, SnapshotService snapshots, IDbContextFactory<AuthLensDb> factory, CancellationToken ct) =>
         {
             var offset = int.TryParse(http.Request.Query["offset"].FirstOrDefault() ?? "0", out var o) ? o : -1;
             var limit = int.TryParse(http.Request.Query["limit"].FirstOrDefault() ?? "25", out var l) ? l : -1;
             if (offset < 0 || limit is < 1 or > V1Access.TablePageMax) return Detail(422, "Invalid paging parameters.");
+            if (UserAccessScope.RequireUserAccess(Actors.Current(http), await snapshots.GetAsync(ct), username) is { } forbidden) return forbidden;
             await using var db = await factory.CreateDbContextAsync(ct);
             var key = Sources.AccountKey(username);
             var decisions = await db.ReviewDecisions.AsNoTracking().Where(d => d.SubjectType == "account" && d.SubjectKey == key).OrderByDescending(d => d.Id).ToListAsync(ct);

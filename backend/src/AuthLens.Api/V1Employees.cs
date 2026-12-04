@@ -163,10 +163,11 @@ public static class V1Employees
             var offset = int.TryParse(q["offset"].FirstOrDefault() ?? "0", out var o) ? o : -1;
             var limit = int.TryParse(q["limit"].FirstOrDefault() ?? "25", out var l) ? l : -1;
             if (search.Length > 256 || offset < 0 || limit is < 1 or > V1Access.TablePageMax) return Detail(422, "Invalid search or paging parameters.");
+            var actor = Actors.Current(http);
             var snapshot = await snapshots.GetAsync(ct);
             var directory = Available(snapshot, await store.GetAsync(ct));
             if (directory is null) return Json(new { items = Array.Empty<object>(), total = 0, offset, limit });
-            var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(http.RequestServices, q, ct);
+            var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(http.RequestServices, q, ct, actor: actor);
             if (selectionError is not null) return selectionError;
             HashSet<string>? selectedEmployees = null;
             if (selectedNames is not null)
@@ -189,16 +190,29 @@ public static class V1Employees
         {
             var generation = http.Request.Query["generation"].FirstOrDefault() ?? "";
             if (!int.TryParse(employeeId, out var id) || !System.Text.RegularExpressions.Regex.IsMatch(generation, "^[a-f0-9]{64}$")) return Detail(422, "Invalid employee or generation.");
-            var directory = Available(await snapshots.GetAsync(ct), await store.GetAsync(ct));
+            var actor = Actors.Current(http);
+            var snapshot = await snapshots.GetAsync(ct);
+            var directory = Available(snapshot, await store.GetAsync(ct));
             if (directory is null) return Detail(404, "Employee Directory unavailable.");
             if (directory.Digest != generation) return Detail(409, "Directory changed. Search again.");
             if (id < 0 || id >= directory.Rows.Count) return Detail(404, "Employee not found.");
+            if (!UserAccessScope.IsUnrestricted(actor))
+            {
+                var owners = EmployeeDirectory.SapEmailOwners(snapshot.Users.Users.Values);
+                var permitted = snapshot.Users.Users.Values.Any(u => UserAccessScope.CanAccessUser(actor, u)
+                    && directory.MatchSapIdentity(u, owners) is ("matched", { } matched)
+                    && string.Equals((string?)matched["id"], employeeId, StringComparison.Ordinal));
+                if (!permitted) return UserAccessScope.ForbiddenResult();
+            }
             return Json(directory.View(id));
         });
 
-        api.MapGet("/employees/match/{**username}", async (string username, SnapshotService snapshots, V1Settings store, CancellationToken ct) =>
+        api.MapGet("/employees/match/{**username}", async (HttpContext http, string username, SnapshotService snapshots, V1Settings store, CancellationToken ct) =>
         {
-            var snapshot = await snapshots.GetAsync(ct);
+            var actor = Actors.Current(http);
+            var rawSnapshot = await snapshots.GetAsync(ct);
+            if (UserAccessScope.RequireUserAccess(actor, rawSnapshot, username) is { } forbidden) return forbidden;
+            var snapshot = rawSnapshot;
             var settings = await store.GetAsync(ct);
             var directory = Available(snapshot, settings);
             if (directory is null) return Json(new { status = "directory_unavailable", employee = (object?)null });
@@ -208,7 +222,8 @@ public static class V1Employees
             var managerSap = new Dictionary<string, object?> { ["status"] = "missing_email", ["username"] = null };
             if (employee is not null && EmployeeDirectory.Normalized((string?)((Dictionary<string, object?>)employee["manager"]!)["email"]) is { Length: > 0 } managerEmail)
             {
-                var matches = snapshot.Users.Users.Values.Where(u => u.Emails.Select(EmployeeDirectory.Normalized).Contains(managerEmail)).Select(u => u.Username).ToList();
+                var scopedUsers = UserAccessScope.IsUnrestricted(actor) ? snapshot.Users.Users.Values : snapshot.Users.Users.Values.Where(u => UserAccessScope.CanAccessUser(actor, u));
+                var matches = scopedUsers.Where(u => u.Emails.Select(EmployeeDirectory.Normalized).Contains(managerEmail)).Select(u => u.Username).ToList();
                 managerSap = new() { ["status"] = matches.Count == 1 ? "matched" : matches.Count > 1 ? "ambiguous" : "unmatched", ["username"] = matches.Count == 1 ? matches[0] : null };
                 if (matches.Count == 1 && snapshot.Users.Users.TryGetValue(RoleNames.NormalizeUsername(matches[0]), out var manager))
                 {

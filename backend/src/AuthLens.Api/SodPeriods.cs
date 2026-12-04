@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using AuthLens.Application;
+using AuthLens.Application.Accounts;
+using AuthLens.Domain.Roles;
 using AuthLens.Domain.Json;
 using AuthLens.Domain.Sod;
 using AuthLens.Persistence;
@@ -389,9 +391,9 @@ public static class SodPeriods
         (int?)saved["model"] == 2 ? await Service<SodDecisionStore>(services).RevisionAsync(ct) : (int)(await Service<SodReviewStore>(services).ReadAsync(ct))["revision"]!;
 
     /// <summary>outstanding: review-population gaps of a v2 period (undecided or outdated activities and risk acceptances block approval).</summary>
-    public static async Task<JsonObject> OutstandingAsync(IServiceProvider services, string id, CancellationToken ct)
+    public static async Task<JsonObject> OutstandingAsync(IServiceProvider services, string id, CancellationToken ct, Principal? actor = null)
     {
-        var b = await SodScope.LoadAsync(services, id, "active", null, ct);
+        var b = await SodScope.LoadAsync(services, id, "active", null, ct, actor);
         var model = SodScope.ReviewModel(b);
         var state = await SodScope.StatesAsync(services, b, model, ct);
         var result = new JsonObject();
@@ -410,20 +412,22 @@ public static class SodPeriods
 
     private static readonly Dictionary<string, JsonObject> ProgressCache = new(StringComparer.Ordinal);
 
-    /// <summary>progress: canonical assessment coverage, memoized on its inputs (snapshot, state, approval, modification, decision and lifecycle revisions, today).</summary>
-    public static async Task<JsonObject?> ProgressAsync(IServiceProvider services, JsonObject period, CancellationToken ct)
+    /// <summary>progress: canonical assessment coverage, memoized on its inputs (snapshot, state, approval, modification, decision and lifecycle revisions, today, actor access scope).</summary>
+    public static async Task<JsonObject?> ProgressAsync(IServiceProvider services, JsonObject period, CancellationToken ct, Principal? actor = null)
     {
         int lifecycle;
         await using (var db = await Service<IDbContextFactory<AuthLensDb>>(services).CreateDbContextAsync(ct))
             lifecycle = await db.SodDocuments.AsNoTracking().Where(d => d.Name == AssignmentLifecycle.Document).Select(d => d.Revision).FirstOrDefaultAsync(ct);
+        var scopeKey = actor is null ? "all" : UserAccessScope.ScopeCacheKey(actor);
+        var usersId = actor is null || UserAccessScope.IsUnrestricted(actor) ? 0L : (await Service<SnapshotService>(services).GetAsync(ct)).Ids.Users ?? 0L;
         var key = string.Join('|', period["id"], period["snapshot"], period["state"], period["approval_date"], period["modified"], await Service<SodDecisionStore>(services).RevisionAsync(ct),
-            lifecycle, DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            lifecycle, DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), scopeKey, usersId);
         lock (ProgressCache) if (ProgressCache.TryGetValue(key, out var hit)) return hit.DeepClone().AsObject();
         try
         {
             var saved = await Service<SodPeriodStore>(services).SnapshotAsync(period, ct);
             if ((int?)saved["model"] != 2) return null;
-            var gaps = await OutstandingAsync(services, (string)period["id"]!, ct);
+            var gaps = await OutstandingAsync(services, (string)period["id"]!, ct, actor);
             var coverage = gaps["review_coverage"]!.AsObject();
             var result = new JsonObject
             {
@@ -508,6 +512,7 @@ public static class SodPeriods
 
     public static async Task<IResult> TransitionAsync(HttpContext http, string id, CancellationToken ct)
     {
+        if (UserAccessScope.RequireUnrestrictedForGlobalPeriod(Actors.Current(http)) is { } scopeForbidden) return scopeForbidden;
         var (body, invalid) = await V1Validation.ReadBody(http, ct);
         if (invalid is not null) return invalid;
         var errors = new List<object>();
@@ -681,34 +686,54 @@ public static class SodPeriods
         var saved = await store.SnapshotAsync(period, ct);
         var finding = saved["analysis"]!["users"]!.AsArray().Select(f => f!.AsObject()).FirstOrDefault(f => (string?)f["finding_id"] == findingId)
             ?? throw new SodDecisionException(404, "Finding not present in this period snapshot.");
+        if (UserAccessScope.RequireUserAccess(Actors.Current(http), await Service<SnapshotService>(services).GetAsync(ct), (string?)finding["subject"]) is { } forbidden) return forbidden;
         return Json(await Service<SodReviewStore>(services).SaveAsync(finding, annotation, reviewRevision, evidence, id, identity, ct));
     }
 
-    public static async Task<JsonObject> DetailsAsync(IServiceProvider services, string id, CancellationToken ct)
+    public static async Task<JsonObject> DetailsAsync(IServiceProvider services, string id, CancellationToken ct, Principal? actor = null)
     {
         var store = Service<SodPeriodStore>(services);
         var index = await store.ReadAsync(ct);
         var period = SodPeriodStore.Find(index, id);
         var saved = await store.SnapshotAsync(period, ct);
         var current = await OverlaidAsync(services, period, saved, ct);
+        if (actor is not null && !UserAccessScope.IsUnrestricted(actor))
+        {
+            var allowed = UserAccessScope.AllowedUserKeys(actor, (await Service<SnapshotService>(services).GetAsync(ct)).Users)!;
+            current = current.DeepClone().AsObject();
+            if (current["analysis"] is JsonObject analysis && analysis["users"] is JsonArray aUsers)
+                analysis["users"] = new JsonArray([.. aUsers.OfType<JsonObject>().Where(f => allowed.Contains(RoleNames.NormalizeUsername((string?)f["subject"] ?? ""))).Select(f => (JsonNode?)f.DeepClone())]);
+            if (current["reviews"] is JsonObject reviews && reviews["items"] is JsonArray rItems)
+            {
+                var scopedItems = new JsonArray([.. rItems.OfType<JsonObject>().Where(r => allowed.Contains(RoleNames.NormalizeUsername((string?)r["finding"]?["subject"] ?? ""))).Select(r => (JsonNode?)r.DeepClone())]);
+                reviews["items"] = scopedItems;
+                reviews["summary"] = SodReviewStore.Summary(scopedItems, SodReviewStore.Lifecycles);
+            }
+            if (current["assignment_source"] is JsonObject cut)
+            {
+                var scopedCut = new JsonObject();
+                foreach (var (k, v) in cut) if (allowed.Contains(RoleNames.NormalizeUsername(k))) scopedCut[k] = v?.DeepClone();
+                current["assignment_source"] = scopedCut;
+            }
+        }
         var result = new JsonObject
         {
             ["period"] = period.DeepClone(), ["revision"] = index["revision"]!.DeepClone(), ["review_revision"] = await ReviewRevisionAsync(services, saved, ct), ["snapshot"] = current,
             ["checksum"] = period["snapshot"]!.DeepClone(), ["model"] = (int?)saved["model"] == 2 ? 2 : 1,
         };
-        if ((int?)saved["model"] == 2) result["outstanding"] = await OutstandingAsync(services, id, ct);
+        if ((int?)saved["model"] == 2) result["outstanding"] = await OutstandingAsync(services, id, ct, actor);
         return result;
     }
 
-    private static async Task<Dictionary<(string, string, string), string>> DecisionRowsAsync(IServiceProvider services, string id, CancellationToken ct)
+    private static async Task<Dictionary<(string, string, string), string>> DecisionRowsAsync(IServiceProvider services, string id, CancellationToken ct, Principal? actor = null)
     {
-        var b = await SodScope.LoadAsync(services, id, "active", null, ct);
+        var b = await SodScope.LoadAsync(services, id, "active", null, ct, actor);
         var model = SodScope.ReviewModel(b);
         var state = await SodScope.StatesAsync(services, b, model, ct);
         return SodViews.QueueItems(model, state).ToDictionary(i => ((string)i["kind"]!, (string)i["user"]!, (string)i["ref"]!), i => (string)i["lifecycle"]!);
     }
 
-    public static async Task<JsonObject> CompareAsync(IServiceProvider services, string leftId, string rightId, CancellationToken ct)
+    public static async Task<JsonObject> CompareAsync(IServiceProvider services, string leftId, string rightId, CancellationToken ct, Principal? actor = null)
     {
         var store = Service<SodPeriodStore>(services);
         var index = await store.ReadAsync(ct);
@@ -716,7 +741,12 @@ public static class SodPeriods
         var (leftSaved, rightSaved) = (await store.SnapshotAsync(leftPeriod, ct), await store.SnapshotAsync(rightPeriod, ct));
         var left = await OverlaidAsync(services, leftPeriod, leftSaved, ct);
         var right = await OverlaidAsync(services, rightPeriod, rightSaved, ct);
-        static Dictionary<string, JsonObject> Findings(JsonObject s) => s["analysis"]!["users"]!.AsArray().Select(f => f!.AsObject()).ToDictionary(f => (string)f["finding_id"]!, StringComparer.Ordinal);
+        HashSet<string>? allowed = actor is not null && !UserAccessScope.IsUnrestricted(actor)
+            ? UserAccessScope.AllowedUserKeys(actor, (await Service<SnapshotService>(services).GetAsync(ct)).Users)!
+            : null;
+        Dictionary<string, JsonObject> Findings(JsonObject s) => s["analysis"]!["users"]!.AsArray().Select(f => f!.AsObject())
+            .Where(f => allowed is null || allowed.Contains(RoleNames.NormalizeUsername((string?)f["subject"] ?? "")))
+            .ToDictionary(f => (string)f["finding_id"]!, StringComparer.Ordinal);
         var (a, b) = (Findings(left), Findings(right));
         var previous = new HashSet<string>(StringComparer.Ordinal);
         foreach (var period in index["items"]!.AsArray().Select(p => p!.AsObject()))
@@ -772,7 +802,7 @@ public static class SodPeriods
         };
         if ((int?)leftSaved["model"] == 2 && (int?)rightSaved["model"] == 2)
         {
-            var (before, after) = (await DecisionRowsAsync(services, leftId, ct), await DecisionRowsAsync(services, rightId, ct));
+            var (before, after) = (await DecisionRowsAsync(services, leftId, ct, actor), await DecisionRowsAsync(services, rightId, ct, actor));
             result["decision_changes"] = new JsonArray([.. before.Keys.Concat(after.Keys).Distinct().OrderBy(k => k.Item1, StringComparer.Ordinal).ThenBy(k => k.Item2, StringComparer.Ordinal).ThenBy(k => k.Item3, StringComparer.Ordinal)
                 .Where(k => before.GetValueOrDefault(k) != after.GetValueOrDefault(k)).Take(2000)
                 .Select(k => (JsonNode?)new JsonObject { ["kind"] = k.Item1, ["user"] = k.Item2, ["ref"] = k.Item3, ["before"] = before.GetValueOrDefault(k), ["after"] = after.GetValueOrDefault(k) })]);
@@ -881,13 +911,14 @@ public static class SodPeriods
         api.MapGet("/sod/periods", (HttpContext http, CancellationToken ct) => Guard(async () =>
         {
             var services = http.RequestServices;
+            var actor = Actors.Current(http);
             var archived = SodScope.Flag(http.Request.Query["include_archived"].FirstOrDefault());
             var index = await Service<SodPeriodStore>(services).ReadAsync(ct);
             var items = new JsonArray();
             foreach (var item in index["items"]!.AsArray().Select(i => i!.AsObject()).Where(i => archived || i["deleted_at"] is not JsonValue))
             {
                 var row = item.DeepClone().AsObject();
-                row["progress"] = item["deleted_at"] is JsonValue ? null : await ProgressAsync(services, item, ct);
+                row["progress"] = item["deleted_at"] is JsonValue ? null : await ProgressAsync(services, item, ct, actor);
                 items.Add(row);
             }
             var deletions = index["deletions"]!.AsArray();
@@ -898,7 +929,7 @@ public static class SodPeriods
         {
             var (left, right) = (http.Request.Query["left"].FirstOrDefault() ?? "", http.Request.Query["right"].FirstOrDefault() ?? "");
             if (!Regex.IsMatch(left, "^[a-f0-9]{32}$") || !Regex.IsMatch(right, "^[a-f0-9]{32}$")) return SodScope.Problem(422, "Choose two review periods.");
-            return Json(await CompareAsync(http.RequestServices, left, right, ct));
+            return Json(await CompareAsync(http.RequestServices, left, right, ct, Actors.Current(http)));
         }));
         api.MapGet("/sod/periods/{id}", (string id, HttpContext http, CancellationToken ct) => Guard(async () =>
         {
@@ -906,7 +937,8 @@ public static class SodPeriods
             var offset = int.TryParse(q["offset"].FirstOrDefault() ?? "0", out var o) ? o : -1;
             var limit = int.TryParse(q["limit"].FirstOrDefault() ?? "25", out var l) ? l : -1;
             if (offset < 0 || limit is < 1 or > V1Access.TablePageMax) return SodScope.Problem(422, "offset must be >= 0 and limit between 1 and 250.");
-            var data = await DetailsAsync(http.RequestServices, id, ct);
+            var actor = Actors.Current(http);
+            var data = await DetailsAsync(http.RequestServices, id, ct, actor);
             var saved = data["snapshot"]!.AsObject();
             saved.Remove("decisions");
             var users = saved["analysis"]!["users"]!.AsArray();
@@ -917,7 +949,7 @@ public static class SodPeriods
             var filtered = new[] { "functional_groups", "managers", "usernames" }.Any(name => query!.L(name).Count > 0);
             if (filtered)
             {
-                query = await SodScope.OrganizationalAsync(http.RequestServices, query! with { Context = id }, ct);
+                query = await SodScope.OrganizationalAsync(http.RequestServices, query! with { Context = id }, ct, actor);
                 var names = query.L("usernames").Select(name => SodViews.Fold(name.Trim())).ToHashSet(StringComparer.Ordinal);
                 users = new JsonArray([.. users.OfType<JsonObject>().Where(f => names.Contains(SodViews.Fold((string?)f["subject"] ?? ""))).Select(f => (JsonNode?)f.DeepClone())]);
                 rows = new JsonArray([.. rows.OfType<JsonObject>().Where(r => names.Contains(SodViews.Fold((string?)r["finding"]?["subject"] ?? ""))).Select(r => (JsonNode?)r.DeepClone())]);
@@ -954,10 +986,17 @@ public static class SodPeriods
             var (actor, identity, refused) = await ActorAsync(http, ct);
             if (refused is not null) return refused;
             annotation!["reviewer"] = actor;
-            var b = await SodScope.LoadAsync(http.RequestServices, "current", "active", null, ct);
+            var principal = Actors.Current(http);
+            var b = await SodScope.LoadAsync(http.RequestServices, "current", "active", null, ct, principal);
             if (b.Generation != generation) throw new SodDecisionException(409, "SoD evidence changed. Reload before reviewing.");
             var finding = b.Findings.FirstOrDefault(f => (string?)f["finding_id"] == findingId);
-            if (finding is null || !((bool?)finding["current_potential"] ?? false))
+            if (finding is null)
+            {
+                if (!UserAccessScope.IsUnrestricted(principal))
+                    return UserAccessScope.ForbiddenResult();
+                throw new SodDecisionException(409, "Only current active-assignment findings can be reviewed here. Historical investigation is not current access evidence.");
+            }
+            if (!((bool?)finding["current_potential"] ?? false))
                 throw new SodDecisionException(409, "Only current active-assignment findings can be reviewed here. Historical investigation is not current access evidence.");
             var copy = finding.DeepClone().AsObject();
             var versions = new JsonObject();
@@ -1002,6 +1041,7 @@ public static class SodPeriods
             var e = (await store.HistoryAsync(findingId, "current", ct)).FirstOrDefault(x => (string?)x["event_id"] == eventId);
             if (e is null) return Results.Json(new { detail = "Review event is not available." }, statusCode: 404);
             var finding = await store.FindingForEventAsync(e, ct);
+            if (UserAccessScope.RequireUserAccess(Actors.Current(http), await Service<SnapshotService>(http.RequestServices).GetAsync(ct), (string?)finding["subject"]) is { } forbidden) return forbidden;
             var rows = finding["evidence"]?[side] as JsonArray ?? [];
             var offset = int.TryParse(http.Request.Query["offset"].FirstOrDefault() ?? "0", out var o) ? Math.Max(0, o) : 0;
             var limit = int.TryParse(http.Request.Query["limit"].FirstOrDefault() ?? "25", out var l) ? Math.Clamp(l, 1, 100) : 25;
@@ -1013,7 +1053,14 @@ public static class SodPeriods
         }));
         api.MapGet("/sod/reviews/{findingId}/history", (string findingId, HttpContext http, CancellationToken ct) => Guard(async () =>
         {
-            var events = await Service<SodReviewStore>(http.RequestServices).HistoryAsync(findingId, "current", ct);
+            var store = Service<SodReviewStore>(http.RequestServices);
+            var events = await store.HistoryAsync(findingId, "current", ct);
+            var principal = Actors.Current(http);
+            if (!UserAccessScope.IsUnrestricted(principal) && events.Count > 0)
+            {
+                var finding = await store.FindingForEventAsync(events[0], ct);
+                if (UserAccessScope.RequireUserAccess(principal, await Service<SnapshotService>(http.RequestServices).GetAsync(ct), (string?)finding["subject"]) is { } forbidden) return forbidden;
+            }
             var offset = int.TryParse(http.Request.Query["offset"].FirstOrDefault() ?? "0", out var o) ? Math.Max(0, o) : 0;
             var limit = int.TryParse(http.Request.Query["limit"].FirstOrDefault() ?? "25", out var l) ? Math.Clamp(l, 1, 100) : 25;
             return Json(new JsonObject
@@ -1034,8 +1081,16 @@ public static class SodPeriods
         var sort = q["sort"].FirstOrDefault() ?? "subject";
         if (!ReviewSorts.Contains(sort)) return ([], null, null, Results.Json(new { detail = new[] { new { type = "literal_error", loc = new[] { "query", "sort" }, msg = "Input should be 'subject', 'risk_id', 'decision', 'modified' or 'target_date'" } } }, statusCode: 422));
         var descending = SodScope.Flag(q["descending"].FirstOrDefault());
-        var b = await SodScope.LoadAsync(http.RequestServices, "current", "active", null, ct);
+        var b = await SodScope.LoadAsync(http.RequestServices, "current", "active", null, ct, Actors.Current(http));
         var data = await Service<SodReviewStore>(http.RequestServices).ListingAsync(b.Findings, "current", b.Coverage, ct);
+        if (b.AllowedUserKeys is { } allowed)
+        {
+            var scopedItems = new JsonArray([.. data["items"]!.AsArray().OfType<JsonObject>()
+                .Where(r => allowed.Contains(RoleNames.NormalizeUsername((string?)r["finding"]?["subject"] ?? "")))
+                .Select(r => (JsonNode?)r.DeepClone())]);
+            data["items"] = scopedItems;
+            data["summary"] = SodReviewStore.Summary(scopedItems, SodReviewStore.Lifecycles);
+        }
         var rows = new List<JsonObject>();
         foreach (var row in data["items"]!.AsArray().Select(r => r!.AsObject()))
         {

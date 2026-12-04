@@ -52,8 +52,8 @@ public sealed class AccountReviewTests : IAsyncLifetime
         var (code, _, _) = await store.IssueAsync();
         await store.CompleteAsync(code, "admin", "Admin", Password, false);
         var admin = (await store.LoginAsync("admin", Password, "fixture")).Principal;
-        await store.CreateUserAsync(admin, "reviewer1", "Reviewer One", "reviewer", Password);
-        await store.CreateUserAsync(admin, "viewer1", "Viewer One", "viewer", Password);
+        await store.CreateUserAsync(admin, "reviewer1", "Reviewer One", "reviewer", Password, "all");
+        await store.CreateUserAsync(admin, "viewer1", "Viewer One", "viewer", Password, "all");
     }
 
     public async Task DisposeAsync()

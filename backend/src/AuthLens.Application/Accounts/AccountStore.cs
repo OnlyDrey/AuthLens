@@ -6,26 +6,44 @@ using Microsoft.Data.Sqlite;
 
 namespace AuthLens.Application.Accounts;
 
-/// <summary>An authenticated account in one session (v1 auth_store.Principal). Provenance tells reviewers how the identity was established.</summary>
-public sealed record Principal(string Id, string Username, string DisplayName, string Role, string SessionId = "", string Provenance = "server-session")
+/// <summary>An authenticated account in one session (v1 auth_store.Principal). Provenance tells reviewers how the identity was established.
+/// R5-07 adds server-enforced SAP User Group access scope (<c>all</c>, <c>selected</c>, <c>none</c>). Administrators always retain unrestricted access;
+/// missing or unrecognized scopes on non-administrators fail closed to <c>none</c>.</summary>
+public sealed record Principal(
+    string Id,
+    string Username,
+    string DisplayName,
+    string Role,
+    string SessionId = "",
+    string Provenance = "server-session",
+    string AccessScope = "all",
+    IReadOnlyList<string>? AccessGroups = null)
 {
+    public bool IsUnrestricted => string.Equals(Role, "administrator", StringComparison.Ordinal)
+        || string.Equals(AccessScope, "all", StringComparison.Ordinal);
+
+    public IReadOnlyList<string> EffectiveAccessGroups => IsUnrestricted || !string.Equals(AccessScope, "selected", StringComparison.Ordinal)
+        ? Array.Empty<string>()
+        : AccessGroups ?? Array.Empty<string>();
+
     public Dictionary<string, object?> Snapshot() => new() { ["id"] = Id, ["username"] = Username, ["display_name"] = DisplayName, ["provenance"] = Provenance };
 }
 
-/// <summary>Port of SAP Lens v1 auth_store.py and auth_provisioning.py on the same SQLite schema (<c>security/accounts.sqlite3</c>, user_version 1),
-/// so a v1 account store can be adopted as is. Roles: administrator, reviewer, viewer. Server-side sessions keyed by the SHA-256 of a random token,
-/// a per-session CSRF secret, idle and absolute lifetimes from the stored policy, credential versions that end every session on a password, role or
-/// status change, exponential sign-in throttling per client digest, single-use activation, recovery and reset codes stored only as digests, and an
-/// audit table that never receives verifiers or tokens. Nothing is created implicitly except an empty store for a fresh installation.</summary>
+/// <summary>Port of SAP Lens v1 auth_store.py and auth_provisioning.py on SQLite (<c>security/accounts.sqlite3</c>, user_version 2 with automatic
+/// atomic migration from v1 user_version 1). Roles: administrator, reviewer, viewer. Server-side sessions keyed by the SHA-256 of a random token,
+/// a per-session CSRF secret, idle and absolute lifetimes from the stored policy, credential versions that end every session on a password, role,
+/// status or access-scope change, exponential sign-in throttling per client digest, single-use activation, recovery and reset codes stored only as
+/// digests, and an audit table that never receives verifiers or tokens. Nothing is created implicitly except an empty store for a fresh installation.</summary>
 public sealed partial class AccountStore
 {
     public static readonly string[] Roles = ["administrator", "reviewer", "viewer"];
-    private static readonly HashSet<string> All = [.. Roles], Reviewers = ["administrator", "reviewer"], Administrators = ["administrator"];
+    public static readonly string[] AccessScopes = ["all", "selected", "none"];
+    private static readonly HashSet<string> All = [.. Roles], Reviewers = ["administrator", "reviewer"], Administrators = ["administrator"], ValidScopes = [.. AccessScopes];
     public static readonly IReadOnlyDictionary<string, HashSet<string>> Permissions = new Dictionary<string, HashSet<string>>
     {
         ["read"] = All, ["export"] = All, ["profile"] = All, ["review"] = Reviewers, ["approve"] = Reviewers, ["admin"] = Administrators, ["accounts"] = Administrators,
     };
-    public const int Schema = 1;
+    public const int Schema = 2;
     public const int LockAfter = 5, Lock = 30, LockMax = 900, LockIdle = 1800, LimitRows = 4096, DenialRows = 10_000, CodeLifetime = 900;
     public const long DefaultIdleSeconds = 1800;
     public static readonly int[] SupportedIdleMinutes = [5, 15, 30, 60, 120, 240, 480, 1440];
@@ -33,7 +51,7 @@ public sealed partial class AccountStore
     private const string IdleEnabledMetaKey = "policy:idle_enabled";
     private static readonly string[] Denials = ["session.login_denied", "bootstrap.rejected", "recovery.rejected"];
     private static readonly string[] PublicFields = ["id", "username", "display_name", "role", "enabled", "revision", "created", "last_login"];
-    private static readonly HashSet<string> AuditFields = ["id", "username", "display_name", "role", "enabled", "revision", "idle", "absolute", "idle_enabled"];
+    private static readonly HashSet<string> AuditFields = ["id", "username", "display_name", "role", "enabled", "revision", "idle", "absolute", "idle_enabled", "access_scope", "access_groups", "migrated_accounts"];
 
     private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _writes = new(1, 1);
@@ -65,12 +83,47 @@ public sealed partial class AccountStore
     }
 
     /// <summary>auth_provisioning.prepare for the .NET data directory: an absent store is created empty (setup required); an existing one is
-    /// validated and never recreated, whatever its state.</summary>
+    /// validated and atomically migrated from v1 to v2 when required, and never recreated, whatever its state.</summary>
     public void Prepare()
     {
         Safe();
         if (!File.Exists(StorePath)) Initialize();
+        else EnsureMigrated();
         State();
+    }
+
+    private void EnsureMigrated()
+    {
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = StorePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 5 }.ToString());
+        try
+        {
+            db.Open();
+            Execute(db, "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
+            var version = Convert.ToInt64(Scalar(db, "PRAGMA user_version"));
+            if (version == Schema) return;
+            if (version != 1) throw new AuthException("security_schema_unsupported", 503);
+            using var tx = db.BeginTransaction(deferred: false);
+            MigrateV1ToV2(db);
+            tx.Commit();
+        }
+        catch (SqliteException) { throw new AuthException("security_store_unavailable", 503); }
+    }
+
+    /// <summary>Explicit, atomic v1 -> v2 schema migration for R5-07 (SAP User Group access scope).
+    /// Pre-existing accounts in v1 stores are explicitly migrated to <c>access_scope='all'</c> so existing installations keep operating
+    /// without altering credentials, revisions, or verifiers; newly created non-administrator accounts default to <c>access_scope='none'</c>.</summary>
+    private void MigrateV1ToV2(SqliteConnection db)
+    {
+        if (Convert.ToInt64(Scalar(db, "PRAGMA user_version")) != 1) return;
+        var columns = Rows(db, "PRAGMA table_info(users)").Select(r => S(r, "name")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!columns.Contains("access_scope"))
+            Execute(db, "ALTER TABLE users ADD COLUMN access_scope TEXT NOT NULL DEFAULT 'none' CHECK(access_scope IN ('all','selected','none'));");
+        if (!columns.Contains("access_groups"))
+            Execute(db, "ALTER TABLE users ADD COLUMN access_groups TEXT NOT NULL DEFAULT '[]';");
+        var migrated = Update(db, "UPDATE users SET access_scope='all', access_groups='[]';");
+        Execute(db, "PRAGMA user_version=2;");
+        if (migrated > 0)
+            Audit(db, null, "system.access_scope_migration", "", after: new Dictionary<string, object?> { ["access_scope"] = "all", ["migrated_accounts"] = migrated });
     }
 
     public void Initialize()
@@ -96,7 +149,9 @@ public sealed partial class AccountStore
             CREATE TABLE users(id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
               role TEXT NOT NULL CHECK(role IN ('administrator','reviewer','viewer')), enabled INTEGER NOT NULL,
               verifier TEXT NOT NULL, credential_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0,
-              created REAL NOT NULL, last_login REAL);
+              created REAL NOT NULL, last_login REAL,
+              access_scope TEXT NOT NULL DEFAULT 'none' CHECK(access_scope IN ('all','selected','none')),
+              access_groups TEXT NOT NULL DEFAULT '[]');
             CREATE TABLE sessions(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),credential_version INTEGER NOT NULL,
               csrf TEXT NOT NULL,created REAL NOT NULL,seen REAL NOT NULL,expires REAL NOT NULL);
             CREATE INDEX session_user ON sessions(user_id);
@@ -107,7 +162,7 @@ public sealed partial class AccountStore
             CREATE TABLE login_limits(client TEXT PRIMARY KEY, failures INTEGER NOT NULL,until_time REAL NOT NULL);
             CREATE TABLE one_time(id TEXT PRIMARY KEY,purpose TEXT NOT NULL,user_id TEXT,verifier TEXT NOT NULL,
               created REAL NOT NULL,expires REAL NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,consumed INTEGER NOT NULL DEFAULT 0);
-            PRAGMA user_version=1;
+            PRAGMA user_version=2;
             """);
     }
 
@@ -124,9 +179,11 @@ public sealed partial class AccountStore
             {
                 db.Open();
                 Execute(db, "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
-                if (Convert.ToInt64(Scalar(db, "PRAGMA user_version")) != Schema) throw new AuthException("security_schema_unsupported", 503);
+                var version = Convert.ToInt64(Scalar(db, "PRAGMA user_version"));
+                if (version is not (1 or Schema)) throw new AuthException("security_schema_unsupported", 503);
                 if (!write) return work(db);
                 using var transaction = db.BeginTransaction(deferred: false);
+                if (version == 1) MigrateV1ToV2(db);
                 var result = work(db);
                 transaction.Commit();
                 return result;
@@ -182,10 +239,73 @@ public sealed partial class AccountStore
     private static double D(Dictionary<string, object?> row, string key) => Convert.ToDouble(row[key]);
     private static string S(Dictionary<string, object?> row, string key) => Convert.ToString(row[key])!;
 
+    public static (string Scope, string[] Groups) ReadAccessScope(Dictionary<string, object?> row)
+    {
+        var role = row.TryGetValue("role", out var rv) ? Convert.ToString(rv) ?? "" : "";
+        if (string.Equals(role, "administrator", StringComparison.Ordinal)) return ("all", []);
+        var rawScope = row.TryGetValue("access_scope", out var sv) ? Convert.ToString(sv) : null;
+        if (string.Equals(rawScope, "all", StringComparison.Ordinal)) return ("all", []);
+        if (string.Equals(rawScope, "selected", StringComparison.Ordinal))
+        {
+            var rawGroups = row.TryGetValue("access_groups", out var gv) ? Convert.ToString(gv) : null;
+            var groups = ParseStoredGroups(rawGroups);
+            return groups.Length > 0 ? ("selected", groups) : ("none", []); // Empty selected fails closed to none.
+        }
+        return ("none", []); // Missing or unrecognized scope fails closed to none.
+    }
+
+    private static string[] ParseStoredGroups(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return [];
+        try
+        {
+            var list = JsonSerializer.Deserialize<List<string>>(raw);
+            if (list is null) return [];
+            return DedupeGroups(list);
+        }
+        catch (JsonException) { return []; }
+    }
+
+    private static string[] DedupeGroups(IEnumerable<string> raw)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>();
+        foreach (var item in raw)
+        {
+            var clean = item?.Trim() ?? "";
+            if (clean.Length is 0 or > 128) continue;
+            if (seen.Add(clean)) result.Add(clean);
+        }
+        result.Sort(StringComparer.OrdinalIgnoreCase);
+        return result.ToArray();
+    }
+
+    public static (string Scope, string[] Groups) NormalizeAccessScope(string role, string? requestedScope, IEnumerable<string>? requestedGroups, bool defaultForCreate, (string Scope, string[] Groups)? existing = null)
+    {
+        if (string.Equals(role, "administrator", StringComparison.Ordinal))
+            return ("all", []);
+        if (requestedScope is null)
+        {
+            if (defaultForCreate) return ("none", []);
+            return existing ?? ("none", []);
+        }
+        if (!ValidScopes.Contains(requestedScope))
+            throw new AuthException("invalid_access_scope", 422);
+        if (requestedScope == "all") return ("all", []);
+        if (requestedScope == "none") return ("none", []);
+        if (requestedGroups is null) throw new AuthException("access_groups_required", 422);
+        var groups = DedupeGroups(requestedGroups);
+        if (groups.Length == 0 || groups.Length > 500) throw new AuthException("access_groups_required", 422);
+        return ("selected", groups);
+    }
+
     public static Dictionary<string, object?> Public(Dictionary<string, object?> row)
     {
         var result = PublicFields.ToDictionary(k => k, k => row[k]);
         result["enabled"] = L(row, "enabled") != 0;
+        var (scope, groups) = ReadAccessScope(row);
+        result["access_scope"] = scope;
+        result["access_groups"] = groups;
         return result;
     }
 
@@ -272,7 +392,7 @@ public sealed partial class AccountStore
             else
             {
                 identity = Guid.NewGuid().ToString("N");
-                Execute(db, "INSERT INTO users(id,username,display_name,role,enabled,verifier,created) VALUES($1,$2,$3,'administrator',1,$4,$5)", identity, username, displayName.Trim(), verifier, now);
+                Execute(db, "INSERT INTO users(id,username,display_name,role,enabled,verifier,created,access_scope,access_groups) VALUES($1,$2,$3,'administrator',1,$4,$5,'all','[]')", identity, username, displayName.Trim(), verifier, now);
                 Execute(db, "UPDATE meta SET value='1' WHERE key='initialized'");
             }
             Execute(db, "UPDATE one_time SET consumed=1 WHERE id=$1", row!["id"]);
@@ -340,27 +460,43 @@ public sealed partial class AccountStore
         return Use(false, db => { Authorize(db, actor, "accounts"); return Rows(db, "SELECT * FROM users ORDER BY username").Select(Public).ToList(); });
     }
 
-    public Task<Dictionary<string, object?>> CreateUserAsync(Principal actor, string username, string displayName, string role, string password)
+    public Task<string[]> AssignedSapUserGroupsAsync(Principal actor)
+    {
+        Require(actor, "accounts");
+        return Use(false, db =>
+        {
+            Authorize(db, actor, "accounts");
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in Rows(db, "SELECT role,access_scope,access_groups FROM users"))
+                foreach (var group in ReadAccessScope(row).Groups) seen.Add(group);
+            return seen.OrderBy(g => g, StringComparer.OrdinalIgnoreCase).ToArray();
+        });
+    }
+
+    public Task<Dictionary<string, object?>> CreateUserAsync(Principal actor, string username, string displayName, string role, string password, string? accessScope = null, IReadOnlyList<string>? accessGroups = null)
     {
         Require(actor, "accounts");
         ValidateProfile(username, displayName, role);
+        var (scope, groups) = NormalizeAccessScope(role, accessScope, accessGroups, defaultForCreate: true);
         var verifier = Passwords.Hash(password);
         return Use(true, db =>
         {
             Authorize(db, actor, "accounts");
             if (Row(db, "SELECT 1 AS found FROM users WHERE username=$1", username) is not null) throw new AuthException("username_exists", 409);
             var identity = Guid.NewGuid().ToString("N");
-            Execute(db, "INSERT INTO users(id,username,display_name,role,enabled,verifier,created) VALUES($1,$2,$3,$4,1,$5,$6)", identity, username, displayName.Trim(), role, verifier, Now);
+            Execute(db, "INSERT INTO users(id,username,display_name,role,enabled,verifier,created,access_scope,access_groups) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8)",
+                identity, username, displayName.Trim(), role, verifier, Now, scope, JsonSerializer.Serialize(groups));
             var result = Public(Row(db, "SELECT * FROM users WHERE id=$1", identity)!);
             Audit(db, actor, "user.create", identity, after: result);
             return result;
         });
     }
 
-    public Task<Dictionary<string, object?>> UpdateUserAsync(Principal actor, string identity, long revision, string role, bool enabled, string displayName)
+    public Task<Dictionary<string, object?>> UpdateUserAsync(Principal actor, string identity, long revision, string role, bool enabled, string displayName, string? accessScope = null, IReadOnlyList<string>? accessGroups = null)
     {
         Require(actor, "accounts");
         if (!All.Contains(role) || Passwords.Length(displayName.Trim()) is < 1 or > 120) throw new AuthException("invalid_profile");
+        if (accessScope is not null) NormalizeAccessScope(role, accessScope, accessGroups, defaultForCreate: false);
         return Use(true, db =>
         {
             Authorize(db, actor, "accounts");
@@ -369,8 +505,11 @@ public sealed partial class AccountStore
             if (S(row, "role") == "administrator" && L(row, "enabled") != 0 && (role != "administrator" || !enabled)
                 && Convert.ToInt64(Scalar(db, "SELECT COUNT(*) FROM users WHERE role='administrator' AND enabled=1")) <= 1)
                 throw new AuthException("last_administrator", 409);
+            var existingScope = ReadAccessScope(row);
+            var (scope, groups) = NormalizeAccessScope(role, accessScope, accessGroups, defaultForCreate: false, existing: existingScope);
             var before = Public(row);
-            Execute(db, "UPDATE users SET role=$1,enabled=$2,display_name=$3,revision=revision+1,credential_version=credential_version+1 WHERE id=$4", role, enabled ? 1 : 0, displayName.Trim(), identity);
+            Execute(db, "UPDATE users SET role=$1,enabled=$2,display_name=$3,access_scope=$4,access_groups=$5,revision=revision+1,credential_version=credential_version+1 WHERE id=$6",
+                role, enabled ? 1 : 0, displayName.Trim(), scope, JsonSerializer.Serialize(groups), identity);
             Execute(db, "DELETE FROM sessions WHERE user_id=$1", identity);
             var result = Public(Row(db, "SELECT * FROM users WHERE id=$1", identity)!);
             Audit(db, actor, "user.update", identity, before, result);
@@ -410,7 +549,8 @@ public sealed partial class AccountStore
             var (token, csrf) = (NewSecret(), NewSecret());
             var key = Digest(token);
             Execute(db, "INSERT INTO sessions VALUES($1,$2,$3,$4,$5,$6,$7)", key, current["id"], current["credential_version"], Digest(csrf), now, now, now + L(policy, "absolute"));
-            var principal = new Principal(S(current, "id"), S(current, "username"), S(current, "display_name"), S(current, "role"), key);
+            var (scope, groups) = ReadAccessScope(current);
+            var principal = new Principal(S(current, "id"), S(current, "username"), S(current, "display_name"), S(current, "role"), key, "server-session", scope, groups);
             Audit(db, principal, "session.login", S(current, "id"));
             return (principal, token, csrf);
         });
@@ -424,15 +564,21 @@ public sealed partial class AccountStore
     {
         if (token is null || token.Length is < 20 or > 128) throw new AuthException("authentication_required", 401);
         var (key, now) = (Digest(token), Now);
-        var (row, idleEnabled) = await Use(false, db => (
-            Row(db, "SELECT s.*,u.username,u.display_name,u.role,u.enabled,u.credential_version AS actual_version,p.idle,p.absolute FROM sessions s JOIN users u ON s.user_id=u.id JOIN policy p ON p.id=1 WHERE s.id=$1", key),
-            IdleEnabled(db)));
+        var (row, idleEnabled) = await Use(false, db =>
+        {
+            var version = Convert.ToInt64(Scalar(db, "PRAGMA user_version"));
+            var sql = version >= Schema
+                ? "SELECT s.*,u.username,u.display_name,u.role,u.enabled,u.credential_version AS actual_version,u.access_scope,u.access_groups,p.idle,p.absolute FROM sessions s JOIN users u ON s.user_id=u.id JOIN policy p ON p.id=1 WHERE s.id=$1"
+                : "SELECT s.*,u.username,u.display_name,u.role,u.enabled,u.credential_version AS actual_version,p.idle,p.absolute FROM sessions s JOIN users u ON s.user_id=u.id JOIN policy p ON p.id=1 WHERE s.id=$1";
+            return (Row(db, sql, key), IdleEnabled(db));
+        });
         if (row is null || L(row, "enabled") == 0 || L(row, "credential_version") != L(row, "actual_version")
             || Math.Min(D(row, "expires"), D(row, "created") + L(row, "absolute")) <= now
             || (idleEnabled && D(row, "seen") + L(row, "idle") <= now))
             throw new AuthException("authentication_required", 401);
         if (touch && now - D(row, "seen") >= 60) await Use(true, db => Update(db, "UPDATE sessions SET seen=$1 WHERE id=$2 AND seen<$3", now, key, now - 60));
-        return new Principal(S(row, "user_id"), S(row, "username"), S(row, "display_name"), S(row, "role"), key);
+        var (scope, groups) = ReadAccessScope(row);
+        return new Principal(S(row, "user_id"), S(row, "username"), S(row, "display_name"), S(row, "role"), key, "server-session", scope, groups);
     }
 
     /// <summary>The warning shown before an inactivity expiry: a fifth of the idle lifetime, at least one and at most five minutes, never longer

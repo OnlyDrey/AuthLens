@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using AuthLens.Application;
+using AuthLens.Application.Accounts;
 using AuthLens.Documents;
 using AuthLens.Domain.Sod;
 using AuthLens.Persistence;
@@ -586,17 +587,17 @@ public static class SodReports
     private static async Task<string?> CurrentReportLogoAsync(IServiceProvider services, CancellationToken ct) =>
         await V1Branding.CurrentReportLogoAsync(Service<IDbContextFactory<AuthLensDb>>(services), Service<LogoStore>(services), ct);
 
-    public static async Task<JsonObject> BuildModelAsync(IServiceProvider services, string periodId, Options o, CancellationToken ct)
+    public static async Task<JsonObject> BuildModelAsync(IServiceProvider services, string periodId, Options o, CancellationToken ct, Principal? actor = null)
     {
-        var details = await SodPeriods.DetailsAsync(services, periodId, ct);
+        var details = await SodPeriods.DetailsAsync(services, periodId, ct, actor);
         JsonObject? previous = null;
         if (o.PreviousPeriodId is { } previousId)
         {
-            var previousDetails = await SodPeriods.DetailsAsync(services, previousId, ct);
+            var previousDetails = await SodPeriods.DetailsAsync(services, previousId, ct, actor);
             if (!SodScope.FrozenStates.Contains(S(previousDetails["period"]!["state"]))) throw new ReportException(422, "Choose an approved previous period for reproducible report comparison.");
-            previous = await SodPeriods.CompareAsync(services, previousId, periodId, ct);
+            previous = await SodPeriods.CompareAsync(services, previousId, periodId, ct, actor);
         }
-        var b = await SodScope.LoadAsync(services, periodId, "active", null, ct);
+        var b = await SodScope.LoadAsync(services, periodId, "active", null, ct, actor);
         var view = SodScope.ReviewModel(b);
         var state = await SodScope.StatesAsync(services, b, view, ct);
         var actions = await SodScope.ActionsAsync(services, b, ct);
@@ -607,9 +608,9 @@ public static class SodReports
             await CurrentReportLogoAsync(services, ct)), o);
     }
 
-    public static async Task<JsonObject> BuildRemediationAsync(IServiceProvider services, string context, RemediationOptions o, CancellationToken ct, JsonObject? filters = null)
+    public static async Task<JsonObject> BuildRemediationAsync(IServiceProvider services, string context, RemediationOptions o, CancellationToken ct, JsonObject? filters = null, Principal? actor = null)
     {
-        var b = await SodScope.LoadAsync(services, context, "active", null, ct);
+        var b = await SodScope.LoadAsync(services, context, "active", null, ct, actor);
         var view = SodScope.ReviewModel(b);
         var scopedFilters = new JsonObject();
         if (filters is not null)
@@ -625,8 +626,8 @@ public static class SodReports
             }
             if (scopedFilters.Count > 0)
             {
-                var query = await SodScope.OrganizationalAsync(services, new SodQuery { Context = context, Lists = lists, ReviewPopulation = true }, ct);
-                var scoped = await SodScope.ScopedAsync(services, query, ct);
+                var query = await SodScope.OrganizationalAsync(services, new SodQuery { Context = context, Lists = lists, ReviewPopulation = true }, ct, actor);
+                var scoped = await SodScope.ScopedAsync(services, query, ct, actor);
                 b = scoped.Bundle; view = scoped.View;
             }
         }
@@ -637,7 +638,7 @@ public static class SodReports
         else verify = (await SodScope.VerifierAsync(services, null, ct)).Verify;
         var settings = await Service<V1Settings>(services).GetAsync(ct);
         JsonObject described;
-        if (b.Period is not null) described = ForPeriod((await SodPeriods.DetailsAsync(services, context, ct))["snapshot"]!.AsObject());
+        if (b.Period is not null) described = ForPeriod((await SodPeriods.DetailsAsync(services, context, ct, actor))["snapshot"]!.AsObject());
         else
         {
             var lookup = V1SodCatalogue.Lookup(await V1SodCatalogue.ContextAsync(services, ct));
@@ -746,7 +747,7 @@ public static class SodReports
             if (error is not null) return error;
             var (options, errors) = ParseOptions(node);
             if (options is null) return Results.Json(new { detail = errors }, statusCode: 422);
-            return Results.Content((await BuildModelAsync(http.RequestServices, id, options, ct)).ToJsonString(), "application/json");
+            return Results.Content((await BuildModelAsync(http.RequestServices, id, options, ct, Actors.Current(http))).ToJsonString(), "application/json");
         }));
         api.MapPost("/sod/reports/remediation/preview", (HttpContext http, CancellationToken ct) => Guard(async () =>
         {
@@ -756,7 +757,7 @@ public static class SodReports
             if (error is not null) return error;
             var (options, errors) = ParseRemediationOptions(node);
             if (options is null) return Results.Json(new { detail = errors }, statusCode: 422);
-            var model = await BuildRemediationAsync(http.RequestServices, context, options, ct, raw!["filters"] as JsonObject);
+            var model = await BuildRemediationAsync(http.RequestServices, context, options, ct, raw!["filters"] as JsonObject, Actors.Current(http));
             var count = model["rows"]!.AsArray().Count;
             model.Remove("rows");
             model["row_count"] = count;
@@ -771,7 +772,7 @@ public static class SodReports
             if (error is not null) return error;
             var (options, errors) = ParseRemediationOptions(node);
             if (options is null) return Results.Json(new { detail = errors }, statusCode: 422);
-            var model = await BuildRemediationAsync(http.RequestServices, context, options, ct, raw!["filters"] as JsonObject);
+            var model = await BuildRemediationAsync(http.RequestServices, context, options, ct, raw!["filters"] as JsonObject, Actors.Current(http));
             if (expected is not null && expected != S(model["model_checksum"])) throw new ReportException(409, "Remediation evidence changed. Preview again before exporting.");
             var payload = kind == "csv" ? null : Render(http.RequestServices, model, kind);
             if (context != "current") await LogAsync(http, context, "remediation-" + kind, model, null, ct);
@@ -796,7 +797,7 @@ public static class SodReports
             if (error is not null) return error;
             var (options, errors) = ParseOptions(node);
             if (options is null) return Results.Json(new { detail = errors }, statusCode: 422);
-            var model = await BuildModelAsync(http.RequestServices, id, options, ct);
+            var model = await BuildModelAsync(http.RequestServices, id, options, ct, Actors.Current(http));
             if (expected is not null && expected != S(model["model_checksum"])) throw new ReportException(409, "Report evidence changed. Preview the current snapshot before exporting.");
             var payload = Render(http.RequestServices, model, kind);
             await LogAsync(http, id, kind, model, options.PreviousPeriodId, ct);
