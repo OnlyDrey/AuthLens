@@ -14,15 +14,18 @@ import { TransactionFilterGroups, useTransactionFilter } from '@/components/Shar
 import { ClearFilterButton } from '@/components/Shared/ClearFilterButton'
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Button } from '@/components/Shared/Button'
+import { announceExport } from '@/lib/exportNotice'
+import { attachmentFilename } from '@/lib/backupDownload'
 import {
-  GitCompare,
+  Download, GitCompare,
   AlertTriangle, RefreshCw, ArrowUpDown, Zap
 } from 'lucide-react'
 import { useModules } from '@/hooks/useModules'
 import { useRoles } from '@/hooks/useRoles'
 import { RoleCard } from './RoleCard'
 import type { RoleSummary } from '@/api/types'
-import { apiRequest } from '@/api/client'
+import { apiRequest, applicationHeaders } from '@/api/client'
 
 const fetchExactRoles = (include: string[], mode: 'and' | 'or', exclude: string[], excludeMode: 'any' | 'all') => apiRequest<RoleSummary[]>(`/api/roles?${new URLSearchParams([...include.map(code => ['tcodes', code]), ['transaction_mode', mode], ...exclude.map(code => ['exclude_tcodes', code]), ['exclude_mode', excludeMode]])}`)
 
@@ -168,6 +171,7 @@ export function RoleList({
   const transactionActive = transaction.codes.length > 0 || excludeTransaction.codes.length > 0
   const [sortBy, setSortBy] = useState<SortKey>('name-asc')
   const [sortOpen, setSortOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
 
   const debSearch = useDebounce(search, 300)
 
@@ -259,6 +263,41 @@ export function RoleList({
   )
 
   const clearAll = () => { setSearch(''); setActiveModules([]); transaction.clear(); excludeTransaction.clear(); setTransactionMode('and'); setExcludeMode('any'); setSortBy('name-asc') }
+  const exportDisabled = exporting || isLoading || tcodeLoading || search !== debSearch || visible.length === 0
+  const exportAllFiltered = async () => {
+    if (exportDisabled) return
+    setExporting(true)
+    try {
+      const params = new URLSearchParams()
+      if (debSearch.trim()) params.set('search', debSearch.trim())
+      for (const key of activeModules) params.append('function_keys', key)
+      for (const code of transaction.deferredCodes) params.append('tcodes', code)
+      if (transaction.deferredCodes.length > 0) params.set('transaction_mode', transactionMode)
+      for (const code of excludeTransaction.deferredCodes) params.append('exclude_tcodes', code)
+      if (excludeTransaction.deferredCodes.length > 0) params.set('exclude_mode', excludeMode)
+      params.set('sort', sortBy)
+      const response = await fetch(`/api/roles/export?${params.toString()}`, { headers: applicationHeaders() })
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}))
+        throw new Error(typeof body?.detail === 'string' ? body.detail : `Export failed (${response.status}).`)
+      }
+      const blob = await response.blob()
+      const filename = attachmentFilename(response.headers.get('Content-Disposition')) ?? `authlens-roles-${new Date().toISOString().slice(0, 10)}.csv`
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      document.body.append(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      announceExport({ kind: 'success', message: `Exported ${visible.length.toLocaleString()} matching role${visible.length === 1 ? '' : 's'} to CSV.` })
+    } catch (cause) {
+      announceExport({ kind: 'error', message: cause instanceof Error ? cause.message : 'Role export failed.' })
+    } finally {
+      setExporting(false)
+    }
+  }
   return (
     <div className="flex flex-col gap-4" role="region" aria-label="Role catalogue investigation" aria-busy={isLoading||search!==debSearch||transaction.settling||excludeTransaction.settling||exactTransactions.isFetching}>
       <PageHeader title="Role Lookup" icon={<PageIcon size={22} aria-hidden="true"/>}/>
@@ -332,7 +371,19 @@ export function RoleList({
             )}
           </p>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="compact"
+            variant="secondary"
+            disabled={exportDisabled}
+            loading={exporting}
+            title={visible.length === 0 ? 'No matching roles to export' : 'Export all roles matching the active Role Lookup filters across every page as CSV'}
+            onClick={() => void exportAllFiltered()}
+          >
+            {!exporting && <Download size={15} aria-hidden="true" />}
+            {exporting ? 'Exporting…' : `Export all (${visible.length.toLocaleString()})`}
+          </Button>
           <div className="relative flex-shrink-0">
             <button
               onClick={() => setSortOpen(p => !p)}

@@ -37,7 +37,7 @@ public static class V1Compatibility
     public static readonly string[] Migrated =
     [
         "GET /api/auth/state", "GET /api/configuration", "GET /api/presentation", "GET /api/registry/modules", "GET /api/version", "GET /api/application-info",
-        "GET /api/runtime", "GET /api/modules", "GET /api/roles", "GET /api/roles/{agr_name}",
+        "GET /api/runtime", "GET /api/modules", "GET /api/roles", "GET /api/roles/export", "GET /api/roles/{agr_name}",
         "POST /api/configuration", "POST /api/configuration/theme", "GET /api/data-sources/history", "POST /api/refresh", "GET /api/refresh-schedule", "POST /api/refresh-schedule/preview", "GET /api/functional-groups", "POST /api/branding/preview", "GET /api/branding/logo", "GET /api/sod/reports/branding", "PUT /api/sod/reports/branding", "DELETE /api/sod/reports/branding", "GET /api/data-sources/reports/{id}", "GET /api/data-sources/reports/{id}/export", "GET /api/data-sources/{source}/preview", "POST /api/data/cancel",
         "POST /api/data-sources/{source}/select", "POST /api/server/uploads/{source}/activate",
         "GET /api/access/users", "GET /api/access/users/{username}", "GET /api/access/users-selection", "GET /api/access/exports/users",
@@ -70,7 +70,7 @@ public static class V1Compatibility
         // Accounts mode (the Server default); in shared-token mode these answer 501.
         "POST /api/auth/activate", "POST /api/auth/recover", "POST /api/auth/login", "POST /api/auth/reset", "GET /api/auth/me", "GET /api/auth/sessions",
         "POST /api/auth/logout", "POST /api/auth/logout-all", "POST /api/auth/logout-others", "POST /api/auth/password", "POST /api/auth/profile",
-        "GET /api/auth/users", "POST /api/auth/users", "POST /api/auth/users/{identity}", "DELETE /api/auth/users/{identity}", "POST /api/auth/users/{identity}/revoke", "POST /api/auth/users/{identity}/reset",
+        "GET /api/auth/users", "GET /api/auth/sap-user-groups", "POST /api/auth/users", "POST /api/auth/users/{identity}", "DELETE /api/auth/users/{identity}", "POST /api/auth/users/{identity}/revoke", "POST /api/auth/users/{identity}/reset",
         "GET /api/auth/audit", "GET /api/auth/policy", "POST /api/auth/policy", "GET /api/auth/migration", "POST /api/auth/migration/{identifier}/{action}",
     ];
 
@@ -147,6 +147,50 @@ public static class V1Compatibility
             var rows = RoleLookup.Find(snapshot.Catalogue, new RoleLookupQuery(search, functionKeys, functionKey, tcodes, transactionMode ?? "and", excludeMatching ?? false, tcode,
                 excludeTcodes, excludeMode ?? "any"));
             return Results.Ok(rows.Select(r => RoleSummary(snapshot.Catalogue.Roles[r.AgrName], r)).ToList());
+        });
+
+        api.MapGet("/roles/export", async (HttpContext http, SnapshotService snapshots, [FromQuery(Name = "function_key")] string? functionKey, [FromQuery(Name = "function_keys")] string[]? functionKeys,
+            [FromQuery(Name = "transaction_mode")] string? transactionMode, [FromQuery] string? search, [FromQuery] string[]? tcodes,
+            [FromQuery(Name = "exclude_matching")] bool? excludeMatching, [FromQuery] string? tcode, [FromQuery(Name = "exclude_tcodes")] string[]? excludeTcodes,
+            [FromQuery(Name = "exclude_mode")] string? excludeMode, [FromQuery] string? sort, CancellationToken ct) =>
+        {
+            if (transactionMode is not (null or "and" or "or") || excludeMode is not (null or "any" or "all")) return Unprocessable("Unsupported transaction mode.");
+            if ((functionKeys?.Length ?? 0) > 100 || (tcodes?.Length ?? 0) > 21 || (excludeTcodes?.Length ?? 0) > 21) return Unprocessable("Too many filter values.");
+            var sortKey = sort ?? "name-asc";
+            if (sortKey is not ("name-asc" or "name-desc" or "tcodes-desc" or "tcodes-asc" or "singles-desc")) return Unprocessable("Unsupported sort order.");
+            var snapshot = await snapshots.GetAsync(ct);
+            var rows = RoleLookup.Find(snapshot.Catalogue, new RoleLookupQuery(search, functionKeys, functionKey, tcodes, transactionMode ?? "and", excludeMatching ?? false, tcode,
+                excludeTcodes, excludeMode ?? "any"));
+            var ordered = sortKey switch
+            {
+                "name-desc" => rows.OrderByDescending(r => r.AgrName, StringComparer.Ordinal).ToList(),
+                "tcodes-desc" => rows.OrderByDescending(r => snapshot.Catalogue.Roles[r.AgrName].TcodeCount).ThenBy(r => r.AgrName, StringComparer.Ordinal).ToList(),
+                "tcodes-asc" => rows.OrderBy(r => snapshot.Catalogue.Roles[r.AgrName].TcodeCount).ThenBy(r => r.AgrName, StringComparer.Ordinal).ToList(),
+                "singles-desc" => rows.OrderByDescending(r => snapshot.Catalogue.Roles[r.AgrName].SingleRoles.Count).ThenBy(r => r.AgrName, StringComparer.Ordinal).ToList(),
+                _ => rows.OrderBy(r => r.AgrName, StringComparer.Ordinal).ToList(),
+            };
+            var csv = new System.Text.StringBuilder("\ufeff");
+            V1Csv.Line(csv, ["AGR_NAME", "TEXT", "FUNCTION_KEY", "MODULE_NAME", "ROLE_CATEGORY", "SINGLE_ROLES", "TCODES", "MATCHING_TCODES"], cells: false);
+            foreach (var item in ordered)
+            {
+                var role = snapshot.Catalogue.Roles[item.AgrName];
+                var category = AuthLens.Domain.Roles.RoleNames.Scope(role.AgrName) switch { "business" => "Business Role", "release" => "Release Role", _ => "Other Role" };
+                V1Csv.Line(csv, [
+                    role.AgrName,
+                    role.Text,
+                    role.FunctionKey,
+                    role.ModuleName,
+                    category,
+                    role.SingleRoles.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    role.TcodeCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    item.MatchingTcodes is { Count: > 0 } m ? string.Join(", ", m) : "",
+                ], cells: true);
+            }
+            var day = DateTime.Now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            http.Response.Headers.CacheControl = "no-store";
+            http.Response.Headers["Content-Disposition"] = $"attachment; filename=\"authlens-roles-{day}.csv\"";
+            http.Response.Headers["X-AuthLens-Row-Count"] = ordered.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Results.Text(csv.ToString(), "text/csv; charset=utf-8", System.Text.Encoding.UTF8);
         });
 
         api.MapGet("/roles/{**agrName}", async (HttpContext http, string agrName, SnapshotService snapshots, CancellationToken ct) =>
