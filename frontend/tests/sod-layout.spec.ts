@@ -185,17 +185,29 @@ test('an expanded Role Assignment Review row keeps its status and decision icons
   }
 })
 
-test('the Overview Reviews/Remediation and Review period/Evidence sections share balanced two-column rows at 800px', async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 900 })
+test('the Overview uses the unified 2:1 two-column layout at desktop widths and stacks cleanly at 800px (R6-02)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
   await openSod(page)
+  const risk = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Risk Exposure', exact: true }) })
+  const evidence = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Evidence freshness and coverage', exact: true }) })
   const reviews = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Reviews', exact: true }) })
   const remediation = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Remediation', exact: true }) })
   const periods = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Review period and approval', exact: true }) })
-  const evidence = page.locator('.dashboard-section', { has: page.getByRole('heading', { name: 'Evidence freshness and coverage', exact: true }) })
-  for (const card of [reviews, remediation, periods, evidence]) await expect(card).toBeVisible()
-  const [r1, r2, p1, p2] = await Promise.all([reviews.boundingBox(), remediation.boundingBox(), periods.boundingBox(), evidence.boundingBox()])
-  expect(Math.abs(r1!.y - r2!.y)).toBeLessThan(2)
-  expect(Math.abs(p1!.y - p2!.y)).toBeLessThan(2)
+  for (const card of [risk, evidence, reviews, remediation, periods]) await expect(card).toBeVisible()
+  const [rk, ev, rv, rm, pr] = await Promise.all([risk.boundingBox(), evidence.boundingBox(), reviews.boundingBox(), remediation.boundingBox(), periods.boundingBox()])
+  expect(Math.abs(ev!.width - rk!.width)).toBeLessThan(2)
+  expect(Math.abs(rm!.width - rv!.width)).toBeLessThan(2)
+  expect(Math.abs(pr!.width - rv!.width)).toBeLessThan(2)
+  expect(ev!.y).toBeGreaterThan(rk!.y + rk!.height)
+  expect(pr!.y).toBeGreaterThan(rm!.y + rm!.height)
+  expect(rk!.width / rv!.width).toBeGreaterThan(1.85)
+
+  await page.setViewportSize({ width: 800, height: 900 })
+  const [rk8, ev8, rv8, rm8, pr8] = await Promise.all([risk.boundingBox(), evidence.boundingBox(), reviews.boundingBox(), remediation.boundingBox(), periods.boundingBox()])
+  expect(ev8!.y).toBeGreaterThan(rk8!.y + rk8!.height)
+  expect(rv8!.y).toBeGreaterThan(ev8!.y + ev8!.height)
+  expect(rm8!.y).toBeGreaterThan(rv8!.y + rv8!.height)
+  expect(pr8!.y).toBeGreaterThan(rm8!.y + rm8!.height)
 })
 
 test('one review context bar sits beneath the module navigation on every SoD, Reviews and Reports page', async ({ page }) => {
