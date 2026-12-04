@@ -58,6 +58,9 @@ export interface DecisionEvent {
 export interface AssignmentRow {
   id: string
   role: string
+  suffix?: string
+  role_description?: string
+  scope?: 'business' | 'release' | 'other'
   valid_from: string | null
   valid_to: string | null
   user_group: string
@@ -104,11 +107,52 @@ export interface AssignmentImpact {
 export interface DecisionSummary {derived_label?:string;explicit_label?:string;disagreement?:boolean;label:string;tone:'neutral'|'success'|'warning'|'error'|'info';explicit:boolean;stale:boolean;basis:string;assignment_decisions:Record<string,number>}
 export interface ReviewCoverage { reviewed: boolean; provenance: string; removal_planned: boolean; risk_accepted?: boolean; remediation_verified?: boolean; label?: string }
 export interface RemediationVerification {status:string;reason:string;source_version?:string|null;imported_at?:string|null;decision_event_id?:string}
-export interface OverviewAssignment {remediation_verification?:RemediationVerification; decision_summary?:DecisionSummary; id: string; role: string; review_coverage?: ReviewCoverage; decision: Lifecycle; event: DecisionEvent | null; evidence_version: string; risks: string[]; activities: string[]; valid_from: string | null; valid_to: string | null; interval_status: string | null; user_group: string; catalogue_roles: string[] }
+export interface OverviewAssignment {
+  remediation_verification?: RemediationVerification
+  decision_summary?: DecisionSummary
+  id: string
+  role: string
+  suffix?: string
+  role_description?: string
+  scope?: 'business' | 'release' | 'other'
+  review_coverage?: ReviewCoverage
+  decision: Lifecycle
+  event: DecisionEvent | null
+  evidence_version: string
+  risks: string[]
+  activities: string[]
+  supplies?: Record<string, string[]>
+  single_roles?: string[]
+  tcodes?: string[]
+  valid_from: string | null
+  valid_to: string | null
+  interval_status: string | null
+  user_group: string
+  catalogue_roles: string[]
+}
+export interface OverviewRisk {
+  risk_review_summary?: DecisionSummary
+  risk_review?: Lifecycle
+  risk_review_event?: DecisionEvent | null
+  decision_summary?: DecisionSummary
+  risk_id: string
+  criticality: string
+  display_name: string
+  source_text: string
+  category?: string
+  risk_type?: string
+  sides?: Record<string, string[]>
+  activities?: string[]
+  review_coverage?: ReviewCoverage
+  finding_id: string
+  evidence_version: string
+  acceptance: Lifecycle
+  event: DecisionEvent | null
+}
 export interface SubjectOverview {
   activities: { decision_summary?:DecisionSummary; activity: string; key: string; review_coverage?: ReviewCoverage; decision: Lifecycle; event: DecisionEvent | null; evidence_version: string; risks: string[]; tcodes: string[]; roles: number; duplicate_coverage: boolean }[]
   assignments: OverviewAssignment[]
-  risks: { risk_review_summary?:DecisionSummary;risk_review?:Lifecycle;risk_review_event?:DecisionEvent|null;decision_summary?:DecisionSummary; risk_id: string; criticality: string; display_name: string; source_text: string; review_coverage?: ReviewCoverage; finding_id: string; evidence_version: string; acceptance: Lifecycle; event: DecisionEvent | null }[]
+  risks: OverviewRisk[]
 }
 export interface UserQueueRow {
   formal_acceptance: { total: number; decided: number }; user: string; groups?: string[]; total: number; decided: number; outstanding: number; removal: number; historical: number

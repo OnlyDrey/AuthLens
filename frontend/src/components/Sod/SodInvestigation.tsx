@@ -10,7 +10,7 @@ import { presentRoleDescription } from '@/lib/rolePresentation'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { DisclosureChevron } from '@/components/Shared/DisclosureChevron'
-import { Layers, ShieldCheck, ListChecks, Check, ClipboardCheck, FlaskConical, History, Search, Trash2, Wrench } from 'lucide-react'
+import { Layers, ShieldCheck, ListChecks, Check, ClipboardCheck, FileSearch, FlaskConical, History, Search, Trash2, Wrench } from 'lucide-react'
 import { emptyFilters, scopeParams, sod, sodPost, type ActivityDetail, type AssignmentRow, type DecisionEvent, type OverviewAssignment, type Subject, type RemediationVerification } from '@/api/sod'
 import { useViewHistory, userHref } from '@/hooks/useViewHistory'
 import { OpenInReviewsButton } from '@/components/Reviews/OpenInReviewsButton'
@@ -27,6 +27,7 @@ import { formatDate, formatTimestamp } from '@/lib/dateFormat'
 import { SodPill } from '@/lib/sodAppearance'
 import { AlertNote, invalidateSod, KIND_LABEL, LifecycleBadge, RoleCodeList } from './SodShared'
 import { ActionDialog } from './SodRemediation'
+import { SupportingEvidenceView } from './SupportingEvidenceView'
 
 type Kind = 'activity' | 'assignment' | 'acceptance' | 'risk'
 export interface Item { key: string; user: string; ref: string; evidence_version: string }
@@ -50,7 +51,7 @@ type InvestigationProps = {context:string;user:string;risk?:string;activity?:str
 export function SodInvestigation(props:InvestigationProps){
  const [reviewTab,setReviewTab]=useState<Kind>('assignment')
  const {user,risk,activity,onClose}=props
- return <SidePanel title={`${user}${risk ? ` · ${risk}` : activity ? ` · ${activity}` : ''}`} onClose={onClose}>
+ return <SidePanel size="review" storageKey="authlens-review-panel-width" title={`${user}${risk ? ` · ${risk}` : activity ? ` · ${activity}` : ''}`} onClose={onClose}>
   {/* The panel and tab persist; forms, selections and pending callbacks belong to one evidence scope. */}
   <InvestigationContent key={JSON.stringify([props.context,user])} {...props} reviewTab={reviewTab} setReviewTab={setReviewTab}/>
  </SidePanel>
@@ -61,6 +62,8 @@ function InvestigationContent({context,user,risk,activity,role,onScope,reviewTab
     { view: current, change } = useViewHistory(),
     [form, setForm] = useState<FormState | null>(null),
     [picked, setPicked] = useState<Record<Kind, string[]>>({ activity: [], assignment: [], acceptance: [],risk:[] }),
+    [openActivityEvidence, setOpenActivityEvidence] = useState<Record<string, boolean>>({}),
+    [openRiskEvidence, setOpenRiskEvidence] = useState<Record<string, boolean>>({}),
     [selection, setSelection] = useState<string[]>([]),
     [simulation, setSimulation] = useState<null | { before: string[]; after: string[]; resolved: string[]; lost_activities: string[]; warnings: string[]; eliminates_all: boolean }>(null),
     [error, setError] = useState(''),
@@ -88,6 +91,8 @@ function InvestigationContent({context,user,risk,activity,role,onScope,reviewTab
   const overview = data?.overview
   const roleTexts = useRoleDescriptions(), areaCodes = Object.keys(useModuleDefinitions())
   const describe = (names: string[]) => { for (const name of names) { const text = roleTexts.get(name); if (text) return presentRoleDescription(text, areaCodes).description } return undefined }
+  const describeAssignment = (assignment: OverviewAssignment) =>
+    assignment.role_description || (context === 'current' && !data?.frozen ? describe(assignment.catalogue_roles) : undefined)
   const tcodesOf = new Map<string, string[]>()
   for (const block of data?.activities || []) for (const entry of block.assignments) tcodesOf.set(entry.id, [...new Set([...(tcodesOf.get(entry.id) || []), ...entry.tcodes])].sort())
   // A matrix cell opens only that user-risk or user-activity and the evidence behind it; the user row opens everything.
@@ -140,12 +145,20 @@ function InvestigationContent({context,user,risk,activity,role,onScope,reviewTab
 </div>
         <div role="tabpanel" id={`${tabId}-panel-activity`} aria-labelledby={`${tabId}-activity`} hidden={reviewTab!=='activity'}>        <ReviewSection title="Activity Review" kind="activity" done={progressOf(activities)} total={activities.length} ok={ok} picked={picked.activity} keys={activities.map((row) => row.key)} onPickAll={(keys) => setPicked((previous) => ({ ...previous, activity: keys }))}
           onBatch={() => batch('activity', `Batch activity review (${picked.activity.length})`, activities.filter((row) => picked.activity.includes(row.key)).map((row) => item(row.key, row.activity, row.evidence_version)))}>
-          {activities.map((row) => (
-            <ReviewRow key={row.key} focused={focus(row.activity, 'activity')} label={row.activity} checked={picked.activity.includes(row.key)} onCheck={ok ? () => pick('activity', row.key) : undefined}
-              compact title={<SodPill kind="activity" value={row.activity} />} summary={<><span className="id-pill-list" aria-label={`Risks supplied by ${row.activity}`}>{row.risks.map(risk => <SodPill key={risk} kind="risk" value={risk} />)}</span><StatusBadge tone={row.duplicate_coverage ? 'info' : 'neutral'}><span title={row.duplicate_coverage ? 'Several role assignments supply this activity' : 'Role assignments supplying this activity'}>{row.roles} role assignment{row.roles === 1 ? '' : 's'}{row.duplicate_coverage ? ' · overlapping' : ''}</span></StatusBadge></>} event={row.event} decisionDetails={<SodDecisionStatus kind="activity" label={row.activity} status={row.decision} summary={row.decision_summary} event={row.event} coverage={row.review_coverage} user={user} context={context} activities={[row.activity]} risks={row.risks} roles={allAssignments.filter(assignment=>assignment.activities.includes(row.activity))}/>}
-              actions={ok && <IconButton label={`Review activity ${row.activity}`} tooltip="Record an activity review" variant={row.decision === 'Pending' ? 'primary' : 'secondary'} onClick={() => setForm({ kind: 'activity', heading: `Activity review · ${row.activity}`, items: [item(row.key, row.activity, row.evidence_version)] })}><ClipboardCheck size={16} aria-hidden="true" /></IconButton>}
-              history={<DecisionHistory kind="activity" context={context} keyId={row.key} label="Activity review history" />} />
-          ))}
+          {activities.map((row) => {
+            const evidenceOpen = !!openActivityEvidence[row.key]
+            const contributing = allAssignments.filter((assignment) => assignment.activities.includes(row.activity))
+            return (
+              <ReviewRow key={row.key} focused={focus(row.activity, 'activity')} label={row.activity} checked={picked.activity.includes(row.key)} onCheck={ok ? () => pick('activity', row.key) : undefined}
+                compact title={<SodPill kind="activity" value={row.activity} />}
+                summary={<><span className="id-pill-list" aria-label={`Risks supplied by ${row.activity}`}>{row.risks.map(r => <SodPill key={r} kind="risk" value={r} />)}</span><button type="button" className="sod-evidence-trigger" data-overlapping={row.duplicate_coverage || undefined} aria-expanded={evidenceOpen} aria-label={`${evidenceOpen ? 'Hide' : 'Show'} contributing roles for activity ${row.activity} (${row.roles} role assignment${row.roles === 1 ? '' : 's'}${row.duplicate_coverage ? ', overlapping' : ''})`} title={row.duplicate_coverage ? 'Show contributing role assignments supplying this activity' : 'Show role assignment evidence for this activity'} onClick={() => setOpenActivityEvidence(prev => ({ ...prev, [row.key]: !prev[row.key] }))}><span>{row.roles} role assignment{row.roles === 1 ? '' : 's'}{row.duplicate_coverage ? ' · overlapping' : ''}</span><DisclosureChevron open={evidenceOpen} /></button></>}
+                event={row.event}
+                decisionDetails={<SodDecisionStatus kind="activity" label={row.activity} status={row.decision} summary={row.decision_summary} event={row.event} coverage={row.review_coverage} user={user} context={context} activities={[row.activity]} risks={row.risks} roles={contributing} />}
+                actions={ok && <IconButton label={`Review activity ${row.activity}`} tooltip="Record an activity review" variant={row.decision === 'Pending' ? 'primary' : 'secondary'} onClick={() => setForm({ kind: 'activity', heading: `Activity review · ${row.activity}`, items: [item(row.key, row.activity, row.evidence_version)] })}><ClipboardCheck size={16} aria-hidden="true" /></IconButton>}
+                evidence={evidenceOpen ? <SupportingEvidenceView mode="activity" activity={row.activity} rolesCount={row.roles} duplicateCoverage={row.duplicate_coverage} tcodes={row.tcodes} risks={row.risks} assignments={contributing} frozen={data.frozen} describeRole={describeAssignment} onOpenRole={(name) => change({ detailRole: name })} onClose={() => setOpenActivityEvidence(prev => ({ ...prev, [row.key]: false }))} /> : null}
+                history={<DecisionHistory kind="activity" context={context} keyId={row.key} label="Activity review history" />} />
+            )
+          })}
         </ReviewSection>
 
 </div>
@@ -153,11 +166,15 @@ function InvestigationContent({context,user,risk,activity,role,onScope,reviewTab
          <ReviewSection title="Risk Review" kind="risk" done={progressOf(risks)} total={risks.length} ok={ok} picked={picked.risk} keys={risks.map(row=>row.finding_id)} onPickAll={keys=>setPicked(previous=>({...previous,risk:keys}))}
           note="Normal risk approval is separate from formal acceptance. Remove requires remediation planning; no role is removed automatically."
           onBatch={()=>batch('risk',`Batch risk review (${picked.risk.length})`,risks.filter(row=>picked.risk.includes(row.finding_id)).map(row=>item(row.finding_id,row.risk_id,row.evidence_version)))}>
-          {risks.map(row=><ReviewRow key={row.finding_id} focused={focus(row.risk_id,'risk')} label={row.risk_id} checked={picked.risk.includes(row.finding_id)} onCheck={ok?()=>pick('risk',row.finding_id):undefined}
+          {risks.map(row=>{
+            const evidenceOpen = !!openRiskEvidence[row.finding_id]
+            return <ReviewRow key={row.finding_id} focused={focus(row.risk_id,'risk')} label={row.risk_id} checked={picked.risk.includes(row.finding_id)} onCheck={ok?()=>pick('risk',row.finding_id):undefined}
             title={<SodPill kind="risk" value={row.risk_id}/>} meta={row.display_name||row.source_text||'No description in the SoD matrix'} event={row.risk_review_event||null}
-            decisionDetails={<SodDecisionStatus kind="risk" label={row.risk_id} status={row.risk_review||'Pending'} summary={row.risk_review_summary} event={row.risk_review_event||null} coverage={row.review_coverage} user={user} context={context} name={row.display_name} activities={allActivities.filter(activity=>activity.risks.includes(row.risk_id)).map(activity=>activity.activity)} roles={allAssignments.filter(assignment=>assignment.risks.includes(row.risk_id))} formalAcceptance={{status:row.acceptance,event:row.event}}/>}
-            actions={ok&&<><Button onClick={()=>setForm({kind:'risk',heading:`Risk review · ${row.risk_id}`,items:[item(row.finding_id,row.risk_id,row.evidence_version)]})} aria-label={`Review risk ${row.risk_id}`}><ClipboardCheck size={16} aria-hidden="true"/>Review</Button><IconButton variant="ghost" tooltip="Formal acceptance (separate approval)" onClick={()=>setForm({kind:'acceptance',heading:`Risk acceptance · ${row.risk_id}`,items:[item(row.finding_id,row.risk_id,row.evidence_version)]})} label={`Decide risk acceptance ${row.risk_id}`}><ShieldCheck size={16} aria-hidden="true"/></IconButton></>}
-            history={<><DecisionHistory kind="risk" context={context} keyId={row.finding_id} label="Risk review history"/><DecisionHistory kind="acceptance" context={context} keyId={row.finding_id} label="Risk acceptance history"/></>}/>) }
+            decisionDetails={<SodDecisionStatus kind="risk" label={row.risk_id} status={row.risk_review||'Pending'} summary={row.risk_review_summary} event={row.risk_review_event||null} coverage={row.review_coverage} user={user} context={context} name={row.display_name} activities={allActivities.filter(a=>a.risks.includes(row.risk_id)).map(a=>a.activity)} roles={allAssignments.filter(assignment=>assignment.risks.includes(row.risk_id))} formalAcceptance={{status:row.acceptance,event:row.event}}/>}
+            actions={<><Button type="button" size="compact" variant="ghost" aria-expanded={evidenceOpen} aria-label={`${evidenceOpen ? 'Hide' : 'Show'} supporting evidence for risk ${row.risk_id}`} onClick={()=>setOpenRiskEvidence(prev=>({...prev,[row.finding_id]:!prev[row.finding_id]}))}><FileSearch size={15} aria-hidden="true"/>Evidence</Button>{ok&&<><Button onClick={()=>setForm({kind:'risk',heading:`Risk review · ${row.risk_id}`,items:[item(row.finding_id,row.risk_id,row.evidence_version)]})} aria-label={`Review risk ${row.risk_id}`}><ClipboardCheck size={16} aria-hidden="true"/>Review</Button><IconButton variant="ghost" tooltip="Formal acceptance (separate approval)" onClick={()=>setForm({kind:'acceptance',heading:`Risk acceptance · ${row.risk_id}`,items:[item(row.finding_id,row.risk_id,row.evidence_version)]})} label={`Decide risk acceptance ${row.risk_id}`}><ShieldCheck size={16} aria-hidden="true"/></IconButton></>}</>}
+            evidence={evidenceOpen ? <SupportingEvidenceView mode="risk" risk={row} allAssignments={allAssignments} frozen={data.frozen} describeRole={describeAssignment} onOpenRole={(name)=>change({detailRole:name})} onClose={()=>setOpenRiskEvidence(prev=>({...prev,[row.finding_id]:false}))} /> : null}
+            history={<><DecisionHistory kind="risk" context={context} keyId={row.finding_id} label="Risk review history"/><DecisionHistory kind="acceptance" context={context} keyId={row.finding_id} label="Risk acceptance history"/></>}/>
+          }) }
          </ReviewSection>
          {ok&&!!picked.risk.length&&<Button variant="secondary" onClick={()=>batch('acceptance',`Batch risk acceptance (${picked.risk.length})`,risks.filter(row=>picked.risk.includes(row.finding_id)).map(row=>item(row.finding_id,row.risk_id,row.evidence_version)))}>Formal acceptance for selected risks ({picked.risk.length})</Button>}
         </div>
@@ -247,8 +264,8 @@ function AssignmentReviewRow({ focused, user,context,row, description, ok, check
 }
 
 /** Compact rows keep identity, status, coverage and the decision action on one line; the latest decision text and the history sit behind an expand control. */
-function ReviewRow({ label, title, meta, summary, compact, event, decisionDetails, actions, history, checked, onCheck, focused }: {
-  label: string; title: ReactNode; meta?: ReactNode; summary?: ReactNode; compact?: boolean; decisionDetails:ReactNode; event: DecisionEvent | null; actions?: ReactNode; history: ReactNode; checked: boolean; onCheck?: () => void; focused?: boolean
+function ReviewRow({ label, title, meta, summary, compact, event, decisionDetails, actions, evidence, history, checked, onCheck, focused }: {
+  label: string; title: ReactNode; meta?: ReactNode; summary?: ReactNode; compact?: boolean; decisionDetails:ReactNode; event: DecisionEvent | null; actions?: ReactNode; evidence?: ReactNode; history: ReactNode; checked: boolean; onCheck?: () => void; focused?: boolean
 }) {
   const [open, setOpen] = useState(false), detailId = useId()
   return (
@@ -265,6 +282,7 @@ function ReviewRow({ label, title, meta, summary, compact, event, decisionDetail
         </div>
       </div>
       {!compact && meta && <p className="text-xs text-muted sod-review-description">{meta}</p>}
+      {evidence}
       {open && <div id={detailId} className="sod-assignment-details" role="group" aria-label={`Evidence for ${label}`}>
         {event ? <p className="text-xs text-muted">{event.decision} by {event.reviewer}, {formatTimestamp(event.timestamp)}: {event.justification}{event.controls ? ` Conditions: ${event.controls}` : ''}</p> : <p className="text-xs text-muted">No decision recorded for this item yet.</p>}
         {history}

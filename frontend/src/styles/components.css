@@ -518,6 +518,12 @@ progress::-moz-progress-bar { background:var(--progress-fill); }
 .matrix-sub { color:var(--muted); font-size:10px; }
 .matrix-spacer { padding:0 !important; border:0 !important; }
 .ui-side-panel { position:fixed; inset:0 0 0 auto; z-index:90; display:flex; flex-direction:column; width:min(680px,100vw); background:var(--surface); color:var(--text); border-left:1px solid var(--border); box-shadow:var(--elevation); }
+.ui-side-panel-review { width:min(var(--side-panel-width, 880px), 94vw); min-width:min(560px, 100vw); max-width:min(1280px, 96vw); }
+.ui-side-panel[data-resizing] { user-select:none; }
+.ui-side-panel-resize-handle { position:absolute; inset:0 auto 0 -4px; width:10px; cursor:ew-resize; z-index:2; display:flex; align-items:center; justify-content:center; }
+.ui-side-panel-resize-handle::after { content:''; width:2px; height:40px; border-radius:2px; background:var(--border); transition:background-color 120ms ease, height 120ms ease; }
+.ui-side-panel-resize-handle:hover::after,.ui-side-panel-resize-handle:focus-visible::after,.ui-side-panel[data-resizing] .ui-side-panel-resize-handle::after { background:var(--accent); height:64px; }
+.ui-side-panel-resize-handle:focus-visible { outline:var(--focus-width) solid var(--focus); outline-offset:-2px; }
 .ui-side-panel:focus { outline:none; }
 .ui-side-panel > header { display:flex; align-items:flex-start; justify-content:space-between; gap:var(--space-3); padding:var(--space-4); border-bottom:1px solid var(--border); }
 .ui-side-panel > header h2 { font-size:16px; font-weight:650; overflow-wrap:break-word; }
@@ -534,7 +540,7 @@ progress::-moz-progress-bar { background:var(--progress-fill); }
 .sod-kpi button:hover { color:var(--accent2); text-decoration:underline; }
 .sod-kpi button:focus-visible { outline:var(--focus-width) solid var(--focus); outline-offset:var(--focus-offset); }
 .sod-kpi strong { font-size:18px; font-variant-numeric:tabular-nums; }
-@media (max-width:800px) { .ui-side-panel { width:100vw; } .matrix-scroll { max-height:min(66dvh,640px); } }
+@media (max-width:800px) { .ui-side-panel,.ui-side-panel-review { width:100vw; min-width:100vw; max-width:100vw; } .ui-side-panel-resize-handle { display:none; } .matrix-scroll { max-height:min(66dvh,640px); } }
 .sod-kpi-group { align-content:start; }
 
 /* SoD tables: keep a readable minimum width and scroll inside the region; never squeeze columns or wrap buttons. */
@@ -545,6 +551,28 @@ progress::-moz-progress-bar { background:var(--progress-fill); }
 .sod-workspace .access-table td:has(input[type="checkbox"]) { width:44px; min-width:44px; }
 .ui-side-panel .role-identifier { max-width:100%; min-width:0; }
 .ui-side-panel .role-identifier-link { min-width:0; max-width:100%; overflow:visible; }
+/* R5-04: Review side panels keep complete SAP role names and organizational suffixes visible without ellipsis truncation. */
+.ui-side-panel-review .role-identifier { align-items:flex-start; }
+.ui-side-panel-review .role-identifier-link { align-items:flex-start; text-align:left; }
+.ui-side-panel-review .role-identifier code { white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere; word-break:break-word; }
+.ui-side-panel-review .sod-assignment-role { flex:1 1 20rem; min-width:0; }
+.ui-side-panel-review .sod-assignment-description { white-space:normal; overflow:visible; text-overflow:clip; }
+/* R5-05 & R5-06: Interactive overlap/evidence triggers and shared Supporting Evidence view. */
+.sod-evidence-trigger { display:inline-flex; align-items:center; gap:var(--space-1); padding:2px 8px; border:1px solid var(--border); border-radius:999px; background:var(--surface2); color:var(--text); font:inherit; font-size:var(--font-label); font-weight:500; cursor:pointer; transition:border-color 120ms ease, background-color 120ms ease; }
+.sod-evidence-trigger[data-overlapping] { border-color:var(--info-border, var(--accent)); background:var(--info-bg, var(--surface2)); color:var(--info-text, var(--text)); }
+.sod-evidence-trigger:hover { border-color:var(--accent); background:var(--hover); }
+.sod-evidence-trigger:focus-visible { outline:var(--focus-width) solid var(--focus); outline-offset:var(--focus-offset); }
+.sod-evidence-panel { display:grid; gap:var(--space-2); margin-top:var(--space-2); padding:var(--space-3); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:var(--radius-control); background:var(--surface2); min-width:0; }
+.sod-evidence-header { display:flex; align-items:flex-start; justify-content:space-between; gap:var(--space-2); min-width:0; }
+.sod-evidence-list { display:grid; gap:var(--space-2); list-style:none; margin:0; padding:0; min-width:0; }
+.sod-evidence-item { display:grid; gap:var(--space-2); padding:var(--space-2) var(--space-3); border:1px solid var(--border); border-radius:var(--radius-control); background:var(--surface); min-width:0; }
+.sod-evidence-item-head { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:var(--space-2); min-width:0; }
+.sod-evidence-item-role { flex:1 1 18rem; min-width:0; }
+.sod-evidence-meta { margin:0; }
+.sod-evidence-sides { display:grid; gap:var(--space-3); min-width:0; }
+.sod-evidence-side { display:grid; gap:var(--space-2); padding:var(--space-2) var(--space-3); border:1px solid var(--border); border-radius:var(--radius-control); background:var(--surface); min-width:0; }
+.sod-evidence-side-title { margin:0; font-size:var(--font-label); font-weight:650; color:var(--text2); text-transform:uppercase; letter-spacing:0.03em; }
+.sod-evidence-activity-group { display:grid; gap:var(--space-2); min-width:0; }
 .ui-side-panel-body > * { min-width:0; }
 .sod-workspace .sod-break { overflow-wrap:anywhere; word-break:break-all; }
 
