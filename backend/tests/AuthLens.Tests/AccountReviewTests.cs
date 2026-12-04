@@ -92,28 +92,46 @@ public sealed class AccountReviewTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Data_health_and_the_dashboard_directory_figures_are_administrator_only()
+    public async Task Data_health_is_administrator_only_while_dashboard_identity_health_is_restricted_to_administrators_and_reviewers()
     {
-        // NAV-5: /api/data-health is an administrator read; the Dashboard leaves the Directory & Data Health figures out for other roles.
+        // R6-01: /api/data-health and Data Sources & Configuration stay administrator-only;
+        // Directory & Identity Health metrics (and coverage_total) are returned to administrators and reviewers only, and omitted for viewers.
         await Import("roles", Csv.Roles(3));
         await Import("users", Users());
         string[] health = ["email_matches", "directory_missing", "directory_ambiguous", "unresolved", "position_changes"];
         static string[] Ids(JsonNode page) => page["metrics"]!.AsArray().Select(m => (string)m!["id"]!).ToArray();
-        foreach (var name in new[] { "viewer1", "reviewer1" })
-        {
-            var session = await SignIn(name);
-            Assert.Equal(HttpStatusCode.Forbidden, (await session.Client.GetAsync("/api/data-health")).StatusCode);
-            var dashboard = await session.Get("/api/dashboard");
-            Assert.Empty(Ids(dashboard).Intersect(health));
-            Assert.Null(dashboard["coverage_total"]);
-            Assert.Contains("account_review", Ids(dashboard)); // other figures stay
-            Assert.Equal(HttpStatusCode.OK, (await session.Client.GetAsync("/api/account-review")).StatusCode); // features that authorize the data keep it
-        }
+
+        // Viewer: forbidden from /api/data-health; receives NO identity-health metrics, NO coverage_total, NO sources, NO employees metric.
+        var viewer = await SignIn("viewer1");
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.Client.GetAsync("/api/data-health")).StatusCode);
+        var viewerDash = await viewer.Get("/api/dashboard");
+        Assert.Empty(Ids(viewerDash).Intersect(health));
+        Assert.Null(viewerDash["coverage_total"]);
+        Assert.Null(viewerDash["sources"]);
+        Assert.DoesNotContain("employees", Ids(viewerDash));
+        Assert.Contains("account_review", Ids(viewerDash));
+        Assert.Equal(HttpStatusCode.OK, (await viewer.Client.GetAsync("/api/account-review")).StatusCode);
+
+        // Reviewer: still forbidden from /api/data-health; receives operational identity-health metrics & coverage_total, but NO sources/employees.
+        var reviewer = await SignIn("reviewer1");
+        Assert.Equal(HttpStatusCode.Forbidden, (await reviewer.Client.GetAsync("/api/data-health")).StatusCode);
+        var reviewerDash = await reviewer.Get("/api/dashboard");
+        Assert.Equal(health.Order(), Ids(reviewerDash).Intersect(health).Order());
+        Assert.NotNull(reviewerDash["coverage_total"]);
+        Assert.Null(reviewerDash["sources"]);
+        Assert.Null(reviewerDash["last_successful_refresh"]);
+        Assert.DoesNotContain("employees", Ids(reviewerDash));
+        Assert.Contains("account_review", Ids(reviewerDash));
+        Assert.Equal(HttpStatusCode.OK, (await reviewer.Client.GetAsync("/api/account-review")).StatusCode);
+
+        // Administrator: full access to /api/data-health, operational identity health, sources, and employees metric.
         var admin = await SignIn("admin");
         Assert.Equal(HttpStatusCode.OK, (await admin.Client.GetAsync("/api/data-health")).StatusCode);
         var full = await admin.Get("/api/dashboard");
         Assert.Equal(health.Order(), Ids(full).Intersect(health).Order());
         Assert.NotNull(full["coverage_total"]);
+        Assert.NotNull(full["sources"]);
+        Assert.Contains("employees", Ids(full));
     }
 
     [Fact]
@@ -207,7 +225,8 @@ public sealed class AccountReviewTests : IAsyncLifetime
             var dashboard = await session.Get("/api/dashboard");
             Assert.Null(dashboard["sources"]);
             Assert.Null(dashboard["last_successful_refresh"]);
-            Assert.Null(dashboard["coverage_total"]);
+            if (name == "viewer1") Assert.Null(dashboard["coverage_total"]);
+            else Assert.NotNull(dashboard["coverage_total"]);
             Assert.DoesNotContain("Feature Settings", dashboard.ToJsonString());
             var metricIds = dashboard["metrics"]!.AsArray().Select(m => (string)m!["id"]!).ToArray();
             Assert.DoesNotContain("employees", metricIds);

@@ -40,7 +40,7 @@ test('manager-only and formatting-only directory changes are not position change
   writeFileSync(csv, employees(' finance ', 'ACCOUNTANT', 'Another Manager'))
   await importDirectory(request)
   await page.goto('/#session=browser-test-session')
-  const tile = page.getByRole('region', { name: 'Directory & Data Health', exact: true }).getByRole('button', { name: 'Position changes', exact: true })
+  const tile = page.getByRole('region', { name: 'Directory & Identity Health', exact: true }).getByRole('button', { name: 'Position changes', exact: true })
   await expect(tile).toContainText('0')
 })
 
@@ -48,7 +48,7 @@ test('a department change is a priority review on the dedicated Position Changes
   writeFileSync(csv, employees('Procurement', 'Account Lead'))
   await importDirectory(request)
   await page.goto('/#session=browser-test-session')
-  const tile = page.getByRole('region', { name: 'Directory & Data Health', exact: true }).getByRole('button', { name: 'Position changes', exact: true })
+  const tile = page.getByRole('region', { name: 'Directory & Identity Health', exact: true }).getByRole('button', { name: 'Position changes', exact: true })
   await expect(tile).toContainText('1')
   await tile.click()
   await expect(page).toHaveURL(/#\/reviews\/position-changes$/)
@@ -104,7 +104,7 @@ test('a department change is a priority review on the dedicated Position Changes
   await expect(page).toHaveURL(/#\/reviews\/position-changes$/)
   await expect(page.getByText('No position change is waiting for review.')).toBeVisible()
   await goTo(page, 'Dashboard')
-  await expect(page.getByRole('region', { name: 'Directory & Data Health', exact: true }).getByRole('button', { name: 'Position changes', exact: true })).toContainText('0')
+  await expect(page.getByRole('region', { name: 'Directory & Identity Health', exact: true }).getByRole('button', { name: 'Position changes', exact: true })).toContainText('0')
 })
 
 test('the Position Changes page is a Reviews navigation item and opens directly by URL and after a reload', async ({ page }) => {
