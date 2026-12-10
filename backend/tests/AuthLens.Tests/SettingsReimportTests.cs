@@ -40,14 +40,14 @@ public sealed class SettingsReimportTests : IAsyncLifetime
     {
         // Roles with a renamed role column: the default format cannot read it, a mapping can.
         var file = Path.Combine(_root, "roles.csv");
-        File.WriteAllText(file, "FUNCTION_KEY;AGR_NAME;TEXT;TCODE\n" + string.Join('\n', Enumerable.Range(0, 30).Select(i => $"FI;ZC:FI:ROLE_{i:000};Role {i};T{i:000}")) + "\n");
+        File.WriteAllText(file, "FUNCTION_KEY;ROLE_BASE;ROLE_TEXT;CHILD_BASE;CHILD_TEXT;PARENT_ROLE;EFFECTIVE_ROLE\n" + string.Join('\n', Enumerable.Range(0, 30).Select(i => $"FI;ZC:FI:ROLE_{i:000};Role {i};ZS:FI:C{i:000};Child {i};;ZS:FI:C{i:000}")) + "\n");
         var revision = (int)(await Settings())["revision"]!;
         Assert.True((await _client.PostAsJsonAsync("/api/data-sources/roles/select", new { path = file, revision, mode = "dynamic" })).IsSuccessStatusCode);
-        File.WriteAllText(file, "FUNCTION_KEY;ROLLE;TEXT;TCODE\n" + string.Join('\n', Enumerable.Range(0, 30).Select(i => $"FI;ZC:FI:ROLE_{i:000};Rolle {i};T{i:000}")) + "\n");
+        File.WriteAllText(file, "FUNCTION_KEY;ROLLE;ROLE_TEXT;CHILD_BASE;CHILD_TEXT;PARENT_ROLE;EFFECTIVE_ROLE\n" + string.Join('\n', Enumerable.Range(0, 30).Select(i => $"FI;ZC:FI:ROLE_{i:000};Rolle {i};ZS:FI:C{i:000};Child {i};;ZS:FI:C{i:000}")) + "\n");
 
         // A format that does not fit the file: refused, data and settings unchanged.
         var settings = await Settings();
-        settings["import_profiles"]!.AsArray().Add(new JsonObject { ["id"] = "broken", ["name"] = "Broken", ["version"] = 1, ["mapping"] = new JsonObject { ["AGR_NAME"] = "MISSING" }, ["delimiter"] = ";", ["encoding"] = "auto" });
+        settings["import_profiles"]!.AsArray().Add(new JsonObject { ["id"] = "broken", ["name"] = "Broken", ["version"] = 1, ["mapping"] = new JsonObject { ["ROLE_BASE"] = "MISSING" }, ["delimiter"] = ";", ["encoding"] = "auto" });
         settings["active_import"] = "broken";
         var refused = await _client.PostAsJsonAsync("/api/configuration", settings);
         Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
@@ -58,7 +58,7 @@ public sealed class SettingsReimportTests : IAsyncLifetime
 
         // The right mapping: the source is imported again with it, and the settings are kept with the format's version.
         settings = await Settings();
-        settings["import_profiles"]!.AsArray().Add(new JsonObject { ["id"] = "nordic", ["name"] = "Nordic", ["version"] = 1, ["mapping"] = new JsonObject { ["AGR_NAME"] = "ROLLE" }, ["delimiter"] = ";", ["encoding"] = "auto" });
+        settings["import_profiles"]!.AsArray().Add(new JsonObject { ["id"] = "nordic", ["name"] = "Nordic", ["version"] = 1, ["mapping"] = new JsonObject { ["ROLE_BASE"] = "ROLLE" }, ["delimiter"] = ";", ["encoding"] = "auto" });
         settings["active_import"] = "nordic";
         var saved = await _client.PostAsJsonAsync("/api/configuration", settings);
         Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
@@ -92,7 +92,7 @@ public sealed class SettingsReimportTests : IAsyncLifetime
     public async Task Module_overrides_rename_catalogue_areas_and_are_validated_like_v1()
     {
         var file = Path.Combine(_root, "roles-modules.csv");
-        File.WriteAllText(file, "FUNCTION_KEY;AGR_NAME;TEXT;TCODE\n" + string.Join('\n', Enumerable.Range(0, 30).Select(i => $"{(i < 20 ? "FI" : "MM")};ZC:X:ROLE_{i:000};Role {i};T{i:000}")) + "\n");
+        File.WriteAllText(file, "FUNCTION_KEY;ROLE_BASE;ROLE_TEXT;CHILD_BASE;CHILD_TEXT;PARENT_ROLE;EFFECTIVE_ROLE\n" + string.Join('\n', Enumerable.Range(0, 30).Select(i => $"{(i < 20 ? "FI" : "MM")};ZC:X:ROLE_{i:000};Role {i};ZS:X:C{i:000};Child {i};;ZS:X:C{i:000}")) + "\n");
         Assert.True((await _client.PostAsJsonAsync("/api/data-sources/roles/select", new { path = file, revision = (int)(await Settings())["revision"]!, mode = "static" })).IsSuccessStatusCode);
         async Task<string> RoleArea() => (string)JsonNode.Parse(await _client.GetStringAsync("/api/roles/ZC:X:ROLE_001"))!["module_name"]!;
         Assert.Equal("Financial Accounting", await RoleArea());

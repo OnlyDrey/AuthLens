@@ -47,10 +47,15 @@ public sealed class DiagnosticsTests : IAsyncLifetime
         {
             var report = JsonNode.Parse(await _client.GetStringAsync(path))!;
             var want = expected[name]!;
-            // .NET adds "runtime" (python_version is null); every v1 key is present and no private key leaks into the export.
+            // .NET adds "runtime" (python_version is null) and v2.1.0 adds role_suffixes and role_tcodes; every v1 key is present and no private key leaks into the export.
             Assert.Equal(Set(want["top"]!), Keys(report).Where(k => k != "runtime").ToHashSet());
-            Assert.Equal(want["source_order"]!.AsArray().Select(v => (string)v!), report["sources"]!.AsArray().Select(s => (string)s!["id"]!));
-            foreach (var source in report["sources"]!.AsArray()) Assert.Equal(Set(want["sources"]![(string)source!["id"]!]!), Keys(source));
+            Assert.Equal(["roles", "role_suffixes", "role_tcodes", "users", "sod", "employees"], report["sources"]!.AsArray().Select(s => (string)s!["id"]!));
+            foreach (var source in report["sources"]!.AsArray())
+            {
+                var id = (string)source!["id"]!;
+                var templateKey = id is "role_suffixes" or "role_tcodes" ? "roles" : id;
+                Assert.Equal(Set(want["sources"]![templateKey]!), Keys(source));
+            }
             Assert.Equal(Set(want["scheduled_refresh"]!), Keys(report["scheduled_refresh"]!));
             Assert.Equal("ok", (string)report["review_continuity"]!);
             Assert.Equal("desktop", (string)report["deployment_mode"]!);

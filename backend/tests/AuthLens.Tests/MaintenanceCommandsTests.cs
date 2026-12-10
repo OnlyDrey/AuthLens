@@ -116,7 +116,7 @@ public sealed class MaintenanceCommandsTests : IAsyncLifetime
         var name = "roles-0123456789abcdef.csv";
         var upload = Path.Combine(Data, "sources", name);
         Directory.CreateDirectory(Path.GetDirectoryName(upload)!);
-        File.WriteAllText(upload, "AGR_NAME,TEXT,CHILD_AGR,TCODE\nZC:SYN,Synthetic,ZS:SYN,MIGO\n");
+        File.WriteAllText(upload, "FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:SYN,Synthetic,ZS:SYN,Synthetic,,ZS:SYN\n");
         var external = Path.Combine(_root, "external-users.csv");
         File.WriteAllText(external, "USERNAME,ROLE_NAME\nSYNTHETIC,ZC:SYN\n");
         var settings = _app.Services.GetRequiredService<V1Settings>();

@@ -87,17 +87,35 @@ export function AccessPackagePanel({ onClose }: { onClose: () => void }) {
               {rows.map((row) => {
                 const status = VALIDATION[row.validation], release = row.source === 'release', StatusIcon = status.icon, noteId = `package-note-${row.role}`
                 const messages = [...row.messages, ...(matchText(row) && row.validation !== 'pattern' ? [matchText(row)] : [])]
+                const roleSuffixOptions = row.available_suffixes && row.available_suffixes.length > 0 ? row.available_suffixes : suffixes.map((item) => item.value)
+                const itemSuffix = cart.items.find((item) => item.role === row.role)?.suffix || ''
                 return (
                   <li key={row.role} className="package-row" data-validation={row.validation}>
                     <RoleEntry density="compact" moduleCode={release ? undefined : modules.get(row.role) ?? undefined} title={presentRoleDescription(row.description, areas).description} identifier={row.name ?? row.role} identifierLabel={row.name ? 'generated SAP role name' : release ? 'release role' : 'source role'}
                       actions={<IconButton label={`Remove ${row.role} from access package`} onClick={() => cart.remove(row.role)}><Trash2 size={16} /></IconButton>}
                       identifierSlot={<div className="package-row-line">
                         {row.name ? <RoleIdentifier value={row.name} label="generated SAP role name" /> : <RoleIdentifier value={row.role} label={release ? 'release role' : 'source role'} />}
-                        {!release && <Input className="package-suffix-input" aria-label={`Suffix for ${row.role}`} aria-describedby={row.suffix_eligible ? undefined : noteId} value={row.suffix_eligible ? cart.items.find((item) => item.role === row.role)?.suffix || '' : ''} disabled={!row.suffix_eligible}
-                          maxLength={16} placeholder={row.suffix_eligible ? cart.defaultSuffix || 'Suffix' : 'Exact'} title={row.suffix_note ?? undefined} onChange={(event) => cart.setSuffix(row.role, event.target.value)} />}
+                        {!release && (row.suffix_eligible
+                          ? <div className="package-suffix-combobox">
+                              <Combobox
+                                label={`Suffix for ${row.role}`}
+                                value={itemSuffix}
+                                options={roleSuffixOptions}
+                                onChange={(value) => cart.setSuffix(row.role, value)}
+                                placeholder={cart.defaultSuffix || 'Suffix'}
+                                clearLabel={cart.defaultSuffix ? `Use default (${cart.defaultSuffix})` : 'No role suffix'}
+                                maxLength={16}
+                                openOnFocus={false}
+                              />
+                            </div>
+                          : <Input className="package-suffix-input" aria-label={`Suffix for ${row.role}`} aria-describedby={noteId} value="" disabled
+                              maxLength={16} placeholder="Exact" title={row.suffix_note ?? undefined} onChange={() => undefined} />)}
                         <span className="package-status" data-tone={status.tone} title={status.hint}><StatusIcon size={14} aria-hidden="true" />{status.text}</span>
                       </div>}>
                       {!row.suffix_eligible && !release && row.suffix_note && row.source === 'catalogue' && row.name && <p id={noteId} className="package-message">{row.suffix_note}</p>}
+                      {row.suffix_eligible && row.available_suffixes && row.available_suffixes.length > 0 && (
+                        <p className="package-message">Existing SAP suffixes for this role: {row.available_suffixes.slice(0, 12).join(', ')}{row.available_suffixes.length > 12 ? ` (+${row.available_suffixes.length - 12} more)` : ''}.</p>
+                      )}
                       {messages.map((message) => <p key={message} className="package-message">{message}</p>)}
                     </RoleEntry>
                   </li>

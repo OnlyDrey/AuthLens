@@ -262,6 +262,43 @@ public sealed class SapExtractV21Tests
             var directOnly = JsonNode.Parse(await client.GetStringAsync("/api/access/users/USER01?origin=direct&show_expired=true"))!;
             Assert.Equal(2, (int)directOnly["total"]!);
             Assert.All(directOnly["items"]!.AsArray(), item => Assert.Equal("direct", (string)item!["assignment_origin"]!));
+
+            // Role Details resolves both ROLE_BASE and assigned full ROLE_NAME, and exposes SAP suffix_variants.
+            var roleDetail = JsonNode.Parse(await client.GetStringAsync("/api/roles/ZC:MM:S4_EXAMPLE_ROLE___:AAA"))!;
+            Assert.Equal("ZC:MM:S4_EXAMPLE_ROLE___:", (string)roleDetail["agr_name"]!);
+            Assert.Contains(roleDetail["suffix_variants"]!.AsArray(), v => (string)v!["role_name"]! == "ZC:MM:S4_EXAMPLE_ROLE___:AAA" && (string)v["role_suffix"]! == "AAA");
+
+            // Access Package uses sap_role_suffix.csv as authoritative source for available_suffixes and exact trailing-colon roles.
+            var naming = JsonNode.Parse(await client.GetStringAsync("/api/roles/naming"))!;
+            Assert.Contains(naming["suffixes"]!.AsArray(), s => (string)s!["value"]! == "AAA");
+            var pkgResponse = await client.PostAsJsonAsync("/api/roles/package/preview", new
+            {
+                default_suffix = "AAA",
+                items = new[]
+                {
+                    new { role = "ZC:MM:S4_EXAMPLE_ROLE___:", suffix = "", source = "catalogue" },
+                    new { role = "ZC:BC:S4_EXAMPLE_ADMIN__:", suffix = "", source = "catalogue" },
+                },
+            });
+            var pkgBody = await pkgResponse.Content.ReadAsStringAsync();
+            Assert.True(pkgResponse.StatusCode == HttpStatusCode.OK, pkgBody);
+            var pkgItems = JsonNode.Parse(pkgBody)!["items"]!.AsArray();
+            // Template with suffix variant AAA -> suffix-eligible, lists available_suffixes = ["AAA"], confirmed.
+            Assert.True((bool)pkgItems[0]!["suffix_eligible"]!);
+            Assert.Equal(["AAA"], pkgItems[0]!["available_suffixes"]!.AsArray().Select(s => (string)s!).ToArray());
+            Assert.Equal("ZC:MM:S4_EXAMPLE_ROLE___:AAA", (string)pkgItems[0]!["name"]!);
+            Assert.Equal("confirmed", (string)pkgItems[0]!["validation"]!);
+            // Exact trailing-colon role (ROLE_SUFFIX == "" only) -> NOT suffix-eligible, keeps exact name, confirmed.
+            Assert.False((bool)pkgItems[1]!["suffix_eligible"]!);
+            Assert.Empty(pkgItems[1]!["available_suffixes"]!.AsArray());
+            Assert.Equal("ZC:BC:S4_EXAMPLE_ADMIN__:", (string)pkgItems[1]!["name"]!);
+            Assert.Equal("confirmed", (string)pkgItems[1]!["validation"]!);
+
+            // Refresh change reports accept role_suffixes and role_tcodes source filters without 422.
+            var history = JsonNode.Parse(await client.GetStringAsync("/api/data-sources/history"))!;
+            var reportId = (string)history["items"]![0]!["id"]!;
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/data-sources/reports/{reportId}?source=role_suffixes")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/data-sources/reports/{reportId}?source=role_tcodes")).StatusCode);
         }
         finally
         {

@@ -60,6 +60,7 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
         Assert.Null(empty["review_population"]);
 
         await Import("roles", Csv.Roles(10));
+        await Import("role_tcodes", Csv.RoleTcodes(10));
         const string active = "20000101;99991231";
         var lines = Enumerable.Range(0, 7).Select(r => $"USER0001;ZC:FI:ROLE_{r:D4};GRP_FIN;First;Last;;;;{active};;A")
             .Append("USER0001;ZC:FI:ROLE_0007;GRP_FIN;First;Last;;;;20000101;20010101;;A")   // expired
@@ -88,13 +89,14 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
         Assert.Equal("Employee Directory disabled", (string?)Metric(dashboard, "employees")["unavailable_reason"]);
         Assert.Equal("Enable Employee Directory in Feature Settings.", (string?)Metric(dashboard, "email_matches")["unavailable_reason"]);
         Assert.Equal("Current local snapshots only; no historical trends or effective-authorization claims.", (string)dashboard["notice"]!);
-        Assert.Equal(3, dashboard["sources"]!.AsArray().Count);
+        Assert.Equal(5, dashboard["sources"]!.AsArray().Count);
     }
 
     [Fact]
     public async Task Dashboard_population_filters_combine_OR_within_and_AND_between_dimensions_and_scope_access_metrics()
     {
         await Import("roles", Csv.Roles(4));                                        // ROLE_0000 T000-T002, ROLE_0001 T003-T005, ROLE_0002 T006-T008
+        await Import("role_tcodes", Csv.RoleTcodes(4));
         const string open = "20000101;99991231";
         await Import("users", Csv.UsersHeader + "\n" + string.Join("\n",
             $"USER0001;ZC:FI:ROLE_0000;GRP_FIN;First;Last;;{open};{open};;A",
@@ -141,6 +143,7 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
     public async Task Dashboard_access_modes_role_types_suffixes_lock_and_governance_dimensions()
     {
         await Import("roles", Csv.Roles(4));                                        // ROLE_0000 T000-T002, ROLE_0001 T003-T005, ROLE_0002 T006-T008
+        await Import("role_tcodes", Csv.RoleTcodes(4));
         const string open = "20000101;99991231";
         await Import("users", Csv.UsersHeader + "\n" + string.Join("\n",
             $"USER0001;ZC:FI:ROLE_0000;GRP_FIN;First;Last;;{open};{open};;A",
@@ -409,11 +412,17 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
     {
         // Roles: two separate roles supply the exact same activity A1 (duplicate assignment test), plus A2 and A3 -> R1 = A1+A2, R2 = A1+A3.
         await Import("roles", string.Join("\n",
-            "FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE",
-            "FI,ZC:FI:ACT1_A,Activity 1 Role A,ZS:FI:1A,FB60",
-            "FI,ZC:FI:ACT1_B,Activity 1 Role B,ZS:FI:1B,FB60",
-            "FI,ZC:FI:ACT2,Activity 2 Role,ZS:FI:2,F110",
-            "MM,ZC:MM:ACT3,Activity 3 Role,ZS:MM:3,ME21N"));
+            "FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE",
+            "FI,ZC:FI:ACT1_A,Activity 1 Role A,ZS:FI:1A,Activity 1A,,ZS:FI:1A",
+            "FI,ZC:FI:ACT1_B,Activity 1 Role B,ZS:FI:1B,Activity 1B,,ZS:FI:1B",
+            "FI,ZC:FI:ACT2,Activity 2 Role,ZS:FI:2,Activity 2,,ZS:FI:2",
+            "MM,ZC:MM:ACT3,Activity 3 Role,ZS:MM:3,Activity 3,,ZS:MM:3"));
+        await Import("role_tcodes", string.Join("\n",
+            "EFFECTIVE_ROLE,TCODE,TTEXT",
+            "ZS:FI:1A,FB60,Enter Vendor Invoice",
+            "ZS:FI:1B,FB60,Enter Vendor Invoice",
+            "ZS:FI:2,F110,Automatic Payment",
+            "ZS:MM:3,ME21N,Create Purchase Order"));
         // U1: belongs to BOTH GRP_A and GRP_B, holds duplicate roles for A1 plus A2 and A3 -> 2 distinct risk findings (R1, R2) & 3 distinct activity findings (A1, A2, A3).
         // U2: belongs only to GRP_A, holds A1 + A2 -> 1 distinct risk finding (R1) & 2 distinct activity findings (A1, A2).
         await Import("users", string.Join("\n",
@@ -425,7 +434,7 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
             "U2,ZC:FI:ACT1_A,GRP_A,20200101,99991231",
             "U2,ZC:FI:ACT2,GRP_A,20200101,99991231"));
         await Import("sod", string.Join("\n",
-            "RISK;CRITICITY;TYPE;TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT",
+            "RISK;CRITICITY;RISK_TYPE;RISK_TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT",
             "R001;High;S;Invoice and Payment;AP_INV;AP_PAY;ACTVT1;AP_INV;FB60;Enter Vendor Invoice",
             "R001;High;S;Invoice and Payment;AP_INV;AP_PAY;ACTVT2;AP_PAY;F110;Automatic Payment",
             "R002;Medium;S;Invoice and PO;AP_INV;MM_PO;ACTVT1;AP_INV;FB60;Enter Vendor Invoice",

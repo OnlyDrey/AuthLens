@@ -196,9 +196,19 @@ public static class V1Compatibility
         api.MapGet("/roles/{**agrName}", async (HttpContext http, string agrName, SnapshotService snapshots, CancellationToken ct) =>
         {
             var snapshot = await snapshots.GetAsync(ct);
-            return snapshot.Catalogue.Roles.TryGetValue(agrName, out var role)
-                ? Results.Ok(RoleDetail(role))
-                : Results.Json(new { detail = $"Role '{agrName}' not found." }, statusCode: 404);
+            if (!snapshot.Catalogue.Roles.TryGetValue(agrName, out var role))
+            {
+                // v2.1.0: allow looking up Role Details from an assigned full ROLE_NAME by resolving its ROLE_BASE via Role Suffixes or the section 4 split rule.
+                var baseCandidate = snapshot.RoleSuffixes.Find(agrName)?.RoleBase;
+                if (string.IsNullOrEmpty(baseCandidate))
+                {
+                    var (splitBase, _) = AuthLens.Domain.Roles.RoleNames.SplitSuffix(agrName);
+                    baseCandidate = splitBase;
+                }
+                if (string.IsNullOrEmpty(baseCandidate) || !snapshot.Catalogue.Roles.TryGetValue(baseCandidate, out role))
+                    return Results.Json(new { detail = $"Role '{agrName}' not found." }, statusCode: 404);
+            }
+            return Results.Ok(RoleDetail(role, snapshot.RoleSuffixes));
         });
 
         V1DataSources.Map(api);
@@ -364,7 +374,7 @@ public static class V1Compatibility
 
     private static object Source(AssignmentSource s) => new { child_agr = s.ChildAgr, parent_agr = s.ParentAgr, effective_role = s.EffectiveRole };
 
-    private static Dictionary<string, object?> RoleDetail(Role role)
+    private static Dictionary<string, object?> RoleDetail(Role role, RoleSuffixCatalog? roleSuffixes = null)
     {
         var detail = RoleSummary(role);
         detail["single_roles"] = role.SingleRoles.Select(s => new
@@ -375,6 +385,9 @@ public static class V1Compatibility
         }).ToList();
         detail["relationships"] = role.Relationships.Select(Source).ToList();
         detail["alternate_descriptions"] = role.AlternateDescriptions;
+        if (roleSuffixes is { Loaded: true } && roleSuffixes.ByNormalizedBase.TryGetValue(AuthLens.Domain.Roles.RoleNames.Normalize(role.AgrName), out var variants))
+            detail["suffix_variants"] = variants.OrderBy(v => v.RoleSuffix, StringComparer.Ordinal).ThenBy(v => v.RoleName, StringComparer.Ordinal)
+                .Select(v => new { role_name = v.RoleName, role_suffix = v.RoleSuffix, role_text = v.RoleText }).ToList();
         detail["analysis"] = new { module_source = "CSV FUNCTION_KEY", import_profile_id = "default", import_profile_version = 1, configuration_revision = 0 };
         return detail;
     }

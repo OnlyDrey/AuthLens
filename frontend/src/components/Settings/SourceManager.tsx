@@ -20,6 +20,14 @@ import {DirectoryPreview} from './DirectoryPreview'
 import {ServerFileSource} from './ServerFileSource'
 
 const names:Record<CSVSource,string>={roles:'Role Catalogue',role_suffixes:'Role Suffixes',role_tcodes:'Role Transactions',users:'User Access',employees:'Employee Directory',sod:'SoD Matrix'}
+const extractMeta:Record<CSVSource,{file:string;summary:string}>={
+ roles:{file:'sap_role_catalog.csv (Q03)',summary:'Composite-to-child role structure and EFFECTIVE_ROLE mapping. Pair with Role Transactions for T-codes.'},
+ role_suffixes:{file:'sap_role_suffix.csv (Q04)',summary:'Full SAP role names, organizational suffixes, and parent roles (used for Access Package validation, Role Details, and non-composite T-code joins).'},
+ role_tcodes:{file:'sap_role_tcode.csv (Q05)',summary:'Transaction codes (TCODE, TTEXT) per EFFECTIVE_ROLE. Required for Role Lookup T-codes, User transaction filters, and SoD evaluation.'},
+ users:{file:'sap_user_role.csv (Q02)',summary:'SAP user-to-role assignments, validity windows, lock status (USER_LOCK_RAW), and composite inheritance flag (COL_FLAG).'},
+ employees:{file:'Active Directory CSV',summary:'Employee Directory export for identity matching, department/manager filters, and position-change review.'},
+ sod:{file:'sap_sod_risk_tcode.csv (Q01)',summary:'SoD risk definitions (RISK_TYPE, RISK_TEXT), activity slots, and transaction mappings.'},
+}
 export function SourceManager({source,draft,onMode,onActivated,onClear,onFeatures,inputRef,onCandidate,candidatePath}:{
  source:CSVSource;draft:Configuration;onMode:(mode:'static'|'dynamic')=>void;onActivated:(result:SourceActivation)=>void;
  onClear:()=>Promise<void>;onFeatures:()=>void;onCandidate:(path:string)=>void;candidatePath?:string;inputRef?:Ref<HTMLInputElement>
@@ -39,7 +47,7 @@ export function SourceManager({source,draft,onMode,onActivated,onClear,onFeature
  useEffect(()=>{setSourceKind(configuredKind())},[source]) // eslint-disable-line react-hooks/exhaustive-deps
  const uploadInput=useRef<HTMLInputElement>(null)
  const lastAttempt=useRef(savedPath),mounted=useRef(true)
- const {loading,activateSource,importPhase,report}=useApplicationData(),evidence=useSourceEvidence(source)
+ const {loading,activateSource,importPhase,report}=useApplicationData(),evidence=useSourceEvidence(source),tcodeEvidence=useSourceEvidence('role_tcodes',source==='roles')
  const history=useQuery({queryKey:['refresh-history'],queryFn:()=>apiRequest<{items:(Omit<RefreshSummary,'sources'>&{sources?:RefreshSummary['sources']})[]}>('/api/data-sources/history')})
  const latest=report?.id?report:history.data?.items[0]?{...history.data.items[0],sources:history.data.items[0].sources||[]}:null
  const busy=pending||loading,mode=draft.source_modes?.[source]||(source==='employees'||source==='sod'?'static':'dynamic')
@@ -83,6 +91,10 @@ export function SourceManager({source,draft,onMode,onActivated,onClear,onFeature
     Source configuration
     <InfoTip label="Source import behavior">Choose where the file comes from, validate it and import it. Invalid or empty files never replace active data. Completed imports take effect immediately and are not undone by Cancel in Settings.</InfoTip>
    </h2>
+   <p className="ui-description">Expected extract: <strong>{extractMeta[source].file}</strong> — {extractMeta[source].summary}</p>
+   {source==='roles'&&evidence.source?.loaded&&tcodeEvidence.source&&!tcodeEvidence.source.loaded&&(
+    <p role="status" className="text-sm text-[var(--warning)]">Role Transactions (sap_role_tcode.csv) is not loaded yet — Role Catalogue entries will show 0 transactions until it is imported.</p>
+   )}
    {server&&<fieldset className="source-location" disabled={busy}><legend>File location</legend>
     <label data-checked={sourceKind==='upload'||undefined}><input type="radio" name={`${source}-location`} checked={sourceKind==='upload'} onChange={()=>setSourceKind('upload')}/><span><strong>Upload from this device</strong><small>A copy of a file from the device running your browser.</small></span></label>
     <label data-checked={sourceKind==='host'||undefined}><input type="radio" name={`${source}-location`} checked={sourceKind==='host'} onChange={()=>setSourceKind('host')}/><span><strong>File on the AuthLens host</strong><small>A local or network file the AuthLens server reads directly{runtime.data?' and can refresh':''}.</small></span></label>

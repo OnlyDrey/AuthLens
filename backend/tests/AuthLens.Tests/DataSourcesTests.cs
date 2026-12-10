@@ -58,6 +58,10 @@ public sealed class DataSourcesTests : IAsyncLifetime
     [Theory]
     [InlineData("roles", "static")]
     [InlineData("roles", "dynamic")]
+    [InlineData("role_suffixes", "static")]
+    [InlineData("role_suffixes", "dynamic")]
+    [InlineData("role_tcodes", "static")]
+    [InlineData("role_tcodes", "dynamic")]
     [InlineData("users", "static")]
     [InlineData("users", "dynamic")]
     [InlineData("sod", "static")]
@@ -75,7 +79,11 @@ public sealed class DataSourcesTests : IAsyncLifetime
             var path = Path.Combine(external, "input.csv");
             var csv = source switch
             {
-                "roles" => Csv.Roles(3), "users" => Csv.Users([("SYNTHETIC", "ZC:SYN")]), "sod" => Csv.Sod(),
+                "roles" => Csv.Roles(3),
+                "role_suffixes" => Csv.RoleSuffixesHeader + "\nZC;FI;ZC:FI:ROLE_0000;;ZC:FI:ROLE_0000;;Role 0\n",
+                "role_tcodes" => Csv.RoleTcodes(3),
+                "users" => Csv.Users([("SYNTHETIC", "ZC:SYN")]),
+                "sod" => Csv.Sod(),
                 _ => string.Join(';', AuthLens.Domain.Directory.EmployeeDirectory.Headers) + "\n" + string.Join(';', "HQ", "Synthetic", "SYNTHETIC", "synthetic@example.invalid", "synthetic@example.invalid", "Finance", "Analyst", "True", "CN=Synthetic,OU=Staff", "", "", "", "", "", "", "Resolved") + "\n",
             };
             await File.WriteAllTextAsync(path, csv);
@@ -332,7 +340,7 @@ public sealed class DataSourcesTests : IAsyncLifetime
         Assert.True((bool)preview["loaded"]!);
         Assert.Equal(90, (int)preview["total"]!);
         Assert.Equal(5, preview["items"]!.AsArray().Count);
-        Assert.Equal("ZC:FI:ROLE_0000", (string)preview["items"]![0]!["AGR_NAME"]!);
+        Assert.Equal("ZC:FI:ROLE_0000", (string)preview["items"]![0]!["ROLE_BASE"]!);
 
         // Identical content reuses the immutable managed copy rather than growing storage.
         var first = StoredSources().Single();
@@ -400,9 +408,9 @@ public sealed class DataSourcesTests : IAsyncLifetime
     [Fact]
     public async Task Invalid_stale_or_unsupported_selections_are_refused_and_change_nothing()
     {
-        var (status, body) = await Upload("roles", "FUNCTION_KEY;TEXT\nFI;x\n", await Revision());
+        var (status, body) = await Upload("roles", "FUNCTION_KEY;ROLE_TEXT\nFI;x\n", await Revision());
         Assert.Equal(HttpStatusCode.BadRequest, status);
-        Assert.Contains("AGR_NAME", (string)body["detail"]!);
+        Assert.Contains("ROLE_BASE", (string)body["detail"]!);
         Assert.Empty(StoredSources());
 
         (status, body) = await Upload("roles", Csv.Roles(3), 41);

@@ -49,7 +49,7 @@ public sealed class DataHealthTests : IAsyncLifetime
     public async Task Findings_are_unavailable_without_data_and_counted_from_the_active_snapshot()
     {
         var empty = await Health();
-        Assert.Equal(13, empty["findings"]!.AsArray().Count);
+        Assert.Equal(15, empty["findings"]!.AsArray().Count);
         Assert.Null(Count(empty, "unmapped"));
         Assert.False((bool)empty["sources"]![0]!["available"]!);
         Assert.Null((int?)empty["coverage"]![0]!["numerator"]);
@@ -60,9 +60,9 @@ public sealed class DataHealthTests : IAsyncLifetime
         Assert.Equal(1, Count(health, "unmapped"));
         Assert.Equal(6, Count(health, "unknown_dates"));
         Assert.Equal(0, Count(health, "lifecycle_integrity"));
-        Assert.True((bool)health["sources"]![1]!["available"]!);
-        Assert.Equal(6, (int)health["sources"]![1]!["records"]!);
-        Assert.False((bool)health["sources"]![2]!["available"]!); // Employee Directory not migrated: stated, not estimated
+        Assert.True((bool)health["sources"]![3]!["available"]!);
+        Assert.Equal(6, (int)health["sources"]![3]!["records"]!);
+        Assert.False((bool)health["sources"]![4]!["available"]!); // Employee Directory not loaded: stated, not estimated
         Assert.Equal(5, (int)health["coverage"]![0]!["numerator"]!);
         Assert.Equal(6, (int)health["coverage"]![0]!["denominator"]!);
         Assert.Equal(6, (int)health["import_totals"]!["users"]!["parsed_rows"]!);

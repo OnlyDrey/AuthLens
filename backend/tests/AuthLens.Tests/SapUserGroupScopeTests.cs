@@ -26,12 +26,20 @@ public sealed class SapUserGroupScopeTests : IAsyncLifetime
     private Principal _admin = null!;
 
     private const string RolesCsv =
-        "FUNCTION_KEY;AGR_NAME;TEXT;CHILD_AGR;CHILD_AGR_TEXT;TCODE;TTEXT\n" +
-        "FI;ZC:FI:AP_CLERK_LONG_ROLE_NAME:ENK;FI - Accounts Payable Clerk ENK;ZS:FI:AP1;AP Post;FB60;Enter Incoming Invoices\n" +
-        "FI;ZC:FI:AP_BACKUP_LONG_ROLE_NAME:ENP;FI - Accounts Payable Backup ENP;ZS:FI:AP2;AP Post Backup;FB60;Enter Incoming Invoices\n" +
-        "FI;ZC:FI:PAY_RUN_LONG_ROLE_NAME:ENS;FI - Payment Run Specialist ENS;ZS:FI:PAY;Payment Run;F110;Parameters for Automatic Payment\n" +
-        "MM;ZO:MM:M:PR_REL_ST_E2_N1:ALL;MM - Purchase Requisition Release;ZS:MM:REL;PR Release;ME54N;Release Purchase Requisition\n" +
-        "BC;Z_OTHER_SUPPORT_ROLE;Other Support Role;ZS:BC:SUP;Support;SU53;Evaluate Authorization Check\n";
+        "FUNCTION_KEY;ROLE_BASE;ROLE_TEXT;CHILD_BASE;CHILD_TEXT;PARENT_ROLE;EFFECTIVE_ROLE\n" +
+        "FI;ZC:FI:AP_CLERK_LONG_ROLE_NAME:ENK;FI - Accounts Payable Clerk ENK;ZS:FI:AP1;AP Post;;ZS:FI:AP1\n" +
+        "FI;ZC:FI:AP_BACKUP_LONG_ROLE_NAME:ENP;FI - Accounts Payable Backup ENP;ZS:FI:AP2;AP Post Backup;;ZS:FI:AP2\n" +
+        "FI;ZC:FI:PAY_RUN_LONG_ROLE_NAME:ENS;FI - Payment Run Specialist ENS;ZS:FI:PAY;Payment Run;;ZS:FI:PAY\n" +
+        "MM;ZO:MM:M:PR_REL_ST_E2_N1:ALL;MM - Purchase Requisition Release;ZS:MM:REL;PR Release;;ZS:MM:REL\n" +
+        "BC;Z_OTHER_SUPPORT_ROLE;Other Support Role;ZS:BC:SUP;Support;;ZS:BC:SUP\n";
+
+    private const string RoleTcodesCsv =
+        "EFFECTIVE_ROLE;TCODE;TTEXT\n" +
+        "ZS:FI:AP1;FB60;Enter Incoming Invoices\n" +
+        "ZS:FI:AP2;FB60;Enter Incoming Invoices\n" +
+        "ZS:FI:PAY;F110;Parameters for Automatic Payment\n" +
+        "ZS:MM:REL;ME54N;Release Purchase Requisition\n" +
+        "ZS:BC:SUP;SU53;Evaluate Authorization Check\n";
 
     private const string UsersCsv =
         "USERNAME;ROLE_NAME;USER_GROUP;FIRST_NAME;LAST_NAME;EMAIL;USER_VALID_FROM;USER_VALID_TO;ROLE_VALID_FROM;ROLE_VALID_TO;USER_LOCKED;USER_TYPE\n" +
@@ -54,7 +62,7 @@ public sealed class SapUserGroupScopeTests : IAsyncLifetime
         "UNGROUPED1;ZC:FI:AP_CLERK_LONG_ROLE_NAME:ENK;;Un;Grouped;ungrouped@example.invalid;20000101;99991231;20000101;99991231;;A\n";
 
     private const string SodCsv =
-        "RISK;CRITICITY;TYPE;TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT\n" +
+        "RISK;CRITICITY;RISK_TYPE;RISK_TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT\n" +
         "R_AP_PAY;High;S;Invoice entry and payment execution;ACT_AP;ACT_PAY;ACTVT1;ACT_AP;FB60;Enter Incoming Invoices\n" +
         "R_AP_PAY;High;S;Invoice entry and payment execution;ACT_AP;ACT_PAY;ACTVT2;ACT_PAY;F110;Parameters for Automatic Payment\n";
 
@@ -96,6 +104,7 @@ public sealed class SapUserGroupScopeTests : IAsyncLifetime
         _admin = (await _store.LoginAsync("admin", Password, "fixture")).Principal;
 
         await ImportAsync("roles", RolesCsv);
+        await ImportAsync("role_tcodes", RoleTcodesCsv);
         await ImportAsync("users", UsersCsv);
         await ImportAsync("sod", SodCsv);
 

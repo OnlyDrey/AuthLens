@@ -1177,7 +1177,7 @@ export function SettingsView({
                                 setDraft((previous) => (previous ? { ...previous, import_checks: value } : previous))
                               }
                             />
-                            {(importSource === 'roles' || importSource === 'users' || importSource === 'sod') && (
+                            {(importSource === 'roles' || importSource === 'role_suffixes' || importSource === 'role_tcodes' || importSource === 'users' || importSource === 'sod') && (
                               <details
                                 className="settings-advanced"
                                 onToggle={(event) => setAdvancedSource(event.currentTarget.open)}
@@ -1187,6 +1187,42 @@ export function SettingsView({
                                   Optional inspection and mapping. Selecting a file imports automatically using the
                                   selected format. Apply settings to save format-only changes.
                                 </p>
+                                {advancedSource && (importSource === 'role_suffixes' || importSource === 'role_tcodes') && (() => {
+                                  const key = importSource === 'role_suffixes' ? 'role_suffix_import' : 'role_tcode_import'
+                                  const current = draft[key] ?? { id: 'default', name: importSource === 'role_suffixes' ? 'Standard SAP role suffix CSV' : 'Standard SAP role TCode CSV', version: 1, delimiter: 'auto', encoding: 'auto', mapping: {} }
+                                  const updateProfile = (patch: Partial<typeof current>) =>
+                                    setDraft((previous) => (previous ? { ...previous, [key]: { ...current, ...patch } } : previous))
+                                  return (
+                                    <div className="grid sm:grid-cols-2 gap-3 mt-2">
+                                      <Field label="Delimiter">
+                                        <SettingsSelect
+                                          className={inputClass}
+                                          value={current.delimiter}
+                                          onChange={(e) => updateProfile({ delimiter: e.target.value })}
+                                        >
+                                          <option value="auto">Auto-detect</option>
+                                          <option value=",">Comma (,)</option>
+                                          <option value=";">Semicolon (;)</option>
+                                          <option value={'\t'}>Tab</option>
+                                          <option value="|">Pipe (|)</option>
+                                        </SettingsSelect>
+                                      </Field>
+                                      <Field label="Encoding">
+                                        <SettingsSelect
+                                          className={inputClass}
+                                          value={current.encoding}
+                                          onChange={(e) => updateProfile({ encoding: e.target.value })}
+                                        >
+                                          <option value="auto">Auto-detect</option>
+                                          <option value="utf-8-sig">UTF-8 (with BOM)</option>
+                                          <option value="utf-8">UTF-8</option>
+                                          <option value="cp1252">Windows-1252</option>
+                                          <option value="latin-1">ISO-8859-1</option>
+                                        </SettingsSelect>
+                                      </Field>
+                                    </div>
+                                  )
+                                })()}
                                 {advancedSource && importSource === 'sod' && (
                                   <SodImportEditor
                                     draft={draft}

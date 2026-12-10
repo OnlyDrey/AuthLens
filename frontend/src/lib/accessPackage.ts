@@ -59,6 +59,8 @@ export interface PackageRow {
   validation: 'confirmed' | 'pattern' | 'attention' | 'invalid'; exportable: boolean
   /** False for an exact role without suffix variants: its name is kept and a suffix cannot be set. */
   suffix_eligible: boolean; suffix_note: string | null
+  /** Known SAP organizational suffixes for this role base from sap_role_suffix.csv, when loaded. */
+  available_suffixes?: string[]
   catalogue: { status: 'exact' | 'wildcard' | 'ambiguous' | 'unmapped'; candidates: string[] } | null
 }
 export interface PackagePreview { items: PackageRow[]; exportable: number }

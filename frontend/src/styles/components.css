@@ -1486,6 +1486,9 @@ p.dashboard-card-state { display:flex; align-items:center; gap:var(--space-2); }
 .sod-heatmap-scroll { padding:var(--space-1); scroll-padding:var(--space-1); }
 /* Specific enough to beat the generic input and badge rules when the row wraps on narrow panels. */
 .package-row-line > .package-suffix-input { flex:0 0 6.5rem; width:6.5rem; max-width:100%; }
+.package-row-line > .package-suffix-combobox { flex:0 0 9.5rem; width:9.5rem; max-width:100%; }
+.package-row-line > .package-suffix-combobox .combobox-anchor { min-height:var(--control-compact); }
+.package-row-line > .package-suffix-combobox input { text-transform:uppercase; }
 .package-row-line > .package-status { flex:none; font-size:var(--font-meta); line-height:1.2; }
 .package-row-line > .package-status svg { flex:none; }
 

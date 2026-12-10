@@ -19,12 +19,13 @@ public sealed class UserRoleExportScopeTests : IAsyncLifetime
         await _app.StartAsync();
         _client = new HttpClient { BaseAddress = new Uri(_app.Urls.First()) };
         _client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, token);
-        var roles = "FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:A,Alpha,ZS:A,T01\nFI,ZC:FI:B,Beta,ZS:B,T02\nSD,ZC:SD:EXTRA,Unrelated,ZS:EXTRA,T03\nMM,ZC:MM:BUY:*,Purchasing,ZS:BUY,T04\n";
+        var roles = "FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:A,Alpha,ZS:A,Single A,,ZS:A\nFI,ZC:FI:B,Beta,ZS:B,Single B,,ZS:B\nSD,ZC:SD:EXTRA,Unrelated,ZS:EXTRA,Single Extra,,ZS:EXTRA\nMM,ZC:MM:BUY:*,Purchasing,ZS:BUY,Single Buy,,ZS:BUY\n";
+        var roleTcodes = "EFFECTIVE_ROLE,TCODE,TTEXT\nZS:A,T01,Transaction 01\nZS:B,T02,Transaction 02\nZS:EXTRA,T03,Transaction 03\nZS:BUY,T04,Transaction 04\n";
         var users = "USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO,USER_VALID_FROM,USER_VALID_TO\n"
             + string.Join('\n', new[] { ("ALICE", "ZC:MM:A", "G1"), ("ALICE", "ZC:MM:A", "G2"), ("ALICE", "ZC:FI:B", "G1"), ("ALICE", "ZC:SD:EXTRA", "G1"), ("ALICE", "ZC:MM:BUY:ENP", "G1"),
                 ("BOB", "ZC:MM:A", "G1"), ("BOB", "ZC:SD:EXTRA", "G1"), ("CHARLIE", "ZC:FI:B", "G1"), ("CHARLIE", "ZC:SD:EXTRA", "G1"), ("DAN", "ZC:MM:A", "OTHER") }
                 .Select(row => $"{row.Item1},{row.Item2},{row.Item3},20200101,99991231,20200101,99991231")) + "\n";
-        foreach (var (source, csv) in new[] { ("roles", roles), ("users", users) })
+        foreach (var (source, csv) in new[] { ("roles", roles), ("role_tcodes", roleTcodes), ("users", users) })
         {
             var response = await _client.PostAsync($"/api/v1/imports/{source}", new StringContent(csv, Encoding.UTF8, "text/csv"));
             response.EnsureSuccessStatusCode();

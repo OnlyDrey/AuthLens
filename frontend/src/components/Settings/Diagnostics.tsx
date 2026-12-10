@@ -11,9 +11,17 @@ import { useId, useState, type ReactNode } from 'react'
 import { ContentTabs } from '@/components/Shared/Navigation'
 import { DisclosureChevron } from '@/components/Shared/DisclosureChevron'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, BookUser, Database, Download, FileText, FolderOpen, Library, RotateCcw, ShieldCheck, UsersRound, Eye } from 'lucide-react'
+import { Activity, BookUser, Database, Download, FileText, FolderOpen, Library, RotateCcw, ShieldCheck, Tag, Terminal, UsersRound, Eye } from 'lucide-react'
 import { apiRequest } from '@/api/client'
-const SOURCE_ICONS: Record<string, React.ReactNode> = { roles: <Library size={18} aria-hidden="true"/>, users: <UsersRound size={18} aria-hidden="true"/>, employees: <BookUser size={18} aria-hidden="true"/>, sod: <ShieldCheck size={18} aria-hidden="true"/> }
+import type { CSVSource } from '@/api/sources'
+const SOURCE_ICONS: Record<string, React.ReactNode> = {
+  roles: <Library size={18} aria-hidden="true"/>,
+  role_suffixes: <Tag size={18} aria-hidden="true"/>,
+  role_tcodes: <Terminal size={18} aria-hidden="true"/>,
+  users: <UsersRound size={18} aria-hidden="true"/>,
+  employees: <BookUser size={18} aria-hidden="true"/>,
+  sod: <ShieldCheck size={18} aria-hidden="true"/>,
+}
 interface DataSource {
   last_checked?: string|null
   mode?: string
@@ -76,7 +84,7 @@ export function Diagnostics({
 }: {
   /** Configuration export, import and reset, owned by Settings (it holds the saved configuration). */
   recovery?: ReactNode
-  onSource?: (source: 'roles' | 'users' | 'employees' | 'sod') => void
+  onSource?: (source: CSVSource) => void
   onEmployeeFeatures?: () => void
   onEmployeeSettings?: () => void
 }) {
@@ -242,7 +250,7 @@ export function Diagnostics({
 }
 
 /** One source card (BUG-07): full-width title, dedicated status row (Enabled + Loaded together), aligned essentials and actions. */
-function SourceHealthCard({ source, onDetail, onSource }: { source: SourceEvidence; onDetail: () => void; onSource?: (source: 'roles' | 'users' | 'employees' | 'sod') => void }) {
+function SourceHealthCard({ source, onDetail, onSource }: { source: SourceEvidence; onDetail: () => void; onSource?: (source: CSVSource) => void }) {
   const [open, setOpen] = useState(false), id = useId()
   return (
     <section className="settings-card source-health-card" aria-label={source.name}>
@@ -258,7 +266,7 @@ function SourceHealthCard({ source, onDetail, onSource }: { source: SourceEviden
       <SourceEssentials source={source} hideStatus />
       <div className="source-health-actions">
         <Button aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><DisclosureChevron open={open} />Technical details</Button>
-        <Button onClick={() => onSource?.(source.id as 'roles' | 'users' | 'employees' | 'sod')}><Eye size={16} aria-hidden="true"/>Review source</Button>
+        <Button onClick={() => onSource?.(source.id as CSVSource)}><Eye size={16} aria-hidden="true"/>Review source</Button>
       </div>
       {open && <div id={id} className="source-health-technical space-y-2">
         <SourceTechnicalFacts source={source}/>

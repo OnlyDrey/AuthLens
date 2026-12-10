@@ -19,6 +19,7 @@ public sealed class PackageRow
     public bool Exportable { get; set; }
     public List<string> Messages { get; set; } = [];
     public RoleMatch? Catalogue { get; set; }
+    public List<string> AvailableSuffixes { get; set; } = [];
     public required string Source { get; init; }
 }
 
@@ -98,9 +99,17 @@ public static partial class AccessPackage
     /// a wildcard match alone is a Pattern match and an unsupported name Needs attention. Release roles always keep their exact name.</summary>
     /// <param name="catalogue">agr_name to description, in catalogue order.</param>
     public static List<PackageRow> Preview(string? defaultSuffix, IEnumerable<PackageItem> items, IReadOnlyDictionary<string, string> catalogue,
-        IReadOnlySet<string> releaseRoles, IEnumerable<string> assignedRoles)
+        IReadOnlySet<string> releaseRoles, IEnumerable<string> assignedRoles,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? roleBaseSuffixes = null,
+        IReadOnlySet<string>? exactRoleBases = null)
     {
         var known = NamingEvidence(catalogue.Keys);
+        if (roleBaseSuffixes is not null)
+        {
+            foreach (var list in roleBaseSuffixes.Values)
+                foreach (var s in list)
+                    if (s.Length > 0 && !known.ContainsKey(s)) known[s] = MinStems;
+        }
         var explicitNames = catalogue.Keys.Where(n => !n.Contains('*')).Select(RoleNames.Normalize).Concat(assignedRoles.Select(RoleNames.Normalize)).ToHashSet(StringComparer.Ordinal);
         var matcher = new RoleMatcher(catalogue.Keys);
         var fallback = NormalizeSuffix(defaultSuffix);
@@ -137,19 +146,28 @@ public static partial class AccessPackage
                 continue;
             }
             var over = NormalizeSuffix(item.Suffix);
-            var eligible = SuffixKind(item.Role, known) is not null;
+            var itemKey = RoleNames.Normalize(item.Role);
+            var available = roleBaseSuffixes is not null && roleBaseSuffixes.TryGetValue(itemKey, out var baseList) ? baseList : [];
+            var hasExplicitSuffixVariants = available.Count > 0;
+            var isExplicitExact = !hasExplicitSuffixVariants && exactRoleBases is not null && exactRoleBases.Contains(itemKey);
+            var suffixKind = isExplicitExact ? null : SuffixKind(item.Role, known);
+            var eligible = hasExplicitSuffixVariants || suffixKind is not null;
             var suffix = eligible ? (over.Length > 0 ? over : fallback) : "";
             var row = new PackageRow
             {
                 Role = item.Role, Description = catalogue.GetValueOrDefault(item.Role, ""), Suffix = suffix,
                 SuffixSource = eligible ? (over.Length > 0 ? "override" : fallback.Length > 0 ? "default" : "none") : "none",
-                SuffixEligible = eligible, SuffixNote = eligible ? null : ExactNote, Source = "catalogue",
+                SuffixEligible = eligible, SuffixNote = eligible ? null : ExactNote, AvailableSuffixes = [.. available], Source = "catalogue",
             };
             rows.Add(row);
             if (!catalogue.ContainsKey(item.Role)) { (row.Status, row.Messages) = ("unknown_role", ["Not in the imported catalogue; re-import or remove it."]); continue; }
             if (eligible && suffix.Length == 0) { (row.Status, row.Messages) = ("needs_suffix", ["Needs suffix: set a package default suffix or a suffix for this role."]); continue; }
             if ((eligible ? SuffixError(suffix) : null) is { } suffixProblem) { (row.Status, row.Validation, row.Messages) = ("invalid", "invalid", [suffixProblem]); continue; }
-            var (name, _, message) = Propose(item.Role, suffix, known);
+            var (name, _, message) = isExplicitExact
+                ? (itemKey, "exact", (string?)null)
+                : hasExplicitSuffixVariants && suffixKind is null
+                    ? (itemKey.EndsWith(':') ? itemKey + suffix : $"{itemKey}:{suffix}", "template", (string?)null)
+                    : Propose(item.Role, suffix, known);
             if (name is null) { (row.Status, row.Messages) = ("ambiguous", [message!]); continue; }
             if (NameError(name) is { } nameProblem) { (row.Status, row.Validation, row.Messages) = ("invalid", "invalid", [nameProblem]); continue; }
             var match = matcher.Match(name);

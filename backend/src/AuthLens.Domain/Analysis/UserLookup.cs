@@ -30,6 +30,7 @@ public static class UserLookup
             var key = RoleNames.Normalize(role);
             var pattern = new RoleMatcher([role]);
             return state.Assignments.Where(a => RoleNames.Normalize(a.RoleName) == key
+                || (!string.IsNullOrEmpty(a.RoleBase) && RoleNames.Normalize(a.RoleBase) == key)
                 || (a.CatalogueRoles.Any(n => RoleNames.Normalize(n) == key) && a.Resolved)
                 || pattern.Match(a.RoleName).Resolved);
         }

@@ -59,7 +59,8 @@ public static class V1AccessPackage
     private static JsonObject Row(PackageRow r) => new()
     {
         ["role"] = r.Role, ["description"] = r.Description, ["suffix"] = r.Suffix, ["suffix_source"] = r.SuffixSource, ["suffix_eligible"] = r.SuffixEligible,
-        ["suffix_note"] = r.SuffixNote, ["name"] = r.Name, ["status"] = r.Status, ["validation"] = r.Validation, ["exportable"] = r.Exportable,
+        ["suffix_note"] = r.SuffixNote, ["available_suffixes"] = new JsonArray([.. r.AvailableSuffixes.Select(s => (JsonNode?)s)]),
+        ["name"] = r.Name, ["status"] = r.Status, ["validation"] = r.Validation, ["exportable"] = r.Exportable,
         ["messages"] = new JsonArray([.. r.Messages.Select(m => (JsonNode?)m)]),
         ["catalogue"] = r.Catalogue is null ? null : new JsonObject { ["status"] = r.Catalogue.Status, ["candidates"] = new JsonArray([.. r.Catalogue.Candidates.Select(c => (JsonNode?)c)]) },
         ["source"] = r.Source,
@@ -98,10 +99,25 @@ public static class V1AccessPackage
         var catalogue = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var r in state.Catalogue.Ordered) catalogue[r.AgrName] = r.Text ?? "";
         var release = items.Any(i => i.Source == "release")
-            ? state.Users.Assignments.Where(a => a.Scope == "release").Select(a => RoleNames.Normalize(a.RoleName)).ToHashSet(StringComparer.Ordinal)
+            ? state.Users.Assignments.Where(a => a.Scope == "release").Select(a => RoleNames.Normalize(a.RoleName))
+                .Concat(state.RoleSuffixes.Entries.Where(e => RoleNames.Scope(e.RoleName) == "release").Select(e => RoleNames.Normalize(e.RoleName)))
+                .ToHashSet(StringComparer.Ordinal)
             : [];
         var explicitRoles = state.Users.Assignments.Select(a => a.RoleName).Concat(state.RoleSuffixes.Entries.Select(e => e.RoleName));
-        return (AccessPackage.Preview(fallback, items, catalogue, release, explicitRoles), null);
+        Dictionary<string, IReadOnlyList<string>>? roleBaseSuffixes = null;
+        HashSet<string>? exactRoleBases = null;
+        if (state.RoleSuffixes.Loaded)
+        {
+            roleBaseSuffixes = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+            exactRoleBases = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (baseKey, entries) in state.RoleSuffixes.ByNormalizedBase)
+            {
+                var variants = entries.Select(e => RoleNames.Normalize(e.RoleSuffix)).Where(s => s.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                if (variants.Count > 0) roleBaseSuffixes[baseKey] = variants;
+                else exactRoleBases.Add(baseKey);
+            }
+        }
+        return (AccessPackage.Preview(fallback, items, catalogue, release, explicitRoles, roleBaseSuffixes, exactRoleBases), null);
     }
 }
 

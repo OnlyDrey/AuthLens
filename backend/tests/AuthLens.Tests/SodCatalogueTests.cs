@@ -110,7 +110,7 @@ public sealed class SodCatalogueTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, (await Post("/api/sod/catalogue-activities/NOPE", new { expected_revision = 3, metadata = new { } })).StatusCode);
 
         // A new SoD source without X900: its definition and annotation stay visible as historical; the edit survives a restart.
-        await Import("RISK;CRITICITY;TYPE;TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT\nF019;High;S;Pay and close;AP01;FI06;ACTVT1;AP01;F110;Payment run\nF019;High;S;Pay and close;AP01;FI06;ACTVT2;FI06;OB52;Periods\n");
+        await Import("RISK;CRITICITY;RISK_TYPE;RISK_TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT\nF019;High;S;Pay and close;AP01;FI06;ACTVT1;AP01;F110;Payment run\nF019;High;S;Pay and close;AP01;FI06;ACTVT2;FI06;OB52;Periods\n");
         await _app.StopAsync();
         await _app.DisposeAsync();
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

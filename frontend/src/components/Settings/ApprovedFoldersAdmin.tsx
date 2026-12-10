@@ -22,6 +22,7 @@ import {
 } from '@/api/hostFiles'
 import { ApiError } from '@/api/client'
 import { Button } from '@/components/Shared/Button'
+import type { CSVSource } from '@/api/sources'
 import { Checkbox, FormField, Input } from '@/components/Shared/Controls'
 import { Dialog } from '@/components/Shared/Dialog'
 import { InfoTip } from '@/components/Shared/InfoTip'
@@ -45,7 +46,7 @@ export function ApprovedFoldersAdmin({
   onSelectSource,
 }: {
   canAdmin: boolean
-  onSelectSource?: (source: 'roles' | 'users' | 'employees' | 'sod') => void
+  onSelectSource?: (source: CSVSource) => void
 }) {
   const qc = useQueryClient()
   const rootsQuery = useQuery({
@@ -290,7 +291,7 @@ export function ApprovedFoldersAdmin({
                               className="fg-chip fg-chip-interactive"
                               title={dep.path}
                               onClick={() =>
-                                onSelectSource?.(dep.source as 'roles' | 'users' | 'employees' | 'sod')
+                                onSelectSource?.(dep.source as CSVSource)
                               }
                             >
                               {dep.name}

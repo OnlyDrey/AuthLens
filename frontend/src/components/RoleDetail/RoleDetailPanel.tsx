@@ -147,6 +147,31 @@ export function RoleDetailPanel({ roleName, onClose, onUsers, onTcodeUsers, pare
                     </div>
                   </div>
 
+                  {role.suffix_variants && role.suffix_variants.length > 0 && (
+                    <details className="text-xs border rounded-xl p-3">
+                      <summary className="cursor-pointer font-semibold">
+                        SAP suffix variants ({role.suffix_variants.length})
+                      </summary>
+                      <p className="mt-1 text-[var(--muted)]">
+                        Existing SAP role names for this composite role base from Role Suffixes (sap_role_suffix.csv).
+                      </p>
+                      <ConfigurableTable className="w-full text-left mt-2">
+                        <thead><tr><th>Suffix</th><th>SAP role name</th><th>Description</th></tr></thead>
+                        <tbody>
+                          {role.suffix_variants.slice(0, 200).map((variant) => (
+                            <tr key={variant.role_name}>
+                              <td className="p-1 font-mono font-semibold">{variant.role_suffix || 'Exact'}</td>
+                              <td className="p-1 break-all"><RoleIdentifier value={variant.role_name} /></td>
+                              <td className="p-1">{variant.role_text || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </ConfigurableTable>
+                      {role.suffix_variants.length > 200 && (
+                        <p className="mt-1">Showing 200 of {role.suffix_variants.length} suffix variants.</p>
+                      )}
+                    </details>
+                  )}
                   <details className="text-xs border rounded-xl p-3">
                     <summary className="cursor-pointer font-semibold">Relationships &amp; analysis provenance</summary>
                     <p className="mt-2">SAP areas use explicit CSV evidence.{role.module_ambiguous ? ' Conflicting SAP areas; shown as Unclassified.' : ''}</p>

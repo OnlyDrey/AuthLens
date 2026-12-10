@@ -174,6 +174,7 @@ ZM:MM:M:S4_EXAMPLE_CHILD:,ZCUSTOM_TCODE,NULL
 - Limits: 128 MiB input, one million logical rows, 100,000 distinct SAP users, and 512 characters per identifier.
 - Existing SQLite databases or restored backups containing pre-2.1.0 stored records (`AGR_NAME`, `TEXT`, `TYPE`, inline `TCODE`) retain safe read fallback until re-imported with the v2.1.0 extracts.
 - Data Health (`GET /api/data-health`) reports post-refresh validation checks including row counts, the share of `sap_user_role.ROLE_NAME` entries missing from `sap_role_suffix.csv`, and `sap_role_catalog.EFFECTIVE_ROLE` entries without rows in `sap_role_tcode.csv`.
+- When `sap_role_suffix.csv` is loaded, Access Package (`GET /api/roles/naming`, `POST /api/roles/package/preview`) uses it as the authoritative source for organizational suffixes per `ROLE_BASE` (`available_suffixes`), preserves trailing-colon roles that have only empty `ROLE_SUFFIX` rows as exact names, and Role Details (`GET /api/roles/{agr_name}`) resolves both `ROLE_BASE` and assigned full `ROLE_NAME` entries while listing known SAP suffix variants.
 
 ## Employee Directory
 

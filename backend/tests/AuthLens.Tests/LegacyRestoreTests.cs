@@ -52,9 +52,9 @@ public sealed class LegacyRestoreTests : IAsyncLifetime
         return new JsonObject { ["migrations"] = new JsonArray([.. Strings("SELECT MigrationId FROM __EFMigrationsHistory ORDER BY 1").Select(m => (JsonNode)m)]), ["tables"] = tables };
     }
 
-    private const string Catalogue = "FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT\n" +
-        "FI,DEMO:FI,Synthetic finance viewer,DEMO:SHARED,Synthetic shared role,DEMO_DISPLAY,Synthetic display\n" +
-        "MM,DEMO:MM,Synthetic purchasing viewer,DEMO:MM:READ,Synthetic purchasing read,DEMO_PURCHASE,Synthetic purchase\n";
+    private const string Catalogue = "FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n" +
+        "FI,DEMO:FI,Synthetic finance viewer,DEMO:SHARED,Synthetic shared role,,DEMO:SHARED\n" +
+        "MM,DEMO:MM,Synthetic purchasing viewer,DEMO:MM:READ,Synthetic purchasing read,,DEMO:MM:READ\n";
 
     private static async Task<int> Revision(HttpClient client) => (int)JsonNode.Parse(await client.GetStringAsync("/api/configuration"))!["settings"]!["revision"]!;
 
