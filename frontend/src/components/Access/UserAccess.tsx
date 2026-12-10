@@ -19,6 +19,7 @@ import { UserComparison, type ComparisonContext } from './UserComparison'
 import { SavedFilters } from '@/components/Shared/SavedFilters'
 import { UsersNavigation } from './UsersNavigation'
 import { AccountStatus } from '@/components/Shared/AccountStatus'
+import { InfoTip } from '@/components/Shared/InfoTip'
 import { useApplicationData } from '@/state/ApplicationData'
 import { useAuthentication } from '@/components/Auth/Authentication'
 import { AssignmentDateFilters, VALID_TO_PRESET_LABELS, emptyDates, dateParams, datesActive, type AssignmentDates } from '@/components/Shared/AssignmentDateFilters'
@@ -538,7 +539,10 @@ export function UserDetails({
           {user.account_total > 1 && <details className="settings-advanced"><summary>User validity and account evidence · {user.account_total} source records</summary>
             <p className="text-sm text-[var(--muted)]">Distinct source records are retained below; a summary does not override conflicting validity or lock evidence.</p>
             <TableRegion className="access-table"><ConfigurableTable aria-label="Account source observations"><thead><tr><th data-column-key="User group">SAP user group</th><th>User validity</th><th>Account status</th><th>Lock status</th><th>User type</th></tr></thead><tbody>
-              {user.accounts.map((a, i) => <tr key={i}><td>{a.user_group || 'Unknown'}</td><td>{dates(a.valid_from, a.valid_to)}</td><td><AccountStatus value={a.status}/></td><td><LockStatus value={a.locked == null ? 'Unknown' : a.locked ? 'Locked' : 'Unlocked'}/></td><td>{a.user_type || 'Unknown'}</td></tr>)}
+              {user.accounts.map((a, i) => {
+                const rawLock = typeof a.user_lock_raw === 'string' && a.user_lock_raw.trim().length > 0 ? a.user_lock_raw.trim() : null
+                return <tr key={i}><td>{a.user_group || 'Unknown'}</td><td>{dates(a.valid_from, a.valid_to)}</td><td><AccountStatus value={a.status}/></td><td><span className="inline-flex items-center gap-1.5"><LockStatus value={a.locked == null ? 'Unknown' : a.locked ? 'Locked' : 'Unlocked'}/>{rawLock !== null && <InfoTip label="SAP raw lock value">SAP raw lock value (<code>USER_LOCK_RAW</code>): <strong>{rawLock}</strong>.</InfoTip>}</span></td><td>{a.user_type || 'Unknown'}</td></tr>
+              })}
             </tbody></ConfigurableTable></TableRegion>
             <Pagination offset={accountOffset} total={user.account_total} onChange={setAccountOffset} label="Account evidence pages"/>
           </details>}

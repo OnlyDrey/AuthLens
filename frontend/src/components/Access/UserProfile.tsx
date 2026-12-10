@@ -5,8 +5,10 @@ import {
 } from '@/components/Shared/AccountStatus'
 import { UserRound, ShieldCheck, Building2 } from 'lucide-react'
 import type { UserDetail } from '@/api/access'
+import { InfoTip } from '@/components/Shared/InfoTip'
 import { SAPUserLink } from '@/components/Shared/SAPUserLink'
 import { formatDate } from '@/lib/dateFormat'
+import { formatRawLockSummary } from '@/lib/lockMetadata'
 import { FunctionalGroupPanel } from './FunctionalGroupPanel'
 import { UserReviewProgress } from './UserReviewProgress'
 import { useEmployeeMatch, ManagerSummary, DirectoryMatchDetails, ReturnToPreviousUser } from './EmployeeEnrichment'
@@ -17,6 +19,7 @@ export function UserProfile({ user }: { user: UserDetail }) {
     .map((n) => n.join(' ').trim())
     .filter(Boolean)
     .join(' / ')
+  const rawLockSummary = formatRawLockSummary(user.accounts)
   return (
     <div className="user-profile-layout">
       <section className="user-profile" aria-label="User profile">
@@ -89,7 +92,14 @@ export function UserProfile({ user }: { user: UserDetail }) {
             <div>
               <dt>Lock status</dt>
               <dd>
-                <AccountStatus value={user.lock_status} kind="lock" />
+                <span className="inline-flex items-center gap-1.5">
+                  <AccountStatus value={user.lock_status} kind="lock" />
+                  {rawLockSummary !== null && (
+                    <InfoTip label="SAP raw lock value">
+                      SAP raw lock value (<code>USER_LOCK_RAW</code>): <strong>{rawLockSummary}</strong>. Normalized lock status is shown alongside the original SAP value.
+                    </InfoTip>
+                  )}
+                </span>
               </dd>
             </div>
             <div>
