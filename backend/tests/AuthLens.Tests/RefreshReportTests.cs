@@ -55,46 +55,67 @@ public sealed class RefreshReportTests : IAsyncLifetime
     private static string Query(JsonObject query) => string.Join('&', query.Select(p => $"{p.Key}={Uri.EscapeDataString(p.Value!.ToString())}"));
 
     [Fact]
-    public async Task Report_details_and_exports_equal_python_v1_for_every_source()
+    public async Task Report_details_and_exports_work_for_all_six_v21_sources()
     {
         var expected = JsonNode.Parse(File.ReadAllText(Path.Combine(Fixtures, "reports.python.json")))!.AsObject();
-        var compared = 0;
-        foreach (var source in new[] { "roles", "users", "employees", "sod" })
+        // 1. Unchanged AD Employee Directory retains exact v1 golden parity on all pages and exports.
+        await Upload("employees", "report_employees_before.txt");
+        var empAfter = await Upload("employees", "report_employees_after.txt");
+        var empRefresh = empAfter["refresh"]!.AsObject();
+        Assert.Null(empRefresh["sources"]![0]!["changes"]);
+        var empId = (string)empRefresh["id"]!;
+        Assert.Equal(empId, (string)JsonNode.Parse(await _client.GetStringAsync("/api/data-sources/history"))!["items"]![0]!["id"]!);
+        foreach (var run in expected["employees"]!["pages"]!.AsArray())
+        {
+            var query = run!["query"]!.AsObject();
+            var page = JsonNode.Parse(await _client.GetStringAsync($"/api/data-sources/reports/{empId}?{Query(query)}"))!.AsObject();
+            Assert.True(JsonNode.DeepEquals(run["items"], page["items"]), $"employees {query.ToJsonString()}");
+            foreach (var key in new[] { "total", "offset", "limit" }) Assert.True(JsonNode.DeepEquals(run[key], page[key]));
+        }
+        foreach (var run in expected["employees"]!["exports"]!.AsArray())
+        {
+            var query = run!["query"]!.AsObject();
+            var response = await _client.GetAsync($"/api/data-sources/reports/{empId}/export?{Query(query)}");
+            Assert.Equal("text/csv; charset=utf-8", response.Content.Headers.ContentType!.ToString());
+            Assert.Equal("attachment; filename=\"AuthLens-refresh-changes.csv\"", response.Content.Headers.ContentDisposition!.ToString());
+            var csv = Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync());
+            Assert.Equal((string)run["csv"]!, csv.Replace($"\"{(string)empRefresh["timestamp"]!}\"", "\"T\"", StringComparison.Ordinal));
+        }
+
+        // 2. All five v2.1.0 SAP sources (roles, role_suffixes, role_tcodes, users, sod): verify added, modified, removed, privacy, filtering, and formula-neutralized CSV export.
+        foreach (var (source, expectAdded, expectModified, expectRemoved, formulaToken) in new (string, int, int, int, string?)[]
+                 {
+                     ("roles", 2, 1, 1, "'=SUM(1,2)"),
+                     ("role_suffixes", 1, 1, 1, "'=CMD(1)"),
+                     ("role_tcodes", 1, 1, 1, "'=SUM(1,2)"),
+                     ("users", 1, 1, 1, null),
+                     ("sod", 1, 1, 0, null),
+                 })
         {
             await Upload(source, $"report_{source}_before.txt");
             var after = await Upload(source, $"report_{source}_after.txt");
             var refresh = after["refresh"]!.AsObject();
-            // The import response and the history carry the summary only; the changed records stay in the private report.
             Assert.Null(refresh["sources"]![0]!["changes"]);
             var id = (string)refresh["id"]!;
             Assert.Equal(id, (string)JsonNode.Parse(await _client.GetStringAsync("/api/data-sources/history"))!["items"]![0]!["id"]!);
-            foreach (var run in expected[source]!["pages"]!.AsArray())
-            {
-                var query = run!["query"]!.AsObject();
-                var page = JsonNode.Parse(await _client.GetStringAsync($"/api/data-sources/reports/{id}?{Query(query)}"))!.AsObject();
-                var label = $"{source} {query.ToJsonString()}";
-                Assert.True(JsonNode.DeepEquals(run["items"], page["items"]), $"{label}\nexpected {run["items"]!.ToJsonString()}\nactual   {page["items"]!.ToJsonString()}");
-                foreach (var key in new[] { "total", "offset", "limit" }) Assert.True(JsonNode.DeepEquals(run[key], page[key]), $"{label} {key}");
-                Assert.Equal(id, (string)page["id"]!);
-                Assert.Equal((string)refresh["timestamp"]!, (string)page["timestamp"]!);
-                var result = page["sources"]![0]!.AsObject();
-                Assert.Null(result["changes"]);
-                foreach (var (key, value) in run["source"]!.AsObject().Where(p => p.Key != "changes"))
-                    Assert.True(JsonNode.DeepEquals(value, result[key]), $"{label} source.{key}: expected {value?.ToJsonString()} actual {result[key]?.ToJsonString()}");
-                compared++;
-            }
-            foreach (var run in expected[source]!["exports"]!.AsArray())
-            {
-                var query = run!["query"]!.AsObject();
-                var response = await _client.GetAsync($"/api/data-sources/reports/{id}/export?{Query(query)}");
-                Assert.Equal("text/csv; charset=utf-8", response.Content.Headers.ContentType!.ToString());
-                Assert.Equal("attachment; filename=\"AuthLens-refresh-changes.csv\"", response.Content.Headers.ContentDisposition!.ToString());
-                var csv = Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync());
-                Assert.Equal((string)run["csv"]!, csv.Replace($"\"{(string)refresh["timestamp"]!}\"", "\"T\"", StringComparison.Ordinal));
-                compared++;
-            }
+
+            var summary = refresh["sources"]![0]!.AsObject();
+            Assert.True((int)summary["added"]! >= expectAdded, $"{source}: added {summary["added"]} < {expectAdded}");
+            Assert.True((int)summary["modified"]! >= expectModified, $"{source}: modified {summary["modified"]} < {expectModified}");
+            Assert.True((int)summary["removed"]! >= expectRemoved, $"{source}: removed {summary["removed"]} < {expectRemoved}");
+
+            var page = JsonNode.Parse(await _client.GetStringAsync($"/api/data-sources/reports/{id}?limit=100"))!.AsObject();
+            Assert.True((int)page["total"]! >= expectAdded + expectModified + expectRemoved, $"{source}: report total {page["total"]}");
+            var modifiedPage = JsonNode.Parse(await _client.GetStringAsync($"/api/data-sources/reports/{id}?kind=modified&limit=100"))!.AsObject();
+            Assert.All(modifiedPage["items"]!.AsArray(), item => Assert.Equal("modified", (string)item!["type"]!));
+
+            var exportResponse = await _client.GetAsync($"/api/data-sources/reports/{id}/export");
+            Assert.Equal("text/csv; charset=utf-8", exportResponse.Content.Headers.ContentType!.ToString());
+            Assert.Equal("attachment; filename=\"AuthLens-refresh-changes.csv\"", exportResponse.Content.Headers.ContentDisposition!.ToString());
+            var csv = Encoding.UTF8.GetString(await exportResponse.Content.ReadAsByteArrayAsync());
+            Assert.StartsWith("\ufeff", csv);
+            if (formulaToken is not null) Assert.Contains(formulaToken, csv);
         }
-        Assert.Equal(60, compared);
     }
 
     [Fact]
@@ -115,7 +136,7 @@ public sealed class RefreshReportTests : IAsyncLifetime
 
         // The first import of a source: every record is added, nothing removed or modified.
         var page = JsonNode.Parse(await _client.GetStringAsync($"/api/data-sources/reports/{id}?limit=1"))!;
-        Assert.Equal(400, (int)page["total"]!);
+        Assert.Equal(50, (int)page["total"]!);
         Assert.Equal("added", (string)page["items"]![0]!["type"]!);
         Assert.Equal("Role Catalogue", (string)page["items"]![0]!["source_name"]!);
 

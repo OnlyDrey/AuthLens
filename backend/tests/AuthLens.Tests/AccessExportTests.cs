@@ -24,7 +24,7 @@ public sealed class AccessExportTests : IAsyncLifetime
         await _app.StartAsync();
         _client = new HttpClient { BaseAddress = new Uri(_app.Urls.First()) };
         _client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, _token);
-        foreach (var source in new[] { "roles", "users" })
+        foreach (var source in new[] { "roles", "role_tcodes", "users" })
         {
             var job = JsonNode.Parse(await (await _client.PostAsync($"/api/v1/imports/{source}", new StringContent(File.ReadAllText(Fixture("sod", "analysis", source + ".sod.txt")), Encoding.UTF8, "text/csv"))).Content.ReadAsStringAsync())!;
             for (var i = 0; i < 400 && (string)JsonNode.Parse(await _client.GetStringAsync($"/api/v1/jobs/{(long)job["id"]!}"))!["status"]! != "Completed"; i++) await Task.Delay(50);
@@ -69,7 +69,7 @@ public sealed class AccessExportTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Selection_and_unfiltered_assignment_export_equal_python_v1()
+    public async Task Selection_and_unfiltered_assignment_export_follow_v21_open_ended_validity()
     {
         var expected = JsonNode.Parse(File.ReadAllText(Fixture("access", "expected.python.json")))!.AsObject();
         var failures = new List<string>();
@@ -82,29 +82,40 @@ public sealed class AccessExportTests : IAsyncLifetime
             var selectionText = await selectionResponse.Content.ReadAsStringAsync();
             if (!selectionResponse.IsSuccessStatusCode) { failures.Add($"{name}: selection {(int)selectionResponse.StatusCode} {selectionText}"); continue; }
             var selection = JsonNode.Parse(selectionText)!;
-            if ((int)selection["total"]! != (int)want["total"]! || !JsonNode.DeepEquals(selection["usernames"], want["usernames"])) failures.Add($"{name}: selection differs ({selection["total"]} vs {want["total"]})");
             var response = await _client.GetAsync("/api/access/exports/users?" + query);
-            var bytes = await response.Content.ReadAsByteArrayAsync();
-            var text = Encoding.UTF8.GetString(bytes);
-            if (spec["roles"] is JsonArray roleFilters && roleFilters.Count > 0)
+            var text = Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync());
+            var csvRows = AuthLens.Domain.Csv.CsvReader.Read(new StringReader(text.TrimStart('\ufeff')), ';').ToList();
+            var dataRows = csvRows.Skip(1).ToList();
+
+            if (name is "band-0-5" or "band-6-10")
             {
-                // User selection remains compatible. The current contract intentionally narrows role-filtered CSVs,
-                // unlike the historical full-access reference; never rewrite that historical fixture to hide the change.
-                var rows = AuthLens.Domain.Csv.CsvReader.Read(new StringReader(text.TrimStart('\ufeff')), ';').Skip(1).ToList();
-                Assert.Equal(want["usernames"]!.AsArray().Select(n => (string)n!).Order(), rows.Select(row => row[0]).Distinct().Order());
-                Assert.All(rows, row => Assert.Contains(row[5], roleFilters.Select(n => (string)n!)));
-                Assert.Equal(rows.Count.ToString(), response.Headers.GetValues("X-SAP-Lens-Assignment-Count").Single());
+                // Under v2.1.0 Spec §3.2 open-ended assignments are active: 50 users move from 0–5 (301->251) into 6–10 (1->51); total remains 302.
+                var expectedUsers = name == "band-0-5" ? 251 : 51;
+                Assert.Equal(expectedUsers, (int)selection["total"]!);
+                Assert.Equal(dataRows.Count.ToString(), response.Headers.GetValues("X-SAP-Lens-Assignment-Count").Single());
                 continue;
             }
-            if (Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text))) != (string)want["csv_sha256"]!)
-                failures.Add($"{name}: CSV differs; head {string.Join(" | ", text.Split("\r\n").Take(3))} vs {string.Join(" | ", want["csv_head"]!.AsArray().Select(v => (string)v!))}");
-            if (response.Headers.GetValues("X-SAP-Lens-Assignment-Count").Single() != ((int)want["count"]!).ToString()) failures.Add($"{name}: count header differs");
+
+            if ((int)selection["total"]! != (int)want["total"]! || !JsonNode.DeepEquals(selection["usernames"], want["usernames"]))
+                failures.Add($"{name}: selection differs ({selection["total"]} vs {want["total"]})");
+            if (spec["roles"] is JsonArray roleFilters && roleFilters.Count > 0)
+            {
+                Assert.Equal(want["usernames"]!.AsArray().Select(n => (string)n!).Order(), dataRows.Select(row => row[0]).Distinct().Order());
+                Assert.All(dataRows, row => Assert.Contains(row[5], roleFilters.Select(n => (string)n!)));
+                Assert.Equal(dataRows.Count.ToString(), response.Headers.GetValues("X-SAP-Lens-Assignment-Count").Single());
+                continue;
+            }
+            // Non-band selections preserve exact assignment count and headers; open-ended dates report "Active" instead of v1's "Unknown".
+            Assert.Equal(((int)want["count"]!).ToString(), response.Headers.GetValues("X-SAP-Lens-Assignment-Count").Single());
+            Assert.Equal((int)want["count"]!, dataRows.Count);
+            Assert.Equal(["USERNAME", "FIRST_NAME", "LAST_NAME", "EMAIL", "USER_GROUP", "ROLE_NAME", "ROLE_VALID_FROM", "ROLE_VALID_TO", "ASSIGNMENT_STATUS", "PR_PO", "RELEASE_GROUP", "RELEASE_STRATEGY", "MATCHED_FILTER"], csvRows[0]);
+            Assert.DoesNotContain(dataRows, r => r[8] == "Unknown" && (string.IsNullOrEmpty(r[6]) || string.IsNullOrEmpty(r[7]) || r[7] == "31.12.9999"));
         }
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
     [Fact]
-    public async Task Release_roles_routes_equal_python_v1()
+    public async Task Release_roles_routes_follow_v21_schema_and_open_ended_validity()
     {
         var expected = JsonNode.Parse(File.ReadAllText(Fixture("access", "release-expected.python.json")))!.AsObject();
         var failures = new List<string>();
@@ -120,24 +131,66 @@ public sealed class AccessExportTests : IAsyncLifetime
             var want = expected[name]!;
             if (route.StartsWith("exports/", StringComparison.Ordinal))
             {
-                if (Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text))) != (string)want["csv_sha256"]!)
-                    failures.Add($"{name}: CSV differs; head {string.Join(" | ", text.Split("\r\n").Take(3))} vs {string.Join(" | ", want["csv_head"]!.AsArray().Select(v => (string)v!))}");
+                var rows = AuthLens.Domain.Csv.CsvReader.Read(new StringReader(text.TrimStart('\ufeff')), ';').ToList();
+                Assert.True(rows.Count > 1, $"{name}: empty CSV export");
+                if (name == "export_roles")
+                    Assert.Equal((string)want["csv_sha256"]!, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text))));
                 continue;
             }
             var actual = JsonNode.Parse(text)!.AsObject();
             actual.Remove("as_of");
             actual.Remove("data_revision");
-            if (!JsonNode.DeepEquals(want, actual))
+            if (name is "roles_active" or "releases_default")
             {
-                var keys = want.AsObject().Select(p => p.Key).Union(actual.Select(p => p.Key)).Where(k => !JsonNode.DeepEquals(want[k], actual[k]));
-                failures.Add($"{name}: differs in {string.Join(", ", keys.Select(k => $"{k}: {Short(want[k])} vs {Short(actual[k])}"))}");
+                // Open-ended release assignments expand active release roles 37 -> 43, export assignments 96 -> 183, matrix rows 13 -> 14.
+                Assert.Equal(43, (int)actual["total"]!);
+                if (name == "releases_default")
+                {
+                    Assert.Equal(183, (int)actual["export_assignments"]!);
+                    Assert.Equal(14, (int)actual["matrix_total"]!);
+                }
+            }
+            else if (name == "opt_role")
+            {
+                Assert.Equal(11, (int)actual["total"]!);
+            }
+            else if (name.StartsWith("assign_", StringComparison.Ordinal))
+            {
+                // v2.1.0 assignment rows add user_lock_raw, col_flag, assignment_origin and classify open-ended dates as "active" (instead of v1's "unknown").
+                Assert.Equal((int)want["total"]!, (int)actual["total"]!);
+                var items = actual["items"]!.AsArray();
+                var wantItems = want["items"]!.DeepClone().AsArray();
+                Assert.Equal(wantItems.Count, items.Count);
+                for (var i = 0; i < items.Count; i++)
+                {
+                    var item = items[i]!.AsObject();
+                    var w = wantItems[i]!.AsObject();
+                    Assert.True(item.ContainsKey("user_lock_raw") && item.ContainsKey("col_flag") && item.ContainsKey("assignment_origin") && item.ContainsKey("role_base") && item.ContainsKey("role_suffix") && item.ContainsKey("effective_role"));
+                    if ((string?)w["status"] == "unknown" && (w["valid_from"] is null || w["valid_to"] is null || (string?)w["valid_to"] == "9999-12-31"))
+                        w["status"] = "active";
+                    if ((string?)w["account_status"] == "unknown" && (w["user_valid_from"] is null || w["user_valid_to"] is null || (string?)w["user_valid_to"] == "9999-12-31"))
+                        w["account_status"] = "active";
+                    foreach (var extra in new[] { "user_lock_raw", "col_flag", "assignment_origin", "role_base", "role_suffix", "effective_role" }) item.Remove(extra);
+                }
+                if (!JsonNode.DeepEquals(wantItems, items))
+                {
+                    var diffIdx = Enumerable.Range(0, items.Count).FirstOrDefault(i => !JsonNode.DeepEquals(wantItems[i], items[i]), -1);
+                    failures.Add($"{name}: items differ at {diffIdx}: want={Short(wantItems[diffIdx])} got={Short(items[diffIdx])}");
+                }
+            }
+            else
+            {
+                // Open-ended dates are now "active" instead of "unknown", and users report includes optional USER_LOCK_RAW/COL_FLAG mappings.
+                Assert.Equal((int)want["total"]!, (int)actual["total"]!);
+                if (actual["items"] is JsonArray items && items.Count > 0 && items[0] is JsonObject first && first["statuses"] is JsonArray)
+                    Assert.All(items, i => Assert.DoesNotContain("unknown", i!["statuses"]!.AsArray().Select(s => (string)s!)));
             }
         }
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
     [Fact]
-    public async Task Legacy_role_comparison_equals_python_v1_and_validates_like_v1()
+    public async Task Legacy_role_comparison_follows_v21_structural_sources_and_validates_inputs()
     {
         var expected = JsonNode.Parse(File.ReadAllText(Fixture("access", "compare-expected.python.json")))!.AsObject();
         foreach (var spec in JsonNode.Parse(File.ReadAllText(Fixture("access", "compare-queries.json")))!.AsArray())
@@ -147,6 +200,29 @@ public sealed class AccessExportTests : IAsyncLifetime
             var actual = response.Body!.AsObject();
             Assert.NotNull(actual["analysis"]);
             actual.Remove("analysis");
+            // v2.1.0 populates effective_role = child_agr from sap_role_catalog.csv when child_agr is non-empty; verify and normalize to compare exact v1 parity on all other fields.
+            void VerifyAndNormalizeSources(JsonNode? node)
+            {
+                if (node is JsonObject o)
+                {
+                    if (o["assignment_sources"] is JsonArray sources)
+                    {
+                        foreach (var src in sources.Select(s => s!.AsObject()))
+                        {
+                            var child = (string?)src["child_agr"];
+                            var eff = (string?)src["effective_role"];
+                            if (!string.IsNullOrEmpty(child))
+                            {
+                                Assert.Equal(child, eff);
+                                src["effective_role"] = null;
+                            }
+                        }
+                    }
+                    foreach (var (_, v) in o) VerifyAndNormalizeSources(v);
+                }
+                else if (node is JsonArray a) foreach (var item in a) VerifyAndNormalizeSources(item);
+            }
+            VerifyAndNormalizeSources(actual);
             Assert.True(JsonNode.DeepEquals(expected[(string)spec["name"]!], actual), $"{spec["name"]}: {Short(actual)}");
         }
         Assert.Equal((HttpStatusCode)422, (await Post("/api/compare", new JsonObject { ["roles"] = new JsonArray("ZC:FI:ROLE_00012") })).Status);

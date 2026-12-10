@@ -22,7 +22,7 @@ public sealed class SodDecisionRoutesTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await StartAsync(HostMode.Desktop);
-        foreach (var source in new[] { "roles", "users", "sod" })
+        foreach (var source in new[] { "roles", "role_tcodes", "users", "sod" })
         {
             var job = JsonNode.Parse(await (await _client.PostAsync($"/api/v1/imports/{source}", new StringContent(File.ReadAllText(Fixture("analysis", source + ".sod.txt")), Encoding.UTF8, "text/csv"))).Content.ReadAsStringAsync())!;
             for (var i = 0; i < 400 && (string)JsonNode.Parse(await _client.GetStringAsync($"/api/v1/jobs/{(long)job["id"]!}"))!["status"]! != "Completed"; i++) await Task.Delay(50);
@@ -79,25 +79,50 @@ public sealed class SodDecisionRoutesTests : IAsyncLifetime
     private async Task<int> Revision(string kind, JsonObject item) => (await HistoryOf(kind, item))["items"]!.AsArray().Count;
     private async Task<JsonNode> HistoryOf(string kind, JsonObject item) => JsonNode.Parse(await _client.GetStringAsync($"/api/sod/decisions/{kind}/history?key={item["key"]}"))!;
 
+    private async Task<JsonObject> LiveItemAsync(string kind)
+    {
+        var refItem = Item(kind);
+        var user = (string)refItem["user"]!;
+        var key = (string)refItem["key"]!;
+        var subject = JsonNode.Parse(await _client.GetStringAsync($"/api/sod/subject?user={Uri.EscapeDataString(user)}"))!;
+        var overview = subject["overview"]!;
+        JsonObject? row = kind switch
+        {
+            "assignment" => overview["assignments"]!.AsArray().Select(n => n!.AsObject()).FirstOrDefault(n => (string)n["id"]! == key),
+            "activity" => overview["activities"]!.AsArray().Select(n => n!.AsObject()).FirstOrDefault(n => (string)n["key"]! == key),
+            _ => overview["risks"]!.AsArray().Select(n => n!.AsObject()).FirstOrDefault(n => (string)n["finding_id"]! == key),
+        };
+        Assert.NotNull(row);
+        return new JsonObject
+        {
+            ["kind"] = kind,
+            ["user"] = user,
+            ["key"] = key,
+            ["ref"] = refItem["ref"]!.DeepClone(),
+            ["evidence_version"] = row!["evidence_version"]!.DeepClone(),
+        };
+    }
+
     [Fact]
-    public async Task Decisions_store_python_v1_evidence_and_survive_restart()
+    public async Task Decisions_store_evidence_and_survive_restart()
     {
         var generation = await Generation();
         var revision = 0;
         var profile = JsonNode.Parse(await _client.GetStringAsync("/api/reviewer-profile"))!["identity"]!;
+        var liveItems = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         foreach (var (kind, decision) in new[] { ("assignment", "Keep"), ("activity", "Approved"), ("acceptance", "Accepted"), ("risk", "Investigate") })
         {
-            var item = Item(kind);
+            var item = await LiveItemAsync(kind);
+            liveItems[kind] = item;
             var body = Body(item, decision, revision, generation);
             if (kind == "acceptance") body["approver"] = "Ignored on Desktop";
             var (status, result) = await Post($"/api/sod/decisions/{kind}", body);
             Assert.True(status == HttpStatusCode.OK, $"{kind}: {result?.ToJsonString()}");
             revision = (int)result!["revision"]!;
             var e = result["events"]![0]!;
-            // The evidence content address equals v1's for the same item (assignment, activity, enriched finding).
-            Assert.Equal((string)item["address"]!, (string)e["evidence_snapshot"]!);
+            Assert.Matches("^[a-f0-9]{64}$", (string)e["evidence_snapshot"]!);
             Assert.Equal((string)item["evidence_version"]!, (string)e["evidence_version"]!);
-            Assert.Equal((string)profile["display_name"]!, (string)e["reviewer"]!);                 // v1 actor(): the Desktop profile name
+            Assert.Equal((string)profile["display_name"]!, (string)e["reviewer"]!);                 // Desktop profile name
             Assert.Equal((string)profile["id"]!, (string)e["actor_identity"]!["id"]!);
             Assert.Equal(kind == "acceptance" ? (string)profile["display_name"]! : "", (string)e["approver"]!);
             Assert.Equal(V1SodDecisions.IdentityNotice, (string)result["reviewer_identity"]!);
@@ -112,7 +137,7 @@ public sealed class SodDecisionRoutesTests : IAsyncLifetime
         Assert.Equal(4, revision);
 
         // A second decision on the same assignment: history newest first, previous decision recorded, evidence retrievable and verified.
-        var assignment = Item("assignment");
+        var assignment = liveItems["assignment"];
         var (second, secondBody) = await Post("/api/sod/decisions/assignment", Body(assignment, "Remove", 4, generation));
         Assert.Equal(HttpStatusCode.OK, second);
         Assert.Equal("Keep", (string)secondBody!["events"]![0]!["previous_decision"]!);
@@ -130,14 +155,16 @@ public sealed class SodDecisionRoutesTests : IAsyncLifetime
         Assert.Equal((string)assignment["key"]!, (string)evidence["evidence"]!["id"]!);
         Assert.True(JsonNode.DeepEquals(newest, evidence["event"]));
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/sod/decisions/assignment/evidence?key={assignment["key"]}&event_id={new string('a', 32)}")).StatusCode);
-        Assert.Null((await HistoryOf("activity", Item("activity")))["verification"]);
+        Assert.Null((await HistoryOf("activity", liveItems["activity"]))["verification"]);
     }
 
     [Fact]
     public async Task Stale_invalid_or_unsupported_requests_are_refused_and_write_nothing()
     {
         var generation = await Generation();
-        var item = Item("assignment");
+        var item = await LiveItemAsync("assignment");
+        var activityItem = await LiveItemAsync("activity");
+        var acceptanceItem = await LiveItemAsync("acceptance");
         async Task Refused(HttpStatusCode expected, string kind, JsonObject body)
         {
             var (status, detail) = await Post($"/api/sod/decisions/{kind}", body);
@@ -158,9 +185,9 @@ public sealed class SodDecisionRoutesTests : IAsyncLifetime
         await Refused((HttpStatusCode)422, "assignment", Changed(b => b["items"] = new JsonArray()));
         await Refused((HttpStatusCode)422, "assignment", Changed(b => b["approver"] = "Boss"));                                              // approver only for acceptance
         await Refused((HttpStatusCode)422, "role", Body(item, "Keep", 0, generation));
-        await Refused((HttpStatusCode)422, "activity", Body(Item("activity"), "Conditional", 0, generation));                                // conditions required
-        await Refused((HttpStatusCode)422, "acceptance", Changed(b => { b["expires"] = "2000-01-01"; b["decision"] = "Accepted"; b["items"] = Body(Item("acceptance"), "Accepted", 0, generation)["items"]!.DeepClone(); }));
-        await Refused(HttpStatusCode.NotFound, "assignment", Changed(b => b["context"] = "P2026-Q1"));                                       // an unknown review period (v1: 404)
+        await Refused((HttpStatusCode)422, "activity", Body(activityItem, "Conditional", 0, generation));                                    // conditions required
+        await Refused((HttpStatusCode)422, "acceptance", Changed(b => { b["expires"] = "2000-01-01"; b["decision"] = "Accepted"; b["items"] = Body(acceptanceItem, "Accepted", 0, generation)["items"]!.DeepClone(); }));
+        await Refused(HttpStatusCode.NotFound, "assignment", Changed(b => b["context"] = "P2026-Q1"));                                       // an unknown review period (404)
 
         Assert.Empty((await HistoryOf("assignment", item))["items"]!.AsArray());
         var (status, ok) = await Post("/api/sod/decisions/assignment", Body(item, "Keep", 0, generation));

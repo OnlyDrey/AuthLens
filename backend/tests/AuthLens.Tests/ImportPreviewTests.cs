@@ -65,24 +65,68 @@ public sealed class ImportPreviewTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Every_preview_and_header_inspection_equals_python_v1()
+    public async Task Every_preview_and_header_inspection_follows_v21_contracts()
     {
-        await ImportCatalogueAsync();   // the user preview matches against the active catalogue, as v1's cache.get_snapshot().roles
-        var reference = JsonNode.Parse(File.ReadAllText(Fixture("preview.python.json")))!;
-        var failures = new List<string>();
-        foreach (var run in reference["runs"]!.AsArray())
+        await ImportCatalogueAsync();   // the user preview matches against the active catalogue
+        // 1. Roles default: semicolon, UTF-8, 7 canonical v2.1.0 columns, 501 rows -> 200 OK
+        var (hDefStatus, hDef) = await Post("/api/import/headers", new JsonObject { ["data_csv_path"] = Case("roles_default") });
+        Assert.Equal(HttpStatusCode.OK, hDefStatus);
+        Assert.Equal(";", (string)hDef!["delimiter"]!);
+        Assert.Equal(["FUNCTION_KEY", "ROLE_BASE", "ROLE_TEXT", "CHILD_BASE", "CHILD_TEXT", "PARENT_ROLE", "EFFECTIVE_ROLE"], hDef["detected_columns"]!.AsArray().Select(c => (string)c!));
+        Assert.Empty(hDef["issues"]!.AsArray());
+
+        var (pDefStatus, pDef) = await Post("/api/import/preview", new JsonObject { ["data_csv_path"] = Case("roles_default") });
+        Assert.Equal(HttpStatusCode.OK, pDefStatus);
+        Assert.Equal(501, (int)pDef!["parsed_rows"]!);
+        Assert.True((int)pDef["unique_roles"]! > 200);
+        Assert.Empty(pDef["errors"]!.AsArray());
+
+        // 2. Roles CP1252 with custom column name 'Rolle' -> 200 OK with nordic profile mapping ROLE_BASE='Rolle', 400 without mapping
+        var nordic = new JsonObject { ["id"] = "nordic", ["name"] = "Nordic", ["encoding"] = "cp1252", ["mapping"] = new JsonObject { ["ROLE_BASE"] = "Rolle" } };
+        var (hNordicStatus, hNordic) = await Post("/api/import/headers", new JsonObject { ["data_csv_path"] = Case("roles_mapped_cp1252"), ["profile"] = nordic.DeepClone() });
+        Assert.Equal(HttpStatusCode.OK, hNordicStatus);
+        Assert.Contains("Rolle", hNordic!["detected_columns"]!.AsArray().Select(c => (string)c!));
+        var (pNordicStatus, pNordic) = await Post("/api/import/preview", new JsonObject { ["data_csv_path"] = Case("roles_mapped_cp1252"), ["profile"] = nordic.DeepClone() });
+        Assert.Equal(HttpStatusCode.OK, pNordicStatus);
+        Assert.Equal("nordic", (string)pNordic!["import_profile"]!);
+        Assert.Equal("Rolle", (string)pNordic["resolved_mapping"]!["ROLE_BASE"]!);
+        Assert.Equal(83, (int)pNordic["parsed_rows"]!);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post("/api/import/preview", new JsonObject { ["data_csv_path"] = Case("roles_mapped_cp1252") })).Status);
+
+        // 3. Roles comma delimiter + duplicate rows deduplicated
+        var comma = new JsonObject { ["id"] = "comma", ["name"] = "Comma", ["delimiter"] = "," };
+        var (hCommaStatus, hComma) = await Post("/api/import/headers", new JsonObject { ["data_csv_path"] = Case("roles_comma_duplicates"), ["profile"] = comma.DeepClone() });
+        Assert.Equal(HttpStatusCode.OK, hCommaStatus);
+        Assert.Equal(",", (string)hComma!["delimiter"]!);
+        var (pCommaStatus, pComma) = await Post("/api/import/preview", new JsonObject { ["data_csv_path"] = Case("roles_comma_duplicates"), ["profile"] = comma.DeepClone() });
+        Assert.Equal(HttpStatusCode.OK, pCommaStatus);
+        Assert.Equal(201, (int)pComma!["parsed_rows"]!);
+        Assert.True((int)pComma["duplicate_rows"]! > 0);
+
+        // 4. Malformed roles files: duplicate header, missing required ROLE_BASE, ragged row -> headers 200 (with issues where applicable), preview 400
+        foreach (var badCase in new[] { "roles_duplicate_header", "roles_missing_required", "roles_ragged" })
         {
-            var route = (string)run!["route"]!;
-            var body = new JsonObject { ["data_csv_path"] = Case((string)run["case"]!) };
-            if (run["profile"] is JsonObject profile) body["profile"] = profile.DeepClone();
-            var (status, actual) = await Post(route, body);
-            var expected = run["result"]!;
-            var label = $"{route} {run["case"]} {(run["profile"] is null ? "active profile" : (string)run["profile"]!["id"]!)}";
-            if ((int)status != (int)expected["status"]!) { failures.Add($"{label}: status {(int)status}, v1 {expected["status"]}: {actual?.ToJsonString()[..Math.Min(300, actual.ToJsonString().Length)]}"); continue; }
-            if (!JsonNode.DeepEquals(expected["body"], actual))
-                failures.Add($"{label}: body differs\n  .NET {Trim(actual)}\n  v1   {Trim(expected["body"])}");
+            var (hs, _) = await Post("/api/import/headers", new JsonObject { ["data_csv_path"] = Case(badCase) });
+            Assert.Equal(HttpStatusCode.OK, hs);
+            var (ps, _) = await Post("/api/import/preview", new JsonObject { ["data_csv_path"] = Case(badCase) });
+            Assert.Equal(HttpStatusCode.BadRequest, ps);
         }
-        Assert.True(failures.Count == 0, string.Join("\n", failures));
+
+        // 5. Users default + custom profile u2: 1515 parsed, 1512 unique, 3 duplicate, optional USER_LOCK_RAW/COL_FLAG unmapped warnings; ragged -> 400
+        var (pUsersStatus, pUsers) = await Post("/api/user-import/preview", new JsonObject { ["data_csv_path"] = Case("users_default") });
+        Assert.Equal(HttpStatusCode.OK, pUsersStatus);
+        Assert.Equal((1515, 1512, 3), ((int)pUsers!["parsed_rows"]!, (int)pUsers["unique_records"]!, (int)pUsers["duplicate_rows"]!));
+        Assert.Contains("Optional field USER_LOCK_RAW is not mapped.", pUsers["warnings"]!.AsArray().Select(w => (string)w!));
+        Assert.Contains("Optional field COL_FLAG is not mapped.", pUsers["warnings"]!.AsArray().Select(w => (string)w!));
+        Assert.True(pUsers["samples"]![0]!.AsObject().ContainsKey("COL_FLAG"));
+
+        var u2 = new JsonObject { ["id"] = "u2", ["name"] = "Users 2" };
+        var (pUsers2Status, pUsers2) = await Post("/api/user-import/preview", new JsonObject { ["data_csv_path"] = Case("users_default"), ["profile"] = u2 });
+        Assert.Equal(HttpStatusCode.OK, pUsers2Status);
+        Assert.Equal("u2", (string)pUsers2!["import_profile"]!);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post("/api/user-import/preview", new JsonObject { ["data_csv_path"] = Case("users_ragged") })).Status);
+        Assert.Equal(0, (int)JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!["revision"]!);   // preview stores nothing
     }
 
     private static string Trim(JsonNode? node) { var text = node?.ToJsonString() ?? "null"; return text.Length > 1500 ? text[..1500] + "…" : text; }

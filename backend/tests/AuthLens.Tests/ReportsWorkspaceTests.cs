@@ -46,7 +46,7 @@ public sealed class ReportsWorkspaceTests : IAsyncLifetime
 
     private async Task SeedAllAsync()
     {
-        foreach (var source in new[] { "roles", "users", "sod" })
+        foreach (var source in new[] { "roles", "role_tcodes", "users", "sod" })
         {
             var csv = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sod", "analysis", source + ".sod.txt"));
             var resp = await _client.PostAsync($"/api/v1/imports/{source}", new StringContent(csv, Encoding.UTF8, "text/csv"));
@@ -449,7 +449,7 @@ public sealed class ReportsWorkspaceTests : IAsyncLifetime
             await pre.StartAsync();
             using var seedClient = new HttpClient { BaseAddress = new Uri(pre.Urls.First()) };
             seedClient.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, tok);
-            foreach (var source in new[] { "roles", "users", "sod" })
+            foreach (var source in new[] { "roles", "role_tcodes", "users", "sod" })
             {
                 var csv = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sod", "analysis", source + ".sod.txt"));
                 var resp = await seedClient.PostAsync($"/api/v1/imports/{source}", new StringContent(csv, Encoding.UTF8, "text/csv"));

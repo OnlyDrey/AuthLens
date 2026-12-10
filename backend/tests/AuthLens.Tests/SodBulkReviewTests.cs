@@ -25,7 +25,7 @@ public sealed class SodBulkReviewTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await StartAsync(HostMode.Desktop);
-        foreach (var source in new[] { "roles", "users", "sod" })
+        foreach (var source in new[] { "roles", "role_tcodes", "users", "sod" })
         {
             var job = JsonNode.Parse(await (await _client.PostAsync($"/api/v1/imports/{source}", new StringContent(File.ReadAllText(Fixture("analysis", source + ".sod.txt")), Encoding.UTF8, "text/csv"))).Content.ReadAsStringAsync())!;
             for (var i = 0; i < 400 && (string)JsonNode.Parse(await _client.GetStringAsync($"/api/v1/jobs/{(long)job["id"]!}"))!["status"]! != "Completed"; i++) await Task.Delay(50);

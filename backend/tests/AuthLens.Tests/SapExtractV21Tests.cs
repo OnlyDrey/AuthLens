@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
 using AuthLens.Api;
 using AuthLens.Application;
 using AuthLens.Domain.Catalogue;
@@ -299,6 +300,270 @@ public sealed class SapExtractV21Tests
             var reportId = (string)history["items"]![0]!["id"]!;
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/data-sources/reports/{reportId}?source=role_suffixes")).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/data-sources/reports/{reportId}?source=role_tcodes")).StatusCode);
+        }
+        finally
+        {
+            await app.DisposeAsync();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch (IOException) { }
+            try { Directory.Delete(sourceDir, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task Assignment_origin_filters_deduplicates_tcodes_and_evaluates_sod_and_period_compare_independently()
+    {
+        var usersWithMixedOrigin = """
+            USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,ROLE_VALID_FROM,ROLE_VALID_TO,USER_LOCKED,USER_TYPE,USER_LOCK_RAW,COL_FLAG
+            USER_BOTH,ZC:MM:S4_EXAMPLE_ROLE___:AAA,GROUP-A,Both,Origins,both@example.com,2025-01-01,9999-12-31,2026-01-01,9999-12-31,N,A,0,
+            USER_BOTH,ZC:MM:S4_EXAMPLE_ROLE___:AAA,GROUP-A,Both,Origins,both@example.com,2025-01-01,9999-12-31,2026-01-01,9999-12-31,N,A,0,X
+            USER_BOTH,ZO:MM:S4_RELEASE_PO___:AAA,GROUP-A,Both,Origins,both@example.com,2025-01-01,9999-12-31,,9999-12-31,N,A,0,x
+            USER_INH,ZC:MM:S4_EXAMPLE_ROLE___:AAA,GROUP-A,Inherited,Only,inh@example.com,2025-01-01,9999-12-31,,9999-12-31,N,A,0,X
+            USER_INH,ZO:MM:S4_RELEASE_PO___:AAA,GROUP-A,Inherited,Only,inh@example.com,2025-01-01,9999-12-31,,9999-12-31,N,A,0,X
+            USER_DIR,ZC:MM:S4_EXAMPLE_ROLE___:AAA,GROUP-A,Direct,Only,dir@example.com,2025-01-01,9999-12-31,,9999-12-31,N,A,0,
+            USER_DIR,ZO:MM:S4_RELEASE_PO___:AAA,GROUP-A,Direct,Only,dir@example.com,2025-01-01,9999-12-31,,9999-12-31,N,A,0,
+            """;
+
+        var root = Directory.CreateTempSubdirectory("authlens-v21-origin-").FullName;
+        var token = HostSettings.NewToken();
+        var app = AuthLensHost.Build(new HostSettings { DataDirectory = Path.Combine(root, "data"), Port = 0, AccessToken = token, JsonConsoleLogging = false, Mode = HostMode.Desktop });
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+            client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, token);
+            async Task ImportCsvAsync(string source, string csv)
+            {
+                var job = JsonNode.Parse(await (await client.PostAsync($"/api/v1/imports/{source}", new StringContent(csv, Encoding.UTF8, "text/csv"))).Content.ReadAsStringAsync())!;
+                for (var i = 0; i < 400 && (string)JsonNode.Parse(await client.GetStringAsync($"/api/v1/jobs/{(long)job["id"]!}"))!["status"]! != "Completed"; i++) await Task.Delay(50);
+            }
+            async Task<(HttpStatusCode Status, JsonNode? Body)> PostJsonAsync(string path, JsonNode body)
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
+                req.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+                var resp = await client.SendAsync(req);
+                var txt = await resp.Content.ReadAsStringAsync();
+                return (resp.StatusCode, txt.Length == 0 ? null : JsonNode.Parse(txt));
+            }
+
+            await ImportCsvAsync("roles", SampleRoleCatalog);
+            await ImportCsvAsync("role_suffixes", SampleRoleSuffix);
+            await ImportCsvAsync("role_tcodes", SampleRoleTcodes);
+            await ImportCsvAsync("users", usersWithMixedOrigin);
+            await ImportCsvAsync("sod", SampleSod);
+            var settings = JsonNode.Parse(await client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
+            settings["features"]!["sod"] = true;
+            Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync("/api/configuration", settings)).Status);
+
+            // User Details: USER_BOTH has 1 Direct + 2 Inherited rows (case-insensitive 'x' normalized as inherited).
+            var all = JsonNode.Parse(await client.GetStringAsync("/api/access/users/USER_BOTH?show_expired=true"))!;
+            Assert.Equal(3, (int)all["total"]!);
+            var direct = JsonNode.Parse(await client.GetStringAsync("/api/access/users/USER_BOTH?origin=direct&show_expired=true"))!;
+            Assert.Equal(1, (int)direct["total"]!);
+            Assert.Equal("direct", (string)direct["items"]![0]!["assignment_origin"]!);
+            var inherited = JsonNode.Parse(await client.GetStringAsync("/api/access/users/USER_BOTH?origin=inherited&show_expired=true"))!;
+            Assert.Equal(2, (int)inherited["total"]!);
+            Assert.All(inherited["items"]!.AsArray(), r => Assert.Equal("inherited", (string)r!["assignment_origin"]!));
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.GetAsync("/api/access/users/USER_BOTH?origin=invalid")).StatusCode);
+
+            // Effective user access deduplicates TCodes across duplicate Direct + Inherited rows.
+            var dirList = JsonNode.Parse(await client.GetStringAsync("/api/access/users?search=USER_BOTH"))!;
+            Assert.Equal(1, (int)dirList["total"]!);
+            var snapshot = await app.Services.GetRequiredService<SnapshotService>().GetAsync();
+            Assert.Equal(["ME22N", "ME23N", "ME29N", "ZCUSTOM_TCODE"], snapshot.Users.Users["USER_BOTH"].Assignments.SelectMany(a => a.Tcodes).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+
+            // SoD evaluates effective access identically regardless of COL_FLAG (Direct, Inherited, and Mixed all trigger R002).
+            var sod = JsonNode.Parse(await client.GetStringAsync("/api/sod/analysis?limit=25"))!;
+            var subjects = sod["items"]!.AsArray().Select(i => ((string)i!["subject"]!, (string)i["risk_id"]!)).Order().ToList();
+            Assert.Equal([("USER_BOTH", "R002"), ("USER_DIR", "R002"), ("USER_INH", "R002")], subjects);
+
+            // Period comparison must succeed (HTTP 200) even when USER_BOTH holds duplicate active assignments to the same role.
+            var periodsIndex = JsonNode.Parse(await client.GetStringAsync("/api/sod/periods"))!;
+            var p1 = await PostJsonAsync("/api/sod/periods", new JsonObject { ["name"] = "Origin P1", ["start"] = "2026-01-01", ["end"] = "2026-12-31", ["evaluation_date"] = "2026-08-01", ["expected_revision"] = periodsIndex["revision"]!.DeepClone() });
+            Assert.True(p1.Status == HttpStatusCode.OK, p1.Body?.ToJsonString());
+            var p2 = await PostJsonAsync("/api/sod/periods", new JsonObject { ["name"] = "Origin P2", ["start"] = "2026-01-01", ["end"] = "2026-12-31", ["evaluation_date"] = "2026-08-01", ["expected_revision"] = p1.Body!["revision"]!.DeepClone() });
+            Assert.True(p2.Status == HttpStatusCode.OK, p2.Body?.ToJsonString());
+            var cmp = await client.GetAsync($"/api/sod/periods/compare?left={(string)p1.Body["period"]!["id"]!}&right={(string)p2.Body!["period"]!["id"]!}");
+            Assert.Equal(HttpStatusCode.OK, cmp.StatusCode);
+            var cmpJson = JsonNode.Parse(await cmp.Content.ReadAsStringAsync())!;
+            Assert.Equal(3, (int)cmpJson["summary"]!["Unchanged"]!);
+        }
+        finally
+        {
+            await app.DisposeAsync();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task Cross_source_integrity_handles_multi_child_composites_multi_path_effective_roles_non_composite_fallbacks_and_validity_boundaries()
+    {
+        var catalog = """
+            FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+            MM,ZC:MM:MULTI_COMP:,Multi-child composite,ZD:MM:CHILD_A:,Child A,ZM:MM:SHARED_EFF:,ZM:MM:SHARED_EFF:
+            MM,ZC:MM:MULTI_COMP:,Multi-child composite,ZD:MM:CHILD_B:,Child B,ZM:MM:SHARED_EFF:,ZM:MM:SHARED_EFF:
+            MM,ZC:MM:MULTI_COMP:,Multi-child composite,ZD:MM:CHILD_C:,Child C,,ZS:MM:DIRECT_EFF:
+            """;
+        var suffixes = """
+            ROLE_PREFIX,FUNCTION_KEY,ROLE_BASE,ROLE_SUFFIX,ROLE_NAME,PARENT_ROLE,ROLE_TEXT
+            ZC,MM,ZC:MM:MULTI_COMP:,1000,ZC:MM:MULTI_COMP:1000,,Multi composite 1000
+            ZO,MM,ZO:MM:DERIVED_REL:,1000,ZO:MM:DERIVED_REL:1000,ZM:MM:DERIVED_PARENT:,Derived release role
+            ZS,FI,ZS:FI:STANDALONE,,ZS:FI:STANDALONE,,Standalone non-composite without parent
+            """;
+        var tcodes = """
+            EFFECTIVE_ROLE,TCODE,TTEXT
+            ZM:MM:SHARED_EFF:,ME21N,Create Purchase Order
+            ZS:MM:DIRECT_EFF:,ME21N,Create Purchase Order
+            ZS:MM:DIRECT_EFF:,ME22N,NULL
+            ZM:MM:DERIVED_PARENT:,ME29N,
+            ZS:FI:STANDALONE,FB03,Display Document
+            """;
+        var users = """
+            USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,ROLE_VALID_FROM,ROLE_VALID_TO,USER_LOCKED,USER_TYPE,USER_LOCK_RAW,COL_FLAG
+            U_MULTI,ZC:MM:MULTI_COMP:1000,GRP1,Multi,Path,m@example.com,2025-01-01,9999-12-31,,,N,A,0,
+            U_MULTI,ZO:MM:DERIVED_REL:1000,GRP1,Multi,Path,m@example.com,2025-01-01,9999-12-31,1899-12-31,9999-12-31,N,A,0,X
+            U_MULTI,ZS:FI:STANDALONE,GRP1,Multi,Path,m@example.com,2025-01-01,9999-12-31,0000-00-00,,N,A,0,
+            U_DATES,ZS:FI:STANDALONE,GRP1,Date,Edge,d@example.com,2025-01-01,9999-12-31,2020-01-01,2020-12-31,N,A,0,
+            U_DATES,ZO:MM:DERIVED_REL:1000,GRP1,Date,Edge,d@example.com,2025-01-01,9999-12-31,2099-01-01,2099-12-31,N,A,0,
+            """;
+        var sodWithDup = """
+            RISK,CRITICITY,RISK_TYPE,RISK_TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT
+            R900,C,S,Duplicate risk test,A1,A2,ACTVT1,A1,ME22N,NULL
+            R900,C,S,Duplicate risk test,A1,A2,ACTVT1,A1,ME22N,NULL
+            R900,C,S,Duplicate risk test,A1,A2,ACTVT2,A2,ME29N,
+            """;
+
+        await using var env = await CoreEnv.StartAsync();
+        await env.RunImportAsync(Sources.Roles, catalog);
+        await env.RunImportAsync(Sources.RoleSuffixes, suffixes);
+        await env.RunImportAsync(Sources.RoleTcodes, tcodes);
+        await env.RunImportAsync(Sources.Users, users);
+        var sodImport = await env.RunImportAsync(Sources.Sod, sodWithDup);
+
+        var snapshot = await env.Snapshots.GetAsync();
+        // Multi-path composite: ME21N appears through 3 paths (CHILD_A, CHILD_B via SHARED_EFF, and CHILD_C via DIRECT_EFF) but deduplicates cleanly to 2 unique TCodes (ME21N, ME22N).
+        var comp = snapshot.Catalogue.Roles["ZC:MM:MULTI_COMP:"];
+        Assert.Equal(3, comp.SingleRoles.Count);
+        Assert.Equal(2, comp.TcodeCount);
+        Assert.Null(comp.SingleRoles.SelectMany(s => s.Tcodes).Single(t => t.Code == "ME22N").Text);
+
+        // Non-composite via PARENT_ROLE (ZO:MM:DERIVED_REL:1000 -> ME29N) and non-composite fallback via ROLE_NAME (ZS:FI:STANDALONE -> FB03).
+        var uMulti = snapshot.Users.Users["U_MULTI"];
+        Assert.Equal(["FB03", "ME21N", "ME22N", "ME29N"], uMulti.Assignments.SelectMany(a => a.Tcodes).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+        var today = new DateOnly(2026, 8, 1);
+        Assert.All(uMulti.Assignments, a => Assert.Equal("active", SapDates.IntervalStatus(a.ValidFrom, a.ValidTo, today)));
+
+        // Expired and future bounds stay exact; malformed 'not-a-date' fails validation cleanly without applying data.
+        Assert.Throws<DomainValidationException>(() => SapDates.Parse("not-a-date"));
+        var uDates = snapshot.Users.Users["U_DATES"];
+        Assert.Equal("expired", SapDates.IntervalStatus(uDates.Assignments[0].ValidFrom, uDates.Assignments[0].ValidTo, today));
+        Assert.Equal("future", SapDates.IntervalStatus(uDates.Assignments[1].ValidFrom, uDates.Assignments[1].ValidTo, today));
+
+        // Duplicate identical SoD row deduplicated cleanly (3 input rows -> 2 canonical rows); NULL/empty TTEXT normalized to "" (never "NULL").
+        Assert.NotNull(snapshot.Sod);
+        Assert.Equal(2, sodImport.Records);
+        Assert.Equal(2, snapshot.Sod!.Records.Count);
+        var sodRes = SodAnalyzer.Analyze(snapshot.Catalogue, snapshot.Users, snapshot.Sod, today, validity: "active");
+        var finding = Assert.Single(sodRes.Users);
+        Assert.Equal(("U_MULTI", "R900"), (finding.Subject, finding.RiskId));
+        var findingJson = SodGovernance.FindingJson(finding);
+        var allEvidenceTtexts = findingJson["evidence"]!.AsObject().SelectMany(kv => kv.Value!.AsArray()).Select(p => (string?)p!["ttext"]).ToList();
+        Assert.DoesNotContain("NULL", allEvidenceTtexts);
+    }
+
+    [Fact]
+    public async Task Multi_source_refresh_is_idempotent_retains_previous_data_on_failure_and_preserves_review_decisions()
+    {
+        var root = Directory.CreateTempSubdirectory("authlens-v21-refresh-").FullName;
+        var sourceDir = Directory.CreateTempSubdirectory("authlens-v21-rsrc-").FullName;
+        var token = HostSettings.NewToken();
+        var app = AuthLensHost.Build(new HostSettings
+        {
+            DataDirectory = Path.Combine(root, "data"),
+            SourceRoots = [sourceDir],
+            Port = 0,
+            AccessToken = token,
+            JsonConsoleLogging = false,
+            Mode = HostMode.Desktop,
+        });
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+            client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, token);
+            async Task<(HttpStatusCode Status, JsonNode? Body)> PostJsonAsync(string path, JsonNode body)
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
+                req.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+                var resp = await client.SendAsync(req);
+                var txt = await resp.Content.ReadAsStringAsync();
+                return (resp.StatusCode, txt.Length == 0 ? null : JsonNode.Parse(txt));
+            }
+            async Task ActivateAsync(string source, string fileName, string csv)
+            {
+                var file = Path.Combine(sourceDir, fileName);
+                await File.WriteAllTextAsync(file, csv, new UTF8Encoding(false));
+                var rev = (int)JsonNode.Parse(await client.GetStringAsync("/api/configuration"))!["settings"]!["revision"]!;
+                var resp = await client.PostAsJsonAsync($"/api/data-sources/{source}/select", new { path = file, revision = rev, mode = "dynamic" });
+                Assert.True(resp.StatusCode == HttpStatusCode.OK, await resp.Content.ReadAsStringAsync());
+            }
+
+            await ActivateAsync("roles", "sap_role_catalog.csv", SampleRoleCatalog);
+            await ActivateAsync("role_suffixes", "sap_role_suffix.csv", SampleRoleSuffix);
+            await ActivateAsync("role_tcodes", "sap_role_tcode.csv", SampleRoleTcodes);
+            await ActivateAsync("users", "sap_user_role.csv", SampleUsers);
+            await ActivateAsync("sod", "sap_sod_risk_tcode.csv", SampleSod);
+            var settings = JsonNode.Parse(await client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
+            settings["features"]!["sod"] = true;
+            Assert.Equal(HttpStatusCode.OK, (await PostJsonAsync("/api/configuration", settings)).Status);
+
+            // Record an assignment decision on USER01 before refresh.
+            var subject = JsonNode.Parse(await client.GetStringAsync("/api/sod/subject?user=USER01"))!;
+            var row = subject["overview"]!["assignments"]!.AsArray().First(a => (string)a!["role"]! == "ZO:MM:S4_RELEASE_PO___:AAA")!;
+            var decided = await PostJsonAsync("/api/sod/decisions/assignment", new JsonObject
+            {
+                ["expected_revision"] = subject["revision"]!.DeepClone(),
+                ["expected_generation"] = subject["generation"]!.DeepClone(),
+                ["decision"] = "Keep",
+                ["justification"] = "Refresh safety test",
+                ["items"] = new JsonArray(new JsonObject { ["key"] = row["id"]!.DeepClone(), ["user"] = "USER01", ["ref"] = row["role"]!.DeepClone(), ["evidence_version"] = row["evidence_version"]!.DeepClone() }),
+            });
+            Assert.True(decided.Status == HttpStatusCode.OK, decided.Body?.ToJsonString());
+
+            // 1. Idempotent refresh with unchanged files: all 5 SAP sources report unchanged via fast_path.
+            var r1 = await PostJsonAsync("/api/refresh", new JsonObject());
+            Assert.Equal(HttpStatusCode.OK, r1.Status);
+            Assert.Equal("unchanged", (string)r1.Body!["refresh"]!["status"]!);
+            Assert.Equal(5, (int)r1.Body["refresh"]!["unchanged"]!);
+            Assert.Equal(0, (int)r1.Body["refresh"]!["updated"]!);
+
+            // 2. Corrupt role_tcodes (conflicting duplicate key): partial failure retains active data and review decision.
+            var brokenTcodes = SampleRoleTcodes + "\nZM:MM:S4_RELEASE_PO___:,ME29N,Conflicting duplicate description\n";
+            await File.WriteAllTextAsync(Path.Combine(sourceDir, "sap_role_tcode.csv"), brokenTcodes, new UTF8Encoding(false));
+            var r2 = await PostJsonAsync("/api/refresh", new JsonObject());
+            Assert.Equal(HttpStatusCode.OK, r2.Status);
+            Assert.Equal("partial", (string)r2.Body!["refresh"]!["status"]!);
+            var failedSrc = r2.Body["refresh"]!["sources"]!.AsArray().Single(s => (string)s!["source"]! == "role_tcodes")!;
+            Assert.Equal("failed", (string)failedSrc["status"]!);
+            Assert.True((bool)failedSrc["previous_preserved"]!);
+
+            // Previous T-codes and recorded Keep decision remain completely intact.
+            var afterFailSubject = JsonNode.Parse(await client.GetStringAsync("/api/sod/subject?user=USER01"))!;
+            var preserved = afterFailSubject["overview"]!["assignments"]!.AsArray().Single(a => (string)a!["id"]! == (string)row["id"]!)!;
+            Assert.Equal("Keep", (string)preserved["decision"]!);
+
+            // 3. Restore role_tcodes and add a new user to users: only users updates (1 updated, 4 unchanged), existing decision preserved.
+            await File.WriteAllTextAsync(Path.Combine(sourceDir, "sap_role_tcode.csv"), SampleRoleTcodes, new UTF8Encoding(false));
+            var expandedUsers = SampleUsers + "\nUSER03,ZC:BC:S4_EXAMPLE_ADMIN__:,GROUP-A,Third,User,user03@example.com,2025-01-01,9999-12-31,2026-01-01,9999-12-31,N,A,0,\n";
+            await File.WriteAllTextAsync(Path.Combine(sourceDir, "sap_user_role.csv"), expandedUsers, new UTF8Encoding(false));
+            var r3 = await PostJsonAsync("/api/refresh", new JsonObject());
+            Assert.Equal(HttpStatusCode.OK, r3.Status);
+            Assert.Equal("changed", (string)r3.Body!["refresh"]!["status"]!);
+            Assert.Equal((1, 4, 0), ((int)r3.Body["refresh"]!["updated"]!, (int)r3.Body["refresh"]!["unchanged"]!, (int)r3.Body["refresh"]!["failed"]!));
+            var afterUpdateSubject = JsonNode.Parse(await client.GetStringAsync("/api/sod/subject?user=USER01"))!;
+            var stillKept = afterUpdateSubject["overview"]!["assignments"]!.AsArray().Single(a => (string)a!["id"]! == (string)row["id"]!)!;
+            Assert.Equal("Keep", (string)stillKept["decision"]!);
         }
         finally
         {

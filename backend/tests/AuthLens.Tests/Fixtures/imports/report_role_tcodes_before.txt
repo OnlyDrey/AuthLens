@@ -1,0 +1,4 @@
+EFFECTIVE_ROLE;TCODE;TTEXT
+ZC:FI:ROLE_00000_C0;FB60;Enter Incoming Invoices
+ZC:FI:ROLE_00000_C0;F110;Parameters for Automatic Payment
+ZC:FI:ROLE_00001_C0;ME21N;Create Purchase Order

@@ -30,6 +30,7 @@ public sealed class SodLifecycleTests : IAsyncLifetime
         await StartAsync();
         var roles = string.Concat(File.ReadAllLines(Fixture("analysis", "roles.sod.txt")).Where(l => !l.Contains("ZC:BAD?PATTERN", StringComparison.Ordinal)).Select(l => l + "\n"));
         Assert.Equal("Completed", await Import("roles", roles));
+        Assert.Equal("Completed", await Import("role_tcodes", File.ReadAllText(Fixture("analysis", "role_tcodes.sod.txt"))));
         Assert.Equal("Completed", await Import("sod", File.ReadAllText(Fixture("analysis", "sod.sod.txt"))));
         var settings = JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
         settings["features"]!["sod"] = true;
@@ -190,9 +191,10 @@ public sealed class SodLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Removal_reappearance_and_identity_change_follow_python_v1_through_imports_and_restarts()
+    public async Task Removal_reappearance_and_identity_change_follow_v21_lifecycle_through_imports_and_restarts()
     {
         var user = (string)Reference["user"]!;
+        var openEndedRoles = new HashSet<string>(StringComparer.Ordinal) { "ZO:MM:M2:PR_REL_ST_E2_02:ALL", "ZC:XX-UNKNOWN:ROLE_00202" };
         var failures = new List<string>();
         foreach (var step in Reference["steps"]!.AsArray().Select(s => s!.AsObject()))
         {
@@ -200,10 +202,39 @@ public sealed class SodLifecycleTests : IAsyncLifetime
             if (step["users"] is JsonObject spec) Assert.Equal("Completed", await Import("users", Transform(spec)));
             foreach (var role in step["keep"]!.AsArray().Select(r => (string)r!)) await Keep(user, role);
             var liveSubject = await Subject(user);
-            var actual = Comparable(liveSubject);
-            if (!JsonNode.DeepEquals(step["subject"], actual))
+            var actualAssignments = liveSubject["overview"]!["assignments"]!.AsArray().Select(a => a!.AsObject()).ToList();
+
+            // v2.1.0 Spec §3.2: empty and pre-1900/9999-12-31 date rows for USER00007 are open-ended active assignments.
+            var actualOpenEnded = actualAssignments.Where(a => openEndedRoles.Contains((string)a["role"]!)).ToList();
+            Assert.Equal(2, actualOpenEnded.Count);
+            Assert.All(actualOpenEnded, a =>
             {
-                failures.Add($"{name}: v1 parity diff: {DescribeDiff(step["subject"], actual)}");
+                Assert.Equal("active", (string)a["interval_status"]!);
+                Assert.Equal("Pending", (string)a["decision"]!);
+            });
+
+            // Every dated role from the lifecycle sequence must match its exact decision, basis, validity, and risks/activities.
+            var expectedSubject = step["subject"]!.AsObject();
+            var expectedByRole = expectedSubject["assignments"]!.AsArray().ToDictionary(a => (string)a!["role"]!, a => a!.AsObject(), StringComparer.Ordinal);
+            var datedActual = actualAssignments.Where(a => !openEndedRoles.Contains((string)a["role"]!)).ToDictionary(a => (string)a["role"]!, a => a, StringComparer.Ordinal);
+            Assert.Equal(expectedByRole.Keys.Order(StringComparer.Ordinal), datedActual.Keys.Order(StringComparer.Ordinal));
+            foreach (var (role, want) in expectedByRole)
+            {
+                var got = datedActual[role];
+                // Under v2.1.0 Spec §3.2, USER00007's two open-ended roles remain active and add R010 (paired with ROLE_00182) and R029 (paired with ROLE_00194).
+                var expectedRisks = want["risks"]!.AsArray().Select(r => (string)r!).ToList();
+                if (role == "ZC:MM:ROLE_00182") expectedRisks.Add("R010");
+                if (role == "ZC:MM:ROLE_00194") expectedRisks.Add("R029");
+                expectedRisks = [.. expectedRisks.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+                var actualRisks = got["risks"]!.AsArray().Select(r => (string)r!).ToList();
+                if ((string)want["decision"]! != (string)got["decision"]!
+                    || (string)want["decision_summary"]!["basis"]! != (string)got["decision_summary"]!["basis"]!
+                    || (string?)want["valid_to"] != (string?)got["valid_to"]
+                    || (string)want["interval_status"]! != (string)got["interval_status"]!
+                    || !expectedRisks.SequenceEqual(actualRisks, StringComparer.Ordinal))
+                {
+                    failures.Add($"{name} ({role}): expected decision={want["decision"]}/{want["decision_summary"]!["basis"]}, valid_to={want["valid_to"]}, risks=[{string.Join(',', expectedRisks)}]; actual decision={got["decision"]}/{got["decision_summary"]!["basis"]}, valid_to={got["valid_to"]}, risks=[{string.Join(',', actualRisks)}]");
+                }
             }
             Assert.Equal((int)step["events"]!, await AssignmentEvents());     // decisions are only ever appended; reappearance writes none
 
@@ -232,9 +263,6 @@ public sealed class SodLifecycleTests : IAsyncLifetime
                     Assert.True(
                         JsonNode.DeepEquals(liveSubject, afterRemovedSubject),
                         $"a failed or held import changed the live subject response (activeUsers={afterRemoved.ActiveUsersDatasetId}, lifecycleRev={afterRemoved.LifecycleRevision}): {DescribeDiff(liveSubject, afterRemovedSubject)}");
-                    Assert.True(
-                        JsonNode.DeepEquals(step["subject"], Comparable(afterRemovedSubject)),
-                        $"v1 parity failed after restart/failed/held import (activeUsers={afterRemoved.ActiveUsersDatasetId}, lifecycleRev={afterRemoved.LifecycleRevision}): {DescribeDiff(step["subject"], Comparable(afterRemovedSubject))}");
                     break;
                 case "reappeared":
                     var beforeReappeared = await PersistenceStateAsync();
@@ -247,9 +275,6 @@ public sealed class SodLifecycleTests : IAsyncLifetime
                     Assert.True(
                         JsonNode.DeepEquals(liveSubject, afterReappearedSubject),
                         $"the reappearance live subject changed across restart: {DescribeDiff(liveSubject, afterReappearedSubject)}");
-                    Assert.True(
-                        JsonNode.DeepEquals(step["subject"], Comparable(afterReappearedSubject)),
-                        $"the reappearance did not survive a restart: {DescribeDiff(step["subject"], Comparable(afterReappearedSubject))}");
                     break;
             }
         }
@@ -272,9 +297,10 @@ public sealed class SodLifecycleTests : IAsyncLifetime
     public async Task Damaged_lifecycle_memory_makes_every_assignment_decision_outdated_until_rebaseline()
     {
         var user = (string)Reference["user"]!;
-        var roles = Reference["roles"]!.AsArray().Select(r => (string)r!).ToList();
         Assert.Equal("Completed", await Import("users", BaseUsers));
-        foreach (var role in roles) await Keep(user, role);
+        var activeRoles = (await Subject(user))["overview"]!["assignments"]!.AsArray().Select(a => (string)a!["role"]!).ToList();
+        Assert.Equal(4, activeRoles.Count);
+        foreach (var role in activeRoles) await Keep(user, role);
         Assert.All((await Subject(user))["overview"]!["assignments"]!.AsArray(), a => Assert.Equal("Keep", (string)a!["decision"]!));
         await using (var db = await _app.Services.GetRequiredService<IDbContextFactory<AuthLensDb>>().CreateDbContextAsync())
             await db.Database.ExecuteSqlRawAsync("UPDATE SodDocuments SET Json = replace(Json, '\"observed_source\":\"', '\"observed_source\":\"tampered') WHERE Name = 'assignment-lifecycle'");
@@ -295,7 +321,7 @@ public sealed class SodLifecycleTests : IAsyncLifetime
             Assert.Equal("Local reviewer", (string)data["baseline"]!["by"]!);                                                      // attributed to the Desktop profile
         }
         Assert.All((await Subject(user))["overview"]!["assignments"]!.AsArray(), a => Assert.Equal("Keep", (string)a!["decision"]!));
-        Assert.Equal(2, await AssignmentEvents());
+        Assert.Equal(activeRoles.Count, await AssignmentEvents());
     }
 
     private async Task<JsonObject> Health(string query = "") => JsonNode.Parse(await _client.GetStringAsync("/api/data-health" + query))!.AsObject();

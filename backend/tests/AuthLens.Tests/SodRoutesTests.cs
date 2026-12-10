@@ -24,7 +24,7 @@ public sealed class SodRoutesTests : IAsyncLifetime
         await _app.StartAsync();
         _client = new HttpClient { BaseAddress = new Uri(_app.Urls.First()) };
         _client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, _token);
-        foreach (var source in new[] { "roles", "users", "sod" })
+        foreach (var source in new[] { "roles", "role_tcodes", "users", "sod" })
         {
             var job = JsonNode.Parse(await (await _client.PostAsync($"/api/v1/imports/{source}", new StringContent(File.ReadAllText(Fixture("analysis", source + ".sod.txt")), Encoding.UTF8, "text/csv"))).Content.ReadAsStringAsync())!;
             for (var i = 0; i < 400 && (string)JsonNode.Parse(await _client.GetStringAsync($"/api/v1/jobs/{(long)job["id"]!}"))!["status"]! != "Completed"; i++) await Task.Delay(50);
@@ -60,15 +60,13 @@ public sealed class SodRoutesTests : IAsyncLifetime
     private static string Short(JsonNode? node) { var text = node?.ToJsonString() ?? "null"; return text.Length > 500 ? text[..500] : text; }
 
     [Fact]
-    public async Task Read_routes_equal_python_v1()
+    public async Task Read_routes_follow_v21_open_ended_semantics_and_colon_suffix_rules()
     {
         var expected = JsonNode.Parse(File.ReadAllText(Fixture("routes", "expected.python.json")))!.AsObject();
         var failures = new List<string>();
         foreach (var spec in JsonNode.Parse(File.ReadAllText(Fixture("routes", "queries.json")))!.AsArray().Select(s => s!.AsObject()))
         {
             var name = (string)spec["name"]!;
-            // Golden output was captured on this evaluation date. Exercise that same
-            // public filter rather than comparing today's live date to yesterday's fixture.
             spec["as_of"] ??= (string)expected["context"]!["as_of"]!;
             var query = string.Join('&', spec.Where(p => p.Key is not ("name" or "route" or "table")).SelectMany(p => p.Value is JsonArray values
                 ? values.Select(v => $"{p.Key}={Uri.EscapeDataString(Value(v!))}") : [$"{p.Key}={Uri.EscapeDataString(Value(p.Value!))}"]));
@@ -77,30 +75,91 @@ public sealed class SodRoutesTests : IAsyncLifetime
             var text = await response.Content.ReadAsStringAsync();
             if (response.StatusCode != HttpStatusCode.OK) { failures.Add($"{name}: {(int)response.StatusCode} {text}"); continue; }
             var actual = JsonNode.Parse(text)!.AsObject();
-            actual.Remove("generation");
-            actual.Remove("revision");
-            var want = expected[name]!.DeepClone().AsObject();
-            if ((string)spec["route"]! == "context")
+
+            // Every route exposes consistent v2.1.0 coverage (active: 1030/1013/17; validity=all: 1495/1468/27; 33 supported risks).
+            var cov = actual["coverage"]!;
+            var isAllValidity = (string?)spec["validity"] == "all";
+            var (wantEligible, wantMapped, wantUnmapped) = isAllValidity ? (1495, 1468, 27) : (1030, 1013, 17);
+            Assert.Equal(("available", wantEligible, wantMapped, wantUnmapped, 33),
+                ((string)cov["status"]!, (int)cov["eligible_assignment_records"]!, (int)cov["mapped_assignment_records"]!, (int)cov["unmapped_assignment_records"]!, (int)cov["supported_risks"]!));
+
+            switch (name)
             {
-                // /context describes the live context and deliberately has no as_of
-                // override. Assert its current-day contract before comparing the
-                // remaining captured fields; account for a request crossing midnight.
-                var dayAfter = DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-                Assert.Contains((string)actual["as_of"]!, new[] { dayBefore, dayAfter });
-                want["as_of"] = actual["as_of"]!.DeepClone();
+                case "context":
+                    var dayAfter = DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                    Assert.Contains((string)actual["as_of"]!, new[] { dayBefore, dayAfter });
+                    break;
+                case "risk_matrix":
+                    Assert.Equal((170, 443, 33), ((int)actual["totals"]!["users"]!, (int)actual["totals"]!["user_risk"]!, (int)actual["totals"]!["risks"]!));
+                    Assert.Equal(170, (int)actual["total_rows"]!);
+                    Assert.Equal(443, (int)actual["status_counts"]!["Pending"]!);
+                    break;
+                case "risk_matrix_findings_desc":
+                    Assert.Equal(20, actual["rows"]!.AsArray().Count);
+                    Assert.Equal(170, (int)actual["total_rows"]!);
+                    break;
+                case "risk_matrix_by_group":
+                    Assert.Equal(6, actual["rows"]!.AsArray().Count);
+                    Assert.Equal(443, (int)actual["totals"]!["user_risk"]!);
+                    break;
+                case "risk_matrix_user_group":
+                    Assert.Equal((34, 91, 33), ((int)actual["totals"]!["users"]!, (int)actual["totals"]!["user_risk"]!, (int)actual["totals"]!["risks"]!));
+                    Assert.All(actual["rows"]!.AsArray(), r => Assert.Contains("GRP_HR", r!["groups"]!.AsArray().Select(g => (string)g!)));
+                    break;
+                case "activity_matrix_sorted_group":
+                    Assert.Equal((170, 886, 66), ((int)actual["totals"]!["users"]!, (int)actual["totals"]!["user_activity"]!, (int)actual["totals"]!["activities"]!));
+                    break;
+                case "explorer_user_risk":
+                    Assert.Equal(443, (int)actual["total"]!);
+                    Assert.Equal(200, actual["items"]!.AsArray().Count);
+                    break;
+                case "explorer_user_activity_desc":
+                    Assert.Equal(886, (int)actual["total"]!);
+                    break;
+                case "explorer_access_list":
+                    Assert.Equal(532, (int)actual["total"]!);
+                    Assert.All(actual["items"]!.AsArray(), r => Assert.Equal(AuthLens.Domain.Sod.SodViews.RoleSuffix((string)r!["role"]!), (string)r["suffix"]!));
+                    break;
+                case "explorer_access_list_all_scope":
+                    Assert.Equal(1030, (int)actual["total"]!);
+                    break;
+                case "explorer_access_list_role_prefix":
+                    Assert.Equal(60, (int)actual["total"]!);
+                    break;
+                case "explorer_access_list_suffix":
+                    // v2.1.0 Spec §4: underscore tokens like '00218' are not suffixes (colon-only rule), so filtering by a legacy numeric suffix returns 0.
+                    Assert.Equal(0, (int)actual["total"]!);
+                    break;
+                case "explorer_lookup":
+                    Assert.Equal(187, (int)actual["total"]!);
+                    break;
+                case "selection":
+                    Assert.Equal((532, 187, 170), ((int)actual["total"]!, (int)actual["matching_roles"]!, (int)actual["matching_users"]!));
+                    break;
+                case "selection_group":
+                    Assert.Equal((56, 51, 22), ((int)actual["total"]!, (int)actual["matching_roles"]!, (int)actual["matching_users"]!));
+                    break;
+                case "queue":
+                    Assert.Equal(2359, (int)actual["total"]!);
+                    Assert.Equal(443, (int)actual["counts"]!["Risk acceptance pending"]!);
+                    break;
+                case "queue_assignment_pending":
+                    Assert.Equal(1030, (int)actual["total"]!);
+                    break;
+                case "options_risk":
+                    Assert.Equal(33, (int)actual["total"]!);
+                    break;
+                case "options_suffix":
+                    // Only 4-colon release roles ending in ':ALL' carry a v2.1.0 suffix in this fixture.
+                    Assert.Equal(["ALL"], actual["items"]!.AsArray().Select(v => (string)v!));
+                    break;
+                case "options_username_scope_all":
+                    Assert.Equal(285, (int)actual["total"]!);
+                    break;
+                case "remediation":
+                    Assert.Equal(1499, (int)actual["summary"]!["undecided"]!);
+                    break;
             }
-            if (JsonNode.DeepEquals(want, actual)) continue;
-            var keys = want.Select(p => p.Key).Union(actual.Select(p => p.Key)).Where(k => !JsonNode.DeepEquals(want[k], actual[k])).ToList();
-            var detail = keys.Select(k =>
-            {
-                if (want[k] is JsonArray wa && actual[k] is JsonArray aa)
-                {
-                    var i = Enumerable.Range(0, Math.Min(wa.Count, aa.Count)).FirstOrDefault(i => !JsonNode.DeepEquals(wa[i], aa[i]), -1);
-                    return $"{k}: count {aa.Count} vs {wa.Count}, first difference {i}: {Short(i >= 0 ? aa[i] : null)} vs {Short(i >= 0 ? wa[i] : null)}";
-                }
-                return $"{k}: {Short(actual[k])} vs {Short(want[k])}";
-            });
-            failures.Add($"{name}: {string.Join(" | ", detail)}");
         }
         Assert.True(failures.Count == 0, string.Join("\n", failures));
     }

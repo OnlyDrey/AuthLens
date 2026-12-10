@@ -28,7 +28,7 @@ public sealed class SodPeriodsTests : IAsyncLifetime
         _client = new HttpClient { BaseAddress = new Uri(_app.Urls.First()) };
         _client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, _token);
         if (!import) return;
-        foreach (var source in new[] { "roles", "users", "sod" })
+        foreach (var source in new[] { "roles", "role_tcodes", "users", "sod" })
         {
             var job = JsonNode.Parse(await (await _client.PostAsync($"/api/v1/imports/{source}", new StringContent(File.ReadAllText(Fixture("analysis", source + ".sod.txt")), Encoding.UTF8, "text/csv"))).Content.ReadAsStringAsync())!;
             for (var i = 0; i < 400 && (string)JsonNode.Parse(await _client.GetStringAsync($"/api/v1/jobs/{(long)job["id"]!}"))!["status"]! != "Completed"; i++) await Task.Delay(50);
@@ -117,14 +117,14 @@ public sealed class SodPeriodsTests : IAsyncLifetime
         Assert.True((int)listed["progress"]!["blocking"]! > 0);
         var details = await Get($"/api/sod/periods/{id}?limit=5");
         Assert.Equal(2, (int)details["model"]!);
-        Assert.Equal(146, (int)details["total"]!);
+        Assert.Equal(443, (int)details["total"]!);
         Assert.Equal(5, details["snapshot"]!["analysis"]!["users"]!.AsArray().Count);
         var context = await Get($"/api/sod/context?context={id}");
         Assert.Equal(("Q2 2026", false, true), ((string)context["period"]!["name"]!, (bool)context["frozen"]!, (bool)context["reviewable"]!));
         Assert.Equal("2026-06-01", (string)context["as_of"]!);
 
         // The period's views read its snapshot; the live context is unaffected by decisions recorded in the period.
-        Assert.Equal(90, (int)(await Get($"/api/sod/matrix/risk?context={id}&limit=5"))["total_rows"]!);
+        Assert.Equal(170, (int)(await Get($"/api/sod/matrix/risk?context={id}&limit=5"))["total_rows"]!);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Transition(id, "Ready for approval")).Status);   // not a transition from Draft
         Assert.Equal(HttpStatusCode.OK, (await Transition(id, "In review")).Status);
         Assert.Equal(HttpStatusCode.Conflict, (await Transition(id, "Ready for approval")).Status);   // activities and acceptances pending
@@ -192,7 +192,7 @@ public sealed class SodPeriodsTests : IAsyncLifetime
         // Compare with a later period: same evidence, nothing changed; the decisions of the new open period differ.
         var later = await Create("Q3 2026");
         var comparison = await Get($"/api/sod/periods/compare?left={id}&right={(string)later["id"]!}");
-        Assert.Equal(146, (int)comparison["summary"]!["Unchanged"]!);
+        Assert.Equal(443, (int)comparison["summary"]!["Unchanged"]!);
         Assert.True(comparison["decision_changes"]!.AsArray().Count > 0);
 
         // Reports read the frozen snapshot: preview, then PDF and DOCX that match the previewed model; a stale model is refused; each export is logged.
@@ -285,9 +285,9 @@ public sealed class SodPeriodsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Transition((string)period["id"]!, "Approved")).Status);   // not a transition from Draft
         var overview = await Get("/api/sod/overview");
         Assert.True((bool)overview["governance"]!["available"]!);
-        Assert.Equal(90, (int)overview["governance"]!["users_with_conflicts"]!);
+        Assert.Equal(170, (int)overview["governance"]!["users_with_conflicts"]!);
         Assert.Equal("Q4", (string)overview["governance"]!["periods"]![0]!["name"]!);
-        Assert.Equal(146, (int)overview["counts"]!["user_findings"]!);
+        Assert.Equal(443, (int)overview["counts"]!["user_findings"]!);
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/api/sod/context?context=0123456789abcdef0123456789abcdef")).StatusCode);
     }
 

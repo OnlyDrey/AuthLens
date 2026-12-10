@@ -183,7 +183,7 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
     [Fact]
     public async Task Dashboard_SoD_risk_filter_selects_users_with_current_findings_and_keeps_their_complete_access()
     {
-        foreach (var source in new[] { "roles", "users", "sod" })
+        foreach (var source in new[] { "roles", "role_tcodes", "users", "sod" })
             await Import(source, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sod", "analysis", source + ".sod.txt")));
         var settings = JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
         settings["features"]!["sod"] = true;
@@ -206,7 +206,7 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
     [Fact]
     public async Task SoD_group_heatmap_and_export_follow_the_overview_population()
     {
-        foreach (var source in new[] { "roles", "users", "sod" })
+        foreach (var source in new[] { "roles", "role_tcodes", "users", "sod" })
             await Import(source, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sod", "analysis", source + ".sod.txt")));
         var settings = JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
         settings["features"]!["sod"] = true;
@@ -265,7 +265,7 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
     [Fact]
     public async Task SoD_group_heatmap_summary_computes_distinct_risks_and_activities_per_group_and_total()
     {
-        foreach (var source in new[] { "roles", "users", "sod" })
+        foreach (var source in new[] { "roles", "role_tcodes", "users", "sod" })
             await Import(source, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sod", "analysis", source + ".sod.txt")));
         var settings = JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
         settings["features"]!["sod"] = true;
