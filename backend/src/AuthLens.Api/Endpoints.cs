@@ -62,24 +62,27 @@ public static class Endpoints
             return PageOf(ordered, o, l, snapshot.Ids);
         }).WithName("ListRoles");
 
-        api.MapGet("/users", async (SnapshotService snapshots, [FromQuery] string? search, [FromQuery] string[]? group, [FromQuery] string[]? role,
+        api.MapGet("/users", async (HttpContext http, SnapshotService snapshots, [FromQuery] string? search, [FromQuery] string[]? group, [FromQuery] string[]? role,
             [FromQuery] string[]? tcode, [FromQuery(Name = "transaction_mode")] string? transactionMode, [FromQuery(Name = "exclude_tcode")] string[]? excludeTcodes,
             [FromQuery(Name = "exclude_mode")] string? excludeMode, [FromQuery] string? status, [FromQuery(Name = "show_expired")] bool? showExpired,
             [FromQuery] string? sort, [FromQuery] bool? descending, [FromQuery] int? offset, [FromQuery] int? limit, CancellationToken ct) =>
         {
             var (o, l) = Paging(offset, limit);
-            var snapshot = await snapshots.GetAsync(ct);
+            var snapshot = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
             var query = new UserLookupQuery(search ?? "", "", group, "", role, "", tcode, transactionMode ?? "and", excludeTcodes is { Length: > 0 }, excludeTcodes,
                 excludeMode ?? "any", status ?? "", showExpired ?? false, sort ?? "username", descending ?? false);
             return PageOf(UserLookup.Find(snapshot.Users, snapshot.Catalogue.Roles.Count > 0, query, Today()), o, l, snapshot.Ids);
         }).WithName("ListUsers");
 
-        api.MapGet("/users/compare", async (SnapshotService snapshots, [FromQuery] string left, [FromQuery] string right, [FromQuery] string? validity,
+        api.MapGet("/users/compare", async (HttpContext http, SnapshotService snapshots, [FromQuery] string left, [FromQuery] string right, [FromQuery] string? validity,
             [FromQuery] string? kind, [FromQuery] string? difference, [FromQuery] string[]? area, [FromQuery] string? search, [FromQuery] string? sort,
             [FromQuery] bool? descending, [FromQuery] int? offset, [FromQuery] int? limit, CancellationToken ct) =>
         {
             var (o, l) = Paging(offset, limit);
-            var snapshot = await snapshots.GetAsync(ct);
+            var actor = Actors.Current(http);
+            var rawSnapshot = await snapshots.GetAsync(ct);
+            if (UserAccessScope.RequireAllUsersAccess(actor, rawSnapshot, [left, right]) is { } forbidden) return forbidden;
+            var snapshot = UserAccessScope.ScopeSnapshot(actor, rawSnapshot);
             var result = UserComparison.Compare(snapshot.Catalogue, snapshot.Users, left, right, validity ?? "active", Today());
             var areas = (area ?? []).ToHashSet(StringComparer.Ordinal);
             var (diff, term, order, desc) = (difference ?? "", search ?? "", sort ?? "identifier", descending ?? false);
@@ -89,14 +92,14 @@ public static class Endpoints
                 "transactions" => UserComparison.Select(result.Transactions, diff, areas, term, order, desc, r => r.Identifier, r => r.Difference, r => r.Areas, _ => "", r => r.A.Count, r => r.B.Count),
                 _ => throw new DomainValidationException("kind must be roles or transactions."),
             };
-            return new { users = result.Users, page = PageOf(rows, o, l, snapshot.Ids) };
+            return Results.Ok(new { users = result.Users, page = PageOf(rows, o, l, snapshot.Ids) });
         }).WithName("CompareUsers");
 
-        api.MapGet("/sod/findings", async (SnapshotService snapshots, [FromQuery(Name = "as_of")] string? asOf, [FromQuery] string? validity, [FromQuery] string? kind,
+        api.MapGet("/sod/findings", async (HttpContext http, SnapshotService snapshots, [FromQuery(Name = "as_of")] string? asOf, [FromQuery] string? validity, [FromQuery] string? kind,
             [FromQuery] int? offset, [FromQuery] int? limit, CancellationToken ct) =>
         {
             var (o, l) = Paging(offset, limit);
-            var snapshot = await snapshots.GetAsync(ct);
+            var snapshot = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
             var date = asOf is null ? Today() : DateOnly.TryParseExact(asOf, "yyyy-MM-dd", out var d) ? d : throw new DomainValidationException("as_of must be YYYY-MM-DD.");
             var result = SodAnalyzer.Analyze(snapshot.Catalogue, snapshot.Users, snapshot.Sod, date, validity ?? "active");
             var findings = (kind ?? "users") switch { "users" => result.Users, "roles" => result.Roles, _ => throw new DomainValidationException("kind must be users or roles.") };
@@ -162,8 +165,11 @@ public static class Endpoints
             var d = await reviews.RecordAsync(request.SubjectType, request.SubjectKey, request.EvidenceVersion, request.Decision, Actors.Name(http), request.Comment, ct);
             return Results.Created($"/api/v1/reviews/{d.Id}", d);
         }).WithName("RecordReview");
-        api.MapGet("/reviews/assignment", async ([FromQuery] string user, [FromQuery] string role, ReviewService reviews, CancellationToken ct) =>
-            await reviews.AssignmentStatusAsync(Sources.AssignmentKey(user, role), ct)).WithName("AssignmentReviewStatus");
+        api.MapGet("/reviews/assignment", async (HttpContext http, SnapshotService snapshots, [FromQuery] string user, [FromQuery] string role, ReviewService reviews, CancellationToken ct) =>
+        {
+            if (UserAccessScope.RequireUserAccess(Actors.Current(http), await snapshots.GetAsync(ct), user) is { } forbidden) return forbidden;
+            return Results.Ok(await reviews.AssignmentStatusAsync(Sources.AssignmentKey(user, role), ct));
+        }).WithName("AssignmentReviewStatus");
 
         var admin = api.MapGroup("/admin");
         admin.MapGet("/integrity", async (DatabaseMaintenance maintenance, ReviewService reviews, CancellationToken ct) =>

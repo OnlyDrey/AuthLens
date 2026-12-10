@@ -30,7 +30,8 @@ to target another account. Native deployed UI acceptance remains separate from i
 | UI boundary reviewed | Effective permission and behavior |
 | --- | --- |
 | Main navigation and read-only user/access/risk views | Existing read access retained; non-administrators bootstrap branding, feature flags and `has_usable_data` from sanitized `GET /api/presentation` without touching `/api/configuration` or `/api/diagnostics` (`RC-BUG-11`) |
-| Dashboard `Data Sources & Configuration` & `Directory & Data Health` | Administrator-only (`admin`); completely omitted from both UI and `GET /api/dashboard` (`sources`, `last_successful_refresh`, `coverage_total`, `employees` metric, and Settings hints excluded) for `viewer`/`reviewer` roles (`RC-BUG-11`) |
+| Dashboard `Data Sources & Configuration` | Administrator-only (`admin`); completely omitted from both UI and `GET /api/dashboard` (`sources`, `last_successful_refresh`, `employees` metric, and Settings hints excluded) for `viewer`/`reviewer` roles (`RC-BUG-11`, `R6-01`) |
+| Dashboard `Directory & Identity Health` (`R6-01`) | Administrators and reviewers (`review`); operational identity-matching (`email_matches`, `directory_missing`, `directory_ambiguous`, `unresolved`, `coverage_total`) and `position_changes` statistics strictly scoped by the account's SAP User Group access scope on the server (`V1Dashboard.cs`); completely omitted from both UI and `GET /api/dashboard` for `viewer` roles; administrative `/api/data-health`, `/api/employees/status`, `/api/data-sources/*`, `/api/configuration`, and `/api/diagnostics` remain strictly administrator-only (`403 Forbidden` to reviewers and viewers) |
 | Settings, imports, source management, refresh schedules, backup/restore, account management | Settings container requires `admin` (direct `#/settings*` routes redirect away with an administrator-required notice); `/api/configuration`, `/api/settings`, `/api/diagnostics`, `/api/data-sources/*`, `/api/refresh-schedule`, `/api/employees/status`, `/api/server/sources/*`, `/api/v1/datasets`, `/api/v1/jobs` return `403 Forbidden` to non-administrators and `401` to anonymous callers; account APIs additionally require `accounts` (`RC-BUG-11`, `STAB-02`) |
 | Header Global Refresh | Hidden without `admin`; API authorization unchanged |
 | Personal appearance and profile | Own account only, `profile`; no administrative access needed |
@@ -40,6 +41,7 @@ to target another account. Native deployed UI acceptance remains separate from i
 | SoD review decisions and remediation | Existing `review` checks retained; Reviewer workflow unchanged |
 | Exports and reports | Existing `export` permission remains available to all defined account roles; no permission expansion |
 | Direct API and route access | Existing request boundary, CSRF and store authorization remain authoritative |
+| SAP User Group data access scope (`R5-07`) | Server-side fail-closed scoping per application account (`all` / `selected` / `none`) enforced across every SAP user-derived API, Dashboard, Directory, User Details, Compare Users, Release Access, Account Review, Employee Directory, Functional Groups, SoD views/decisions/simulation/periods, Reports, Exports, and caches (`UserAccessScope.cs`); direct unauthorized user/comparison/mutation/export requests return `403 Forbidden`, and non-unrestricted accounts cannot transition/approve global review periods (`403 Forbidden`) |
 
 - Default: loopback only. Desktop always uses `127.0.0.1` and an OS-assigned port.
 - Network Server requires `--network`, one specific private `--listen` address, a fixed port, a usable certificate and explicit `--allowed-hosts`.
@@ -117,6 +119,28 @@ Permissions are enforced per route: viewers read/export, reviewers also record p
 Unknown writes are denied. Account management requires a real administrator session. Permanent deletion checks expected revision and exact username,
 prevents self-deletion and deletion of the last active administrator, removes credentials/sessions/one-time codes and minimizes attributable security
 metadata while preserving opaque audit links and immutable business evidence. Retained backups remain protected and can contain earlier account state.
+
+**SAP User Group data access control (`R5-07`).** In addition to role-based permissions, Server mode enforces server-side data-level access
+control per application account based on canonical SAP User Group (`CLASS` / `user_group`):
+
+- **Supported modes:** `all` (All SAP User Groups — mandatory and locked for `administrator` accounts), `selected` (Selected SAP User Groups —
+  explicit non-empty allowlist of canonical SAP User Groups; empty selections are rejected with `422` and fail closed to `none` at runtime), and
+  `none` (No SAP user access — zero SAP users, zero conflicts/reviews/reports/exports for SAP users; mandatory default for newly created
+  non-administrator accounts).
+- **Fail-closed enforcement:** Missing, malformed, or unrecognized `access_scope` values fail closed to `none`. Direct access to out-of-scope
+  SAP users (detail pages, comparisons, reviews, decision histories/evidence, simulations, employee records, functional-group mutations, explicit
+  export username lists, or mixed authorized/unauthorized bulk review payloads) returns `403 Forbidden` with zero partial writes. Users without
+  a SAP User Group are accessible only to unrestricted (`all`) accounts.
+- **Historical & frozen snapshots:** Viewing historical/frozen review periods applies the account's current SAP User Group scope fail-closed
+  without mutating frozen snapshot records; scoped accounts are blocked (`403 Forbidden`) from transitioning or approving global review periods.
+- **Cache isolation & session revocation:** Backend SoD analysis and period-progress caches are keyed by effective access scope; updating an
+  account's scope in **Settings → Users & Security → Users** records a security audit event (`user.update`), immediately revokes active sessions
+  for that account, and clears frontend React Query cache on account/scope transitions.
+- **Schema v1 → v2 migration & backup compatibility:** `security/accounts.sqlite3` upgrades atomically from schema v1 to v2 (`access_scope`,
+  `access_groups` columns). Pre-existing v1 accounts are explicitly migrated to `all` (recorded via `system.access_scope_migration` audit event)
+  while newly created non-administrator accounts default to `none`; encrypted backups and restores preserve schema v2 access scopes cleanly.
+  Covered by .NET `SapUserGroupScopeTests` (22-scenario security matrix + v1→v2 migration/backup preservation), `AccountsTests`,
+  `AccountCompatibilityTests`, and Playwright `rc-round5-fixes.spec.ts`; native Windows Server acceptance pending on a candidate containing it.
 
 ## 4. Host, Origin and CSRF
 

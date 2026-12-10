@@ -598,6 +598,16 @@ export function UserDetails({
               finally { setExporting(false); }
             }}><Download size={15} aria-hidden="true"/>{exporting ? 'Exporting…' : 'Export CSV'}</Button>
           </form>
+          {status && (
+            <div className="active-filter-row" aria-label="Active assignment status filter">
+              <FilterChip
+                removeLabel="Remove assignment status filter"
+                onRemove={() => setStatus('')}
+              >
+                Assignment status: {status === 'active' ? 'Currently valid' : status === 'all' ? 'All assignments' : status === 'future' ? 'Future' : status === 'unknown' ? 'Unknown validity' : status === 'expired' ? 'Expired' : status}
+              </FilterChip>
+            </div>
+          )}
           <div className="assignment-results-summary"><strong>{user.total.toLocaleString()} matching assignments</strong><span className="ui-description">Validity evaluated on {formatDate(user.as_of)}.{result.isPlaceholderData ? ' Updating…' : ''}</span></div>
           {transactionCodes.length > 0 && (!user.mapping_available || Boolean(user.unmapped_assignments)) && <details className="compact-evidence-warning"><summary>Catalogue coverage may be incomplete</summary><p>{user.mapping_available ? `${user.unmapped_assignments} assignment records have unresolved or unavailable catalogue mappings.` : 'No role catalogue is loaded.'} Transaction coverage is role-derived evidence, not effective SAP authorization.</p></details>}
           <TableRegion className="access-table user-assignment-table" role="region" aria-label="User role assignments" aria-busy={result.isPlaceholderData || undefined} tabIndex={0}>

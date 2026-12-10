@@ -52,10 +52,12 @@ function TopScrollbar({ region }: { region: HTMLElement }) {
   useLayoutEffect(() => {
     const measure = () => {
       const overflow = region.scrollWidth - region.clientWidth
-      region.toggleAttribute('data-top-scroll', overflow > 1)
+      const active = overflow > 1
+      region.toggleAttribute('data-top-scroll', active)
+      region.closest('.table-frame')?.toggleAttribute('data-top-scroll-active', active)
       region.toggleAttribute('data-vertical-scroll', region.scrollHeight > region.clientHeight + 1)
       // The bar's scroll range equals the region's: its content is the region's overflow plus the bar's own visible width
-      setRange(overflow > 1 ? overflow : null)
+      setRange(active ? overflow : null)
       if (bar.current) bar.current.scrollLeft = region.scrollLeft
     }
     const fromRegion = () => { if (bar.current && bar.current.scrollLeft !== region.scrollLeft) bar.current.scrollLeft = region.scrollLeft }
@@ -66,7 +68,7 @@ function TopScrollbar({ region }: { region: HTMLElement }) {
     const added = new MutationObserver(() => { for (const child of region.children) resize.observe(child); measure() })
     added.observe(region, { childList: true })
     region.addEventListener('scroll', fromRegion, { passive: true })
-    return () => { resize.disconnect(); added.disconnect(); region.removeEventListener('scroll', fromRegion); region.removeAttribute('data-top-scroll'); region.removeAttribute('data-vertical-scroll') }
+    return () => { resize.disconnect(); added.disconnect(); region.removeEventListener('scroll', fromRegion); region.removeAttribute('data-top-scroll'); region.closest('.table-frame')?.removeAttribute('data-top-scroll-active'); region.removeAttribute('data-vertical-scroll') }
   }, [region])
   useLayoutEffect(() => { if (bar.current) bar.current.scrollLeft = region.scrollLeft }, [range, region])
   return (

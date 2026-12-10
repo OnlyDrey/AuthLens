@@ -1,5 +1,5 @@
 import { ConfigurableTable } from '@/components/Shared/ConfigurableTable'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Eraser, ExternalLink, Grid3x3, X } from 'lucide-react'
 import { downloadFile, emptyFilters, EXPORT_NAME, scopeParams, sod, type ActivityColumn, type Filters, type GroupCell, type MatrixResult, type RiskColumn } from '@/api/sod'
@@ -19,10 +19,13 @@ import { PAGE_FIELDS, readFilters, useSodContext, writeFilters, type FilterField
 type Kind = 'risk' | 'activity'
 type Heat = MatrixResult<RiskColumn | ActivityColumn, GroupCell>
 const MAX_COLUMNS = 25
+const defaultKindForView = (view: SodView): Kind | null =>
+  view === 'activity-matrix' ? 'activity' : view === 'risk-matrix' || view === 'overview' ? 'risk' : null
 const sortsForKind = (risk: boolean) => [
   { value: 'name', label: 'SAP user group' },
   { value: 'users', label: 'Distinct users' },
   risk ? { value: 'risks', label: 'Distinct risks' } : { value: 'activities', label: 'Distinct activities' },
+  { value: 'findings', label: 'Findings' },
   { value: 'items', label: risk ? 'Most risks' : 'Most activities' },
 ]
 export const HEATMAP_PREFERENCE = 'sap-lens-sod-heatmap'
@@ -45,10 +48,20 @@ const hasValue = (filters: Filters) => Object.values(filters).some((value) => (A
  * On pages that filter by group and risk or activity it reads and writes those same filters; on Overview a selection opens the matching matrix.
  */
 export function SodGroupHeatmap() {
-  const [kind, setKind] = useState<Kind>('risk'), [sort, setSort] = useState('users'), [descending, setDescending] = useState(true), [busy, setBusy] = useState(false)
-  const [preference, setPreference] = useLocalPreference(HEATMAP_PREFERENCE, 'open', 'session'), expanded = preference !== 'closed'
   const { view: history, change } = useViewHistory(), [context] = useSodContext(), panel = useId()
   const sodView: SodView = history.sodView || 'overview', slot = FILTERABLE[sodView], stored = history.sodFilters
+  const [kind, setKind] = useState<Kind>(() => defaultKindForView(sodView) ?? 'risk'), [sort, setSort] = useState('users'), [descending, setDescending] = useState(true), [busy, setBusy] = useState(false)
+  const [preference, setPreference] = useLocalPreference(HEATMAP_PREFERENCE, 'open', 'session'), expanded = preference !== 'closed'
+  const previousView = useRef<SodView>(sodView)
+  // RC-BUG-18: synchronize heatmap mode when navigating into Overview, Risk Matrix, or Activity Matrix while preserving manual toggles on the same view and preserving Explorer mode.
+  useEffect(() => {
+    if (previousView.current === sodView) return
+    previousView.current = sodView
+    const target = defaultKindForView(sodView)
+    if (!target) return
+    setKind(target)
+    setSort((currentSort) => (target === 'risk' && currentSort === 'activities' ? 'risks' : target === 'activity' && currentSort === 'risks' ? 'activities' : currentSort))
+  }, [sodView])
   const readSlot = slot ?? (sodView === 'overview' ? 'riskMatrix' : undefined)  // Review Periods, Reports and Settings do not inherit investigation filters
   const current: Filters = readSlot ? readFilters(stored, readSlot) : emptyFilters
   const risk = kind === 'risk', itemKey = risk ? 'risks' : 'activities', singleKey = risk ? 'risk' : 'activity'
@@ -68,6 +81,7 @@ export function SodGroupHeatmap() {
       : sort === 'users' ? (a.users ?? 0) - (b.users ?? 0)
       : sort === 'risks' ? (a.risks ?? 0) - (b.risks ?? 0)
       : sort === 'activities' ? (a.activities ?? 0) - (b.activities ?? 0)
+      : sort === 'findings' ? (a.findings ?? 0) - (b.findings ?? 0)
       : Object.keys(a.cells).length - Object.keys(b.cells).length
     return (descending ? -order : order) || a.user.localeCompare(b.user)
   })
@@ -122,13 +136,14 @@ export function SodGroupHeatmap() {
             <div className="sod-heatmap-controls" role="toolbar" aria-label="Heatmap controls">
               <ButtonGroup label="Heatmap columns" value={kind} onChange={handleKindChange} options={[{ value: 'risk', label: 'Risks' }, { value: 'activity', label: 'Activities' }]} />
               <SortControl label="Sort groups" value={sort} options={sortsForKind(risk)} descending={descending} onChange={setSort} onDescending={setDescending} />
-              <ExportCSVButton label="Export heatmap CSV" loading={busy} disabled={!data?.rows.length} onClick={() => void exportCsv()} title={`Exports distinct users and ${risk ? 'risks' : 'activities'} per SAP user group, including deduplicated totals.`} />
+              <ExportCSVButton label="Export heatmap CSV" loading={busy} disabled={!data?.rows.length} onClick={() => void exportCsv()} title={`Exports distinct users, ${risk ? 'risks' : 'activities'}, and findings per SAP user group, including deduplicated totals.`} />
             </div>
           )}
           <InfoTip label="About Conflicts by SAP user group">
             <p><strong>Users</strong> counts unique SAP users with detected conflicts in each SAP user group.</p>
             <p><strong>{risk ? 'Risks' : 'Activities'}</strong> counts unique detected {risk ? 'risk' : 'activity'} identifiers in each group (configured definitions without detected evidence are not counted).</p>
-            <p>The <strong>Totals</strong> row computes unique users and {risk ? 'risks' : 'activities'} across the complete applicable scope — never by summing overlapping group counts.</p>
+            <p><strong>Findings</strong> counts distinct {risk ? '(SAP user, Risk ID)' : '(SAP user, Activity)'} pairs in each group. Multiple role assignments producing the same finding count once.</p>
+            <p>The <strong>Totals</strong> row computes unique users, {risk ? 'risks' : 'activities'}, and distinct findings across the complete applicable scope — never by summing overlapping group counts.</p>
             <p>{slot ? 'Selections filter this page.' : `Selections open the ${risk ? 'Risk' : 'Activity'} Matrix with the filter applied.`}</p>
           </InfoTip>
         </div>
@@ -147,7 +162,7 @@ export function SodGroupHeatmap() {
           : <>
             <div className="overflow-x-auto sod-heatmap-scroll" tabIndex={0} role="region" aria-label="SAP user group heatmap table">
               <ConfigurableTable key={kind} className="sod-heatmap">
-                <caption className="sr-only">Unique users and {risk ? 'risks' : 'activities'} per SAP user group and {risk ? 'risk' : 'activity'}. A user in several groups counts in each group. Select a group, a {risk ? 'risk' : 'activity'} or a cell to filter.</caption>
+                <caption className="sr-only">Unique users, {risk ? 'risks' : 'activities'}, and distinct {risk ? 'user-risk' : 'user-activity'} findings per SAP user group. A user in several groups counts in each group. Select a group, a {risk ? 'risk' : 'activity'} or a cell to filter.</caption>
                 <thead>
                   <tr>
                     <th scope="col" data-column-key="SAP User Group">SAP user group</th>
@@ -155,6 +170,7 @@ export function SodGroupHeatmap() {
                     {risk
                       ? <th scope="col" data-align="end" title="Unique detected risk identifiers in this SAP user group">Risks</th>
                       : <th scope="col" data-align="end" title="Unique detected activity identifiers in this SAP user group">Activities</th>}
+                    <th scope="col" data-align="end" title={risk ? 'Distinct (SAP user, Risk ID) pairs in this SAP user group. Multiple role assignments producing the same risk count once.' : 'Distinct (SAP user, Activity) pairs in this SAP user group. Multiple role assignments producing the same activity count once.'}>Findings</th>
                     {columns.map((column) => {
                       const id = idOf(column), selected = items.includes(id)
                       return <th scope="col" key={id} data-selected={selected || undefined}>
@@ -168,6 +184,7 @@ export function SodGroupHeatmap() {
                     const rowSelected = groups.includes(row.user)
                     const rowRisks = row.risks ?? 0
                     const rowActivities = row.activities ?? 0
+                    const rowFindings = row.findings ?? (risk ? row.risk_findings : row.activity_findings) ?? 0
                     return (
                       <tr key={row.user} data-selected={rowSelected || undefined}>
                         <th scope="row"><button type="button" className="sod-heat-group" aria-pressed={rowSelected} title={row.user} aria-label={`${row.user}: ${rowSelected ? 'remove SAP user group filter' : 'filter to this SAP user group'}`} onClick={() => apply(toggle(groups, row.user), items)}>{row.user}</button></th>
@@ -185,6 +202,7 @@ export function SodGroupHeatmap() {
                               : '0'}
                           </td>
                         )}
+                        <td data-align="end">{rowFindings.toLocaleString()}</td>
                         {columns.map((column) => {
                           const id = idOf(column), cell = row.cells[id] as GroupCell | undefined, exact = rowSelected && items.includes(id)
                           return <td key={id}>{cell
@@ -198,11 +216,12 @@ export function SodGroupHeatmap() {
                 </tbody>
                 <tfoot>
                   <tr>
-                    <th scope="row" title={`Unique users and ${risk ? 'risks' : 'activities'} across the complete applicable scope (never summed from group rows)`}>Totals</th>
+                    <th scope="row" title={`Unique users, ${risk ? 'risks' : 'activities'}, and distinct ${risk ? 'user-risk' : 'user-activity'} findings across the complete applicable scope (never summed from group rows)`}>Totals</th>
                     <td data-align="end">{data.totals.users.toLocaleString()}</td>
                     {risk
                       ? <td data-align="end">{(data.totals.risks ?? 0).toLocaleString()}</td>
                       : <td data-align="end">{(data.totals.activities ?? 0).toLocaleString()}</td>}
+                    <td data-align="end">{(data.totals.findings ?? (risk ? data.totals.user_risk : data.totals.user_activity) ?? 0).toLocaleString()}</td>
                     {columns.map((column) => <td key={idOf(column)}>{column.users.toLocaleString()}</td>)}
                   </tr>
                 </tfoot>

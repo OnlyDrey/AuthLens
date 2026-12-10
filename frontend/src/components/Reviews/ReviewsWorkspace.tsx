@@ -167,7 +167,7 @@ function AccessReviewsOverview() {
   const scopeKind = data?.frozen ? 'frozen' : data?.filtered ? 'filtered' : 'current'
   return (
     <section className="grid min-w-0 gap-3" aria-label="SoD access reviews">
-      <SodFilters view="sod_queue" workspace="reviews-overview" filters={filters} setFilters={setFilters} storageKey="authlens-reviews-overview-filter-sidebar" defaultOpen={false}
+      <SodFilters view="sod_queue" workspace="reviews-overview" filters={filters} setFilters={setFilters} storageKey="authlens-reviews-overview-filter-sidebar" defaultOpen={false} persistOpen={false}
         fields={['group', 'username', 'risk', 'activity', 'role', 'role_suffix', 'tcode', 'category', 'validity']}
         actions={<Button variant="primary" onClick={() => openQueue('')}><ExternalLink size={15} aria-hidden="true" />Open Work Queue</Button>}>
         <CoverageNotice info={data} />

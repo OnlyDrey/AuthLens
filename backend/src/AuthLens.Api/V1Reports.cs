@@ -385,7 +385,10 @@ public static class V1Reports
             var sort = q["sort"].FirstOrDefault() ?? "identifier";
             if (left.Length is 0 or > 512 || right.Length is 0 or > 512 || !V1Access.Validities.Contains(validity) || kind is not ("roles" or "transactions")
                 || difference is not ("" or "shared" or "a" or "b") || sort is not ("identifier" or "difference" or "a" or "b")) return Results.Json(new { detail = "Invalid comparison parameters." }, statusCode: 422);
-            var snapshot = await snapshots.GetAsync(ct);
+            var actor = Actors.Current(http);
+            var rawSnapshot = await snapshots.GetAsync(ct);
+            if (UserAccessScope.RequireAllUsersAccess(actor, rawSnapshot, [left, right]) is { } forbidden) return forbidden;
+            var snapshot = UserAccessScope.ScopeSnapshot(actor, rawSnapshot);
             var today = V1Access.Today();
             var asOf = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
             ComparisonResult result;

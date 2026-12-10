@@ -7,8 +7,9 @@ namespace AuthLens.Api;
 /// A metric whose source is not loaded is null with an explicit reason, never estimated.</summary>
 public static class V1Dashboard
 {
-    /// <summary>NAV-5: metrics of the Directory & Data Health card, returned to administrators only.</summary>
-    internal static readonly HashSet<string> DataHealthMetrics = ["email_matches", "directory_missing", "directory_ambiguous", "unresolved", "position_changes"];
+    /// <summary>R6-01: Operational identity-matching and position-change metrics of the Directory &amp; Identity Health card,
+    /// returned to administrators and reviewers (strictly scoped by SAP User Group access scope) and omitted for viewers.</summary>
+    internal static readonly HashSet<string> IdentityHealthMetrics = ["email_matches", "directory_missing", "directory_ambiguous", "unresolved", "position_changes"];
 
     public static readonly string[] Bands = ["0–5", "6–10", "11–20", "21–30", "31+"];
 
@@ -16,17 +17,19 @@ public static class V1Dashboard
 
     public static void Map(RouteGroupBuilder api)
     {
-        api.MapGet("/dashboard/filter-options", async (SnapshotService snapshots, V1Settings store, IServiceProvider services, CancellationToken ct) =>
+        api.MapGet("/dashboard/filter-options", async (HttpContext http, SnapshotService snapshots, V1Settings store, IServiceProvider services, CancellationToken ct) =>
         {
             var state = await snapshots.GetAsync(ct);
             if (state.Ids.Users is null) return Results.Ok(new { available = false });
-            return Results.Ok(await SubjectSelection.OptionsAsync(services, state, await store.GetAsync(ct), ct));
+            return Results.Ok(await SubjectSelection.OptionsAsync(services, state, await store.GetAsync(ct), ct, Actors.Current(http)));
         });
         api.MapGet("/dashboard", async (HttpContext http, SnapshotService snapshots, V1Settings store, IServiceProvider services, CancellationToken ct) =>
         {
-            var state = await snapshots.GetAsync(ct);
+            var actor = Actors.Current(http);
+            var state = UserAccessScope.ScopeSnapshot(actor, await snapshots.GetAsync(ct));
             var settings = await store.GetAsync(ct);
-            var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(services, http.Request.Query, ct);
+            var hasExplicitFilters = SubjectSelection.HasExplicitFilters(http.Request.Query);
+            var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(services, http.Request.Query, ct, actor: actor);
             if (selectionError is not null) return selectionError;
             var people = state.Users.Users.Values.Where(u => selectedNames is null || selectedNames.Contains(SubjectSelection.Key(u.Username))).ToList();
             var today = DateOnly.FromDateTime(DateTime.Now);
@@ -66,16 +69,13 @@ public static class V1Dashboard
             foreach (var status in new[] { "expired", "future" })
                 Add(status, char.ToUpperInvariant(status[0]) + status[1..] + " assignment records", mapping ? statuses.GetValueOrDefault(status) : null, "users",
                     "Snapshot validity, not account state. Opens all users; select assignment status in User Details.", reason);
-            var administrator = AuthLens.Application.Accounts.AccountStore.Permissions["admin"].Contains(Actors.Current(http).Role);
+            var administrator = AuthLens.Application.Accounts.AccountStore.Permissions["admin"].Contains(actor.Role);
+            var canReview = AuthLens.Application.Accounts.AccountStore.Permissions["review"].Contains(actor.Role);
+            var restrictedEmptyScope = !UserAccessScope.IsUnrestricted(actor) && mapping && state.Users.Users.Count == 0;
             var directory = V1Employees.Status(state, settings, @private: false);
             var directoryEnabled = (bool)directory["enabled"]!;
             var coverage = (Dictionary<string, int>)directory["coverage"]!;
             var coverageTotal = (int)directory["coverage_total"]!;
-            var coverageReason = administrator
-                ? (string)directory["coverage_reason"]!
-                : !directoryEnabled ? "Employee Directory is not enabled."
-                : state.Directory is null ? "Employee Directory is not loaded."
-                : !mappingEnabled ? "User–Role Mapping is not enabled." : "";
             if (selectedNames is not null && mapping && directoryEnabled && state.Directory is { } employeeDirectory)
             {
                 var owners = AuthLens.Domain.Directory.EmployeeDirectory.SapEmailOwners(state.Users.Users.Values);
@@ -87,19 +87,28 @@ public static class V1Dashboard
                 }
                 coverageTotal = people.Count;
             }
+            var coverageReason =
+                !directoryEnabled ? (administrator ? "Enable Employee Directory in Feature Settings." : "Employee Directory is not enabled.")
+                : state.Directory is null ? (administrator ? "Import directory records first." : "Employee Directory is not loaded.")
+                : !mappingEnabled ? (administrator ? "Enable User\u2013Role Mapping in Feature Settings to evaluate SAP email matches." : "User\u2013Role Mapping is not enabled.")
+                : !mapping ? (administrator ? "Load the User Access CSV to evaluate SAP email matches." : "User Access data is not loaded.")
+                : restrictedEmptyScope ? "No SAP users are within your configured SAP User Group access scope."
+                : hasExplicitFilters && people.Count == 0 ? "No SAP users match the current dashboard filters."
+                : coverageTotal == 0 ? (administrator ? "The User Access CSV contains no SAP users." : "No SAP users are currently available.")
+                : "";
             int? Coverage(Func<Dictionary<string, int>, int> value) => coverageTotal > 0 ? value(coverage) : null;
             Add("employees", "Employee Directory records", directoryEnabled && (bool)directory["loaded"]! ? state.Directory!.Rows.Count : null, "employees", "Open directory import and data quality.",
                 directoryEnabled ? "Import directory records first" : "Employee Directory disabled");
-            Add("email_matches", "Matched SAP identities", Coverage(c => c.GetValueOrDefault("matched")), "review", $"Exact matches of {coverageTotal} SAP identities; open directory data quality.", coverageReason);
+            Add("email_matches", "Matched SAP identities", Coverage(c => c.GetValueOrDefault("matched")), "review", $"Exact matches of {coverageTotal} SAP identities; open them in Account Review.", coverageReason);
             Add("directory_missing", "Missing matches", Coverage(c => c.GetValueOrDefault("missing_email") + c.GetValueOrDefault("unmatched")), "review",
                 "SAP users without an email or whose email is not in the directory; open them in Account Review.", coverageReason);
             Add("directory_ambiguous", "Ambiguous matches", Coverage(c => c.GetValueOrDefault("duplicate_email") + c.GetValueOrDefault("ambiguous_sap_email")), "review",
                 "Duplicate directory emails or SAP emails shared by several users; open them in Account Review.", coverageReason);
             Add("unresolved", "Missing or ambiguous directory matches", Coverage(c => c.Where(p => p.Key != "matched").Sum(p => p.Value)), "review",
-                "Includes missing SAP email, unmatched and ambiguous evidence; open data quality.", coverageReason);
+                "Includes missing SAP email, unmatched and ambiguous evidence; open them in Account Review.", coverageReason);
             if (mapping)
             {
-                var rows = (await V1AccountReview.CurrentAsync(services, ct)).Rows.Where(r => selectedNames is null || selectedNames.Contains(SubjectSelection.Key((string)r["username"]!))).ToList();
+                var rows = (await V1AccountReview.CurrentAsync(services, ct, actor)).Rows.Where(r => selectedNames is null || selectedNames.Contains(SubjectSelection.Key((string)r["username"]!))).ToList();
                 Add("account_review", "Accounts requiring review", rows.Count(r => (bool)r["needs_review"]!), "review",
                     "Review supported account evidence and stale annotations, not effective authorization or license savings.");
                 var reviewed = rows.Count(r => V1AccountReview.Has(r, "reviewed"));
@@ -108,7 +117,7 @@ public static class V1Dashboard
                 var directoryLoaded = directoryEnabled && (bool)directory["loaded"]!;
                 Add("position_changes", "Users requiring review — Position changes",
                     directoryLoaded ? rows.Count(r => r["position_change"] is Dictionary<string, object?> pc && (bool)pc["open"]!) : null, "review",
-                    "Department or job title changed between Employee Directory imports and not yet reviewed. Separate from SoD conflicts and other account findings; opens Account Review.",
+                    "Department or job title changed between Employee Directory imports and not yet reviewed. Separate from SoD conflicts and other account findings; opens Position Changes.",
                     "Employee Directory not loaded");
                 Add("ad_disabled_open", "AD disabled / SAP valid and unlocked", directoryLoaded ? rows.Count(r => ((List<string>)r["findings"]!).Contains("ad_disabled_open")) : null, "review",
                     "Reliably matched AD and SAP account evidence.", coverageReason);
@@ -122,7 +131,7 @@ public static class V1Dashboard
 
             // WP30: with a population the distribution counts the catalogue roles that population currently holds; without one, the whole catalogue.
             var areaOf = catalogue ? state.Catalogue.Ordered.GroupBy(r => RoleNames.Normalize(r.AgrName), StringComparer.Ordinal).ToDictionary(g => g.Key, g => string.IsNullOrEmpty(g.First().FunctionKey) ? "UNCLASSIFIED" : g.First().FunctionKey, StringComparer.Ordinal) : null;
-            Dictionary<string, int>? roleDistribution = !catalogue ? null : selectedNames is null
+            Dictionary<string, int>? roleDistribution = !catalogue ? null : !hasExplicitFilters
                 ? state.Catalogue.Ordered.GroupBy(r => string.IsNullOrEmpty(r.FunctionKey) ? "UNCLASSIFIED" : r.FunctionKey, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count())
                 : currentAccess.SelectMany(a => a.CatalogueRoles).Select(RoleNames.Normalize).Distinct(StringComparer.Ordinal).GroupBy(r => areaOf!.GetValueOrDefault(r, "UNCLASSIFIED"), StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count());
             Dictionary<string, int>? assignmentDistribution = null;
@@ -144,22 +153,24 @@ public static class V1Dashboard
             }
             static object Source(string id, string name, bool enabled, bool configured, bool available, (string? Import, string? Checked) f) =>
                 new { id, name, enabled, configured, available, last_import = f.Import, last_checked = f.Checked };
-            // NAV-5 / RC-BUG-11: Directory & Data Health metrics and Data Sources & Configuration status are administrator-only.
-            // They are omitted for other roles; non-administrators keep full access to authorized operational figures.
-            if (!administrator) metrics.RemoveAll(m => DataHealthMetrics.Contains((string)m["id"]!) || (string)m["id"]! == "employees");
+            // R6-01: Operational identity-matching and position-change statistics (Directory & Identity Health) are returned
+            // to administrators and reviewers (strictly scoped by SAP User Group access scope) and omitted for viewers.
+            // Administrative Data Sources & Configuration, raw Employee Directory counts, and refresh timestamps remain administrator-only.
+            if (!administrator) metrics.RemoveAll(m => (string)m["id"]! == "employees");
+            if (!canReview) metrics.RemoveAll(m => IdentityHealthMetrics.Contains((string)m["id"]!));
             return Results.Ok(new
             {
                 metrics,
                 review_population = mapping ? people.Count : (int?)null,
-                scope = new { user_filters_applied = selectedNames is not null, organizational_basis = "current", access_semantics = matchingAccess is null ? "user_population" : "matching_access", role_distribution = selectedNames is null ? "catalogue" : "population",
+                scope = new { user_filters_applied = hasExplicitFilters, access_scope_empty = restrictedEmptyScope, organizational_basis = "current", access_semantics = matchingAccess is null ? "user_population" : "matching_access", role_distribution = !hasExplicitFilters ? "catalogue" : "population",
                     global_metrics = administrator ? new[] { "roles", "areas", "mappings", "employees" } : new[] { "roles", "areas", "mappings" } },
                 // Drill-down context: the resolved population as exact usernames when small enough to carry (detail pages apply exact usernames).
-                population_usernames = selectedNames is not null && selectedNames.Count <= 500 ? state.Users.Users.Values.Where(u => selectedNames.Contains(SubjectSelection.Key(u.Username))).Select(u => u.Username).OrderBy(u => u, StringComparer.Ordinal).ToArray() : null,
+                population_usernames = hasExplicitFilters && selectedNames is not null && selectedNames.Count <= 500 ? state.Users.Users.Values.Where(u => selectedNames.Contains(SubjectSelection.Key(u.Username))).Select(u => u.Username).OrderBy(u => u, StringComparer.Ordinal).ToArray() : null,
                 role_distribution = roleDistribution,
                 assignment_distribution = assignmentDistribution,
                 last_successful_refresh = administrator ? IsoTimestamp.Repair((string?)lifecycle?["last_successful_refresh"]) : null,
                 source_warning = (string?)null,
-                coverage_total = administrator ? coverageTotal : (int?)null,
+                coverage_total = canReview ? coverageTotal : (int?)null,
                 sources = administrator
                     ? new[]
                     {

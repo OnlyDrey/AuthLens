@@ -2,7 +2,8 @@ import {useReviewerName} from '@/hooks/useReviewerIdentity'
 import {Permission} from '@/components/Auth/Authentication'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Settings2, Trash2, UsersRound } from 'lucide-react'
+import { ArrowRight, Plus, Settings2, Trash2, UsersRound } from 'lucide-react'
+import { formatTimestamp } from '@/lib/dateFormat'
 import { addMembership, fetchUserClassification, removeMembership, type Classification, type Membership, type SuggestedGroup, type UserClassification, type ClassificationStatus } from '@/api/functionalGroups'
 import { Button } from '@/components/Shared/Button'
 import { Dialog } from '@/components/Shared/Dialog'
@@ -180,7 +181,7 @@ export function FunctionalGroupPanel({ username }: { username: string }) {
   )
 }
 
-/** Account Review dialog section: classification outcome for an employee whose Department or Job Title changed. Each membership is reconfirmed or removed on its own. */
+/** Account Review dialog section: classification outcome for an employee whose Department, Job Title or Manager changed. Each membership is reconfirmed or removed on its own (RC-UX-06). */
 export function FunctionalGroupReview({ username, department, title, manager, detectedAt }: {
   username: string
   department?: { previous: string; current: string }
@@ -192,23 +193,76 @@ export function FunctionalGroupReview({ username, department, title, manager, de
   const data = query.data, current = data?.classification
   const [open, setOpen] = useState(false)
   const changeId = current?.memberships.find(item => item.review)?.review?.change_id ?? ''
+  const hasChanges = Boolean(department || title || manager || detectedAt)
   return (
-    <section aria-label="Functional Group review" className="review-dialog-section">
-      <h3>Functional Group review</h3>
+    <section aria-label="Functional Group review" className="review-dialog-card">
+      <div className="review-dialog-card-head">
+        <h3>Functional Group review</h3>
+        {current && (
+          <Permission permission="admin">
+            <Button size="compact" onClick={() => setOpen(true)}>
+              <Settings2 size={14} aria-hidden="true" />
+              {current.status === 'Needs review' ? 'Review Functional Groups' : 'Manage groups'}
+            </Button>
+            {open && data && <ManageGroupsDialog username={username} data={data} changeId={changeId} onClose={() => setOpen(false)} />}
+          </Permission>
+        )}
+      </div>
       {query.isError ? <p role="alert">Functional Group data is unavailable.</p> : !current ? <LoadingState /> : (
         <>
-          <ul className="fg-memberships" aria-label="Functional Group memberships under review">{current.memberships.map(item => (
-            <li key={item.group_id} className="fg-membership"><div className="fg-membership-main"><strong className="fg-name">{item.group.name}</strong><ClassificationPill status={item.status} /></div></li>))}
-            {!current.memberships.length && <li className="ui-description">Unassigned</li>}</ul>
-          <dl className="profile-fields">
-            {department && <div><dt>Directory Department</dt><dd>{department.previous || '—'} → {department.current || '—'}</dd></div>}
-            {title && <div><dt>Job Title</dt><dd>{title.previous || '—'} → {title.current || '—'}</dd></div>}
-            {manager && <div><dt>Manager</dt><dd>{manager.previous || '—'} → {manager.current || '—'}</dd></div>}
-            {detectedAt && <div><dt>Change detected</dt><dd>{detectedAt}</dd></div>}
-          </dl>
+          {current.memberships.length > 0 ? (
+            <ul className="fg-review-list" aria-label="Functional Group memberships under review">
+              {current.memberships.map(item => (
+                <li key={item.group_id} className="fg-review-row">
+                  <strong className="fg-name">{item.group.name}{item.group.status === 'archived' && ' (archived)'}</strong>
+                  <ClassificationPill status={item.status} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="ui-description">Unassigned — no Functional Groups assigned.</p>
+          )}
+          {hasChanges && (
+            <dl className="review-change-summary" aria-label="Detected organizational changes">
+              {department && (
+                <div className="review-change-item">
+                  <dt>Directory Department</dt>
+                  <dd className="review-change-transition">
+                    <span className="review-change-prev">{department.previous || '—'}</span>
+                    <ArrowRight size={14} aria-hidden="true" className="review-change-arrow" />
+                    <span className="review-change-curr">{department.current || '—'}</span>
+                  </dd>
+                </div>
+              )}
+              {title && (
+                <div className="review-change-item">
+                  <dt>Job Title</dt>
+                  <dd className="review-change-transition">
+                    <span className="review-change-prev">{title.previous || '—'}</span>
+                    <ArrowRight size={14} aria-hidden="true" className="review-change-arrow" />
+                    <span className="review-change-curr">{title.current || '—'}</span>
+                  </dd>
+                </div>
+              )}
+              {manager && (
+                <div className="review-change-item">
+                  <dt>Manager</dt>
+                  <dd className="review-change-transition">
+                    <span className="review-change-prev">{manager.previous || '—'}</span>
+                    <ArrowRight size={14} aria-hidden="true" className="review-change-arrow" />
+                    <span className="review-change-curr">{manager.current || '—'}</span>
+                  </dd>
+                </div>
+              )}
+              {detectedAt && (
+                <div className="review-change-item">
+                  <dt>Change detected</dt>
+                  <dd className="review-change-time">{formatTimestamp(detectedAt)}</dd>
+                </div>
+              )}
+            </dl>
+          )}
           <p className="ui-description">Classification only. This does not record a SAP role decision and never changes SAP access.</p>
-          <Permission permission="admin"><Button onClick={() => setOpen(true)}>{current.status === 'Needs review' ? 'Review Functional Groups' : 'Manage groups'}</Button>
-          {open && data && <ManageGroupsDialog username={username} data={data} changeId={changeId} onClose={() => setOpen(false)} />}</Permission>
         </>
       )}
     </section>

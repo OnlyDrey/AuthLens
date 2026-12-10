@@ -117,34 +117,36 @@ export function AppLayout({
       >
         <div className="app-header-row max-w-screen-2xl mx-auto px-3 sm:px-4 min-h-[3.5rem] lg:min-h-[4.5rem] flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-3">
           <div className="app-navigation-trigger lg:hidden"><IconButton label="Open navigation" variant="ghost" aria-haspopup="dialog" aria-expanded={navigationOpen} disabled={settingsOpen} onClick={()=>setNavigationOpen(true)}><Menu size={22} aria-hidden="true"/></IconButton></div>
-          {/* Brand: clickable organization logo + identity navigating to Dashboard */}
-          <a
-            href={pageHref('dashboard')}
-            aria-label="Go to Dashboard"
-            className="app-brand app-brand-link"
-            onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
-              event.preventDefault()
-              onNavigateDashboard?.()
-            }}
-          >
-            <img
-              src={
-                organization?.name.trim()
-                  ? customLogo?.data_url || '/logo.png'
-                  : '/logo.png'
-              }
-              alt={
-                organization?.name.trim() && customLogo?.data_url
-                  ? `${organization.name} logo`
-                  : 'AuthLens'
-              }
-              className="h-12 w-auto max-w-40 object-contain flex-shrink-0"
-              onError={(e) => {
-                if (!e.currentTarget.src.endsWith('/logo.png'))
-                  e.currentTarget.src = '/logo.png'
+          {/* Brand: clickable organization logo navigating to Dashboard; organization name and system metadata stay non-interactive (RC-BUG-14) */}
+          <div className="app-brand">
+            <a
+              href={pageHref('dashboard')}
+              aria-label="Go to Dashboard"
+              className="app-brand-logo-link"
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                event.preventDefault()
+                onNavigateDashboard?.()
               }}
-            />
+            >
+              <img
+                src={
+                  organization?.name.trim()
+                    ? customLogo?.data_url || '/logo.png'
+                    : '/logo.png'
+                }
+                alt={
+                  organization?.name.trim() && customLogo?.data_url
+                    ? `${organization.name} logo`
+                    : 'AuthLens'
+                }
+                className="h-12 w-auto max-w-40 object-contain flex-shrink-0"
+                onError={(e) => {
+                  if (!e.currentTarget.src.endsWith('/logo.png'))
+                    e.currentTarget.src = '/logo.png'
+                }}
+              />
+            </a>
             <div className="min-w-0">
               <p
                 className="text-[var(--on-primary)] text-md leading-tight font-semibold truncate max-w-[38vw]"
@@ -163,7 +165,7 @@ export function AppLayout({
                 {organization?.client || '100'}
               </p>
             </div>
-          </a>
+          </div>
 
           <div className="hidden min-w-0 lg:block">{navigation}</div>
 

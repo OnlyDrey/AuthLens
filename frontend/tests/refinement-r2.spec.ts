@@ -75,7 +75,7 @@ test('multi-select shows Select all, Clear and Close with icons, and Clear is vi
   await expect(popup).toHaveCount(0)
 })
 
-test('Dashboard uses primary KPI cards, Access Landscape, Account Review and Directory & Data Health (DSH-02)', async ({ page }) => {
+test('Dashboard uses primary KPI cards, Access Landscape, Account Review and Directory & Identity Health (DSH-02)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/#session=browser-test-session')
   const dashboard = page.getByRole('region', { name: 'Dashboard', exact: true })
@@ -90,7 +90,7 @@ test('Dashboard uses primary KPI cards, Access Landscape, Account Review and Dir
   await expect(landscape.getByRole('button', { name: 'Expired assignment records', exact: true })).toHaveCount(0)
   const review = dashboard.getByRole('region', { name: 'Account Review', exact: true })
   await expect(review.locator('.progress-summary-value')).toContainText('%')
-  const directory = dashboard.getByRole('region', { name: 'Directory & Data Health', exact: true })
+  const directory = dashboard.getByRole('region', { name: 'Directory & Identity Health', exact: true })
   await expect(directory).toBeVisible()
   await expect(directory.getByRole('button', { name: 'Position changes', exact: true })).toBeVisible()
 })
@@ -134,13 +134,13 @@ test('Directory match donut shows exact percentages as text with mutually exclus
     await page.unrouteAll({ behavior: 'wait' })
     await mockDashboard(page, { matched, coverage: 264 })
     await page.goto('/#session=browser-test-session'); await page.reload()
-    const directory = section(page, 'Directory & Data Health')
+    const directory = section(page, 'Directory & Identity Health')
     const quality = directory.locator('[data-metric="directory_match_quality"]')
     await expect(quality).toContainText(percent) // numeric value independent of color
     await expect(quality).toContainText(`${matched} of 264 SAP identities matched`)
     await expect(quality.getByRole('img', { name: new RegExp(`SAP identity match coverage: ${percent.replace('.', '\\.')}`) })).toBeVisible()
   }
-  const directory = section(page, 'Directory & Data Health')
+  const directory = section(page, 'Directory & Identity Health')
   await expect(directory.getByRole('list', { name: 'Position changes', exact: true }).getByRole('button', { name: 'Position changes', exact: true })).toBeVisible()
 })
 
@@ -150,7 +150,7 @@ test('Role Distribution keeps five areas in the card, shows all in a dialog and 
   await page.goto('/#session=browser-test-session')
   const card = section(page, 'Role Distribution')
   await expect(card.getByRole('button', { name: /^Investigate .* catalogue roles$/ })).toHaveCount(5)
-  const heights = async () => Promise.all(['Access Landscape', 'Directory & Data Health', 'Account Review', 'Role Distribution', 'Assignment Distribution'].map(async name => Math.round((await section(page, name).boundingBox())!.height)))
+  const heights = async () => Promise.all(['Access Landscape', 'Directory & Identity Health', 'Account Review', 'Role Distribution', 'Assignment Distribution'].map(async name => Math.round((await section(page, name).boundingBox())!.height)))
   const before = await heights()
   const trigger = card.getByRole('button', { name: 'Show all 7 areas' })
   await trigger.click()
@@ -205,7 +205,7 @@ test('Dashboard uses three balanced columns on desktop, stacks responsively and 
     await page.goto('/#session=browser-test-session'); await page.reload()
     await expect(section(page, 'Role Distribution')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy()
-    const [landscape, directory, roles, sources] = await Promise.all(['Access Landscape', 'Directory & Data Health', 'Role Distribution', 'Data Sources & Configuration'].map(name => section(page, name).boundingBox()))
+    const [landscape, directory, roles, sources] = await Promise.all(['Access Landscape', 'Directory & Identity Health', 'Role Distribution', 'Data Sources & Configuration'].map(name => section(page, name).boundingBox()))
     if (width >= 1200) {
       expect(Math.abs(landscape!.y - directory!.y)).toBeLessThan(2); expect(Math.abs(directory!.y - roles!.y)).toBeLessThan(2)
       expect(directory!.x).toBeGreaterThan(landscape!.x); expect(roles!.x).toBeGreaterThan(directory!.x)

@@ -178,8 +178,12 @@ test('User Details classifies a user explicitly and keeps it separate from impor
   await expectReviewerProfile(dialog.getByLabel('Reviewer'))
   await dialog.getByRole('button', { name: 'Add 1 group' }).click()
   await expect(panel).toContainText(name)
-  await expect(panel).toContainText('Confirmed')
-  await expect(panel).toContainText((await(await request.get('/api/reviewer-profile',{headers})).json()).identity.display_name)
+  // USR-01: User Details shows compact pills; confirmation status and reviewer live in Manage groups.
+  await panel.getByRole('button', { name: 'Manage groups', exact: true }).click()
+  const manage = page.getByRole('dialog', { name: 'Functional Groups for DEMO_FG' })
+  await expect(manage).toContainText('Confirmed')
+  await expect(manage).toContainText((await(await request.get('/api/reviewer-profile',{headers})).json()).identity.display_name)
+  await manage.getByRole('button', { name: 'Cancel', exact: true }).click()
   // Stale write is refused over HTTP and surfaces no overwrite.
   const stale = await request.put('/api/functional-groups/users/DEMO_FG', { headers, data: { group_id: null, rationale: 'x', reviewer: 'R', expected_revision: 0 } })
   expect(stale.status()).toBe(409)
@@ -309,11 +313,16 @@ test('User Access shows Directory job title and department, group chips with ove
   expect((await request.post(`/api/functional-groups/${ids[3]}/archive`, { headers })).ok()).toBeTruthy()
   await row.getByRole('link',{name:'DEMO_FG',exact:true}).click()
   const profile = page.getByRole('region', { name: 'Functional Group', exact: true })
-  // Memberships of active groups first; the archived group's membership is kept and listed separately.
-  await expect(profile.getByRole('list', { name: 'Functional Group memberships', exact: true }).getByRole('listitem')).toHaveCount(3)
-  await expect(profile.getByRole('list', { name: 'Archived Functional Group memberships', exact: true }).getByRole('listitem')).toHaveText([new RegExp(`^${names[3]} \\(archived\\)`)])
-  await expect(profile).toContainText(/Last confirmed \d{2}\.\d{2}\.\d{4} \d{2}:\d{2} by /)
-  await expect(profile).not.toContainText('Unknown')
+  // USR-01: User Details renders compact wrapping pills; Manage groups holds detailed memberships (active + archived) and real confirmation time.
+  for (const n of names.slice(0, 3)) await expect(profile).toContainText(n)
+  await profile.getByRole('button', { name: 'Manage groups', exact: true }).click()
+  const manage = page.getByRole('dialog', { name: 'Functional Groups for DEMO_FG' })
+  const items = manage.getByRole('list', { name: 'Current Functional Groups', exact: true }).getByRole('listitem')
+  await expect(items).toHaveCount(4)
+  await expect(manage).toContainText(`${names[3]} (archived)`)
+  await expect(manage).toContainText(/Last confirmed \d{2}\.\d{2}\.\d{4} \d{2}:\d{2} by /)
+  await expect(manage).not.toContainText('Unknown')
+  await manage.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect((await classify(request, null)).ok()).toBeTruthy()                        // leave DEMO_FG unassigned for the other tests
 })
 

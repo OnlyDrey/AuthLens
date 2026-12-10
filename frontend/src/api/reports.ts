@@ -101,13 +101,24 @@ export interface ReportRunPayload {
   xlsx_options: Record<string, unknown>
 }
 
+export interface FindingsComparison {
+  since?: string | null
+  previous_findings: number
+  current_findings: number
+  newly_detected: number
+  no_longer_detected: number
+  net_reduction: number
+  reduction_pct: number | null
+}
+
 export interface ReportPreviewResponse {
   total_rows: number
   scope_note?: string
   columns?: { key: string; label: string }[]
   rows?: string[][]
   summary?: Record<string, number>
-  totals?: { users: number; risks: number; activities: number }
+  totals?: { users: number; risks: number; activities: number; findings?: number; total_risk_findings?: number; total_activity_findings?: number }
+  findings_comparison?: FindingsComparison | null
   sections?: { key: string; title: string; rows: number }[]
   status?: string
   status_statement?: string

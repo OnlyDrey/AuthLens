@@ -6,11 +6,11 @@ import {FilterLayout,PageToolbar} from '@/components/Shared/FilterLayout'
 import {useModules} from '@/hooks/useModules'
 import {ModuleBadge} from '@/components/Modules/ModuleBadge'
 import {useSourceEvidence} from '@/components/Settings/SourceStatus'
-import { PageHeader, SectionHeader, StatusBadge, Toolbar } from '@/components/Shared/Presentation'
+import { EmptyState, PageHeader, SectionHeader, StatusBadge, Toolbar } from '@/components/Shared/Presentation'
 import { ModeBadge } from '@/components/Shared/StatusBadges'
-import { RefreshCw, AlertTriangle, Loader2, CircleDashed, LayoutDashboard, ShieldAlert, ShieldCheck, HeartPulse, BarChart3, SlidersHorizontal, UsersRound as ConflictUsers, Layers, ExternalLink, Eraser } from 'lucide-react'
+import { RefreshCw, AlertTriangle, CheckCircle2, Loader2, CircleDashed, LayoutDashboard, ShieldAlert, ShieldCheck, HeartPulse, BarChart3, SlidersHorizontal, UsersRound as ConflictUsers, Layers, ExternalLink, Eraser } from 'lucide-react'
 import { formatTimestamp } from '@/lib/dateFormat'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   ArrowUpRight,
   ClipboardCheck,
@@ -75,8 +75,9 @@ function DataLifecycleStatus({ state, validatedAt, warning, onConfigure, canAdmi
   if (!text[state]) return null
   return (
     <p className="dashboard-status" data-state={state} role={state === 'refresh-failed' ? 'alert' : 'status'} aria-live="polite">
-      {(state === 'refreshing' || state === 'initial-load' || state === 'loading') && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
-      {state === 'refresh-failed' && <AlertTriangle size={14} aria-hidden="true" />}
+      {(state === 'refreshing' || state === 'initial-load' || state === 'loading') && <Loader2 size={14} className="dashboard-status-icon animate-spin" aria-hidden="true" />}
+      {state === 'ready' && <CheckCircle2 size={14} className="dashboard-status-icon" data-tone="success" aria-hidden="true" />}
+      {(state === 'refresh-failed' || state === 'unavailable') && <AlertTriangle size={14} className="dashboard-status-icon" data-tone="warning" aria-hidden="true" />}
       <span>{text[state]}</span>
     </p>
   )
@@ -98,35 +99,50 @@ interface Source {
   last_import?:string|null
   last_checked?:string|null
 }
+interface SodOverviewResponse {
+  governance: {
+    available: boolean
+    reason?: string | null
+    missing?: string[]
+    users_with_conflicts?: number
+    user_risk_findings?: number
+    activities?: Record<string, number>
+    acceptance?: Record<string, number>
+    review_coverage?: Record<string, { total: number; reviewed: number }>
+    remediation?: { open_actions: number; overdue: number }
+  }
+}
+interface DashboardResponse {
+  metrics: Metric[]
+  sources?: Source[] | null
+  role_distribution?: Record<string, number> | null
+  assignment_distribution?: Record<string, number> | null
+  review_population?: number | null
+  scope?: { user_filters_applied: boolean; access_scope_empty?: boolean; access_semantics?: string; role_distribution?: string; global_metrics?: string[] }
+  population_usernames?: string[] | null
+  coverage_total?: number
+  last_successful_refresh?: string | null
+  source_warning?: string | null
+  notice: string
+}
 export function Dashboard() {
-  const { canAdmin } = useAuthentication()
+  const { canAdmin, canReview, user } = useAuthentication()
   const { view, change } = useViewHistory(),
     { loading } = useApplicationData()
   const [filters,setFilters]=useState<DashboardFilterValue>(emptyDashboardFilters)
   const subjectParameters=dashboardFilterParams(filters).toString(),activeCount=activeFilterCount(filters),filtered=activeCount>0
+  const userScopeKey = user ? `${user.id}:${user.role}:${user.access_scope ?? 'all'}:${(user.access_groups ?? []).join(',')}` : 'local'
   const sourceEvidence=useSourceEvidence('roles', canAdmin)
   const configuration=useQuery({queryKey:['configuration'],queryFn:fetchConfiguration})
   const sodEnabled=configuration.data?.settings.features?.sod===true
-  const sodSummary=useQuery({queryKey:['sod-overview',subjectParameters],enabled:sodEnabled,placeholderData:keepPreviousData,queryFn:({signal})=>apiRequest<{governance:{available:boolean;reason?:string|null;missing?:string[];users_with_conflicts?:number;user_risk_findings?:number;activities?:Record<string,number>;acceptance?:Record<string,number>;review_coverage?:Record<string,{total:number;reviewed:number}>;remediation?:{open_actions:number;overdue:number}}}>('/api/sod/overview'+(subjectParameters?'?'+subjectParameters:''),'GET',undefined,signal)})
+  const sodSummary=useQuery<SodOverviewResponse>({queryKey:['sod-overview',subjectParameters,userScopeKey],enabled:sodEnabled,placeholderData:(prev,prevQuery)=>prevQuery?.queryKey[2]===userScopeKey?prev:undefined,queryFn:({signal})=>apiRequest<SodOverviewResponse>('/api/sod/overview'+(subjectParameters?'?'+subjectParameters:''),'GET',undefined,signal)})
   const openSod=(sodView:'overview'|'risk-matrix'|'activity-matrix'|'reviews')=>change({page:'sod',sodView,settings:false,detailRole:null,sodFilters:{...view.sodFilters,shared:{...view.sodFilters?.shared,...subjectFilters}}})
   const openReviews=(reviewsView:'overview'|'queue'|'remediation')=>change({page:'reviews',reviewsView,settings:false,detailRole:null,sodFilters:{...view.sodFilters,shared:{...view.sodFilters?.shared,...subjectFilters}}})
-  const query = useQuery({
-    queryKey: ['dashboard',subjectParameters],
-    placeholderData: keepPreviousData,
+  const query = useQuery<DashboardResponse>({
+    queryKey: ['dashboard',subjectParameters,userScopeKey],
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === userScopeKey ? prev : undefined),
     queryFn: ({ signal }) =>
-      apiRequest<{
-        metrics: Metric[]
-        sources?: Source[] | null
-        role_distribution?:Record<string,number>|null
-        assignment_distribution?:Record<string,number>|null
-        review_population?:number|null
-        scope?:{user_filters_applied:boolean;access_semantics?:string;role_distribution?:string;global_metrics?:string[]}
-        population_usernames?:string[]|null
-        coverage_total?: number
-        last_successful_refresh?: string | null
-        source_warning?: string | null
-        notice: string
-      }>('/api/dashboard'+(subjectParameters?'?'+subjectParameters:''), 'GET', undefined, signal),
+      apiRequest<DashboardResponse>('/api/dashboard'+(subjectParameters?'?'+subjectParameters:''), 'GET', undefined, signal),
   })
   type DashboardData = NonNullable<typeof query.data>
   /** Drill-down context. Dimensions that only the dashboard knows are carried as the resolved usernames (up to 500); otherwise the organization filters travel as they are. */
@@ -181,11 +197,12 @@ export function Dashboard() {
     return { unavailable, value }
   }
   /** One metric as an information row. `primary` gives the figure more weight; `label` overrides the API wording. */
-  const row = (metric: Metric, opts: { primary?: boolean; label?: string } = {}) => {
+  const row = (metric: Metric, opts: { primary?: boolean; label?: string; disabled?: boolean; note?: string } = {}) => {
     const Icon = iconFor(metric), { unavailable, value } = present(metric)
     return <InfoRow key={metric.id} primary={opts.primary} icon={<Icon size={opts.primary ? 18 : 16} aria-hidden="true" />} label={opts.label ?? metric.label} ariaLabel={opts.label ?? metric.label} title={metric.context} value={value} data={{ metric: metric.id }}
       tone={kpiTone(metric.id, metric.value)}
-      note={unavailable ? metric.unavailable_reason : globalMetrics.includes(metric.id) ? 'Global: not limited by the dashboard filters' : undefined} onClick={() => open(metric)} navigates />
+      note={opts.note ?? (unavailable ? metric.unavailable_reason : globalMetrics.includes(metric.id) ? 'Global: not limited by the dashboard filters' : undefined)}
+      onClick={opts.disabled ? undefined : () => open(metric)} navigates={!opts.disabled} />
   }
   const [allAreas,setAllAreas]=useState(false)
   const modules=useModules()
@@ -268,16 +285,18 @@ export function Dashboard() {
     </DashboardSection>
   )
 
-  /** D. Directory & Data Health: administrator-only identity match donut (mutually exclusive) plus separate position changes. */
+  /** D. Directory & Identity Health (R6-01): administrator and reviewer identity match donut (mutually exclusive, scoped by SAP User Group) plus separate position changes. */
   const renderDirectory = (d: DashboardData) => {
-    // NAV-5: the whole card is administrator-only (the backend also leaves its figures out for other roles); no reduced version is shown.
-    if (!canAdmin) return null
+    // R6-01: visible to administrators and reviewers only (omitted on both backend and frontend for viewers; no unused grid space).
+    if (!canReview) return null
     const matched = metricOf(d, 'email_matches'), missing = metricOf(d, 'directory_missing'), ambiguous = metricOf(d, 'directory_ambiguous'), positions = metricOf(d, 'position_changes')
-    const total = d.coverage_total || 0
-    const percent = matched?.value != null && total ? (matched.value / total) * 100 : null
+    const total = d.coverage_total ?? 0
+    const percent = matched?.value != null && total > 0 ? (matched.value / total) * 100 : null
+    const emptyScope = d.scope?.access_scope_empty === true
+    const emptyPopulation = emptyScope || (total === 0 && (d.review_population ?? 0) === 0)
     return (
-      <DashboardSection key="directory-health" title="Directory & Data Health" icon={<HeartPulse size={18} aria-hidden="true" />}
-        tip={<><p>The percentage is the share of SAP users matched to the Employee Directory. It describes directory matching quality only, not the health of other data sources or any SAP authorization.</p><p>{MATCH_HEALTH_LEGEND} The percentage is always shown as text.</p><p>Position changes are independent of matching and never change the percentage.</p></>}>
+      <DashboardSection key="directory-health" title="Directory & Identity Health" icon={<HeartPulse size={18} aria-hidden="true" />}
+        tip={<><p>Shows how SAP identities in your authorized scope match records in the Employee Directory, together with pending department or job title changes for account review. Does not measure SAP authorization.</p><p>{MATCH_HEALTH_LEGEND} The percentage is always shown as text.</p><p>Position changes are tracked separately from identity matching and never affect the matching percentage.</p></>}>
         {percent !== null && matched?.value != null && missing?.value != null && ambiguous?.value != null ? (
           <div data-metric="directory_match_quality">
             <DonutChart
@@ -294,12 +313,16 @@ export function Dashboard() {
             />
           </div>
         ) : (
-          <p className="ui-description">{matched?.unavailable_reason ?? 'Directory matching is unavailable.'}</p>
+          <EmptyState>{matched?.unavailable_reason || 'Directory matching is unavailable.'}</EmptyState>
         )}
         {positions && (
           <div className="mt-auto border-t border-[var(--border)] pt-2">
             <InfoList label="Position changes">
-              {row(positions, { label: 'Position changes' })}
+              {row(positions, {
+                label: 'Position changes',
+                disabled: emptyPopulation || positions.value === null,
+                note: emptyScope ? 'No authorized SAP users in scope' : undefined,
+              })}
             </InfoList>
           </div>
         )}
@@ -416,7 +439,7 @@ export function Dashboard() {
       <DashboardSection key="sod" title="Segregation of Duties" icon={<ShieldAlert size={18} aria-hidden="true" />} footnote={footnote}>
         <div className="dashboard-card-state">
           <p className="text-sm text-[var(--muted)]">SoD analysis is not available. {cause}</p>
-          {g.reason !== 'sod_disabled' && canAdmin && <Button size="compact" onClick={() => change({ settings: true, settingsTarget: first.target })}><Database size={14} aria-hidden="true"/>Open {first.label === 'SoD matrix' ? 'SoD' : first.label} source</Button>}
+          {g.reason !== 'sod_disabled' && canAdmin && <Button size="compact" onClick={() => change({ settings: true, settingsTarget: `data-sources/${first.target}` })}><Database size={14} aria-hidden="true"/>Open {first.label === 'SoD matrix' ? 'SoD' : first.label} source</Button>}
         </div>
       </DashboardSection>
     )
@@ -458,7 +481,7 @@ export function Dashboard() {
               return (
                 <li key={source.id}>
                   {canAdmin ? (
-                    <button type="button" className="dashboard-source" data-state={state.key} data-source={source.id} aria-label={`${SOURCE_NAMES[source.id] ?? source.name}: ${state.label}. Open source settings`} onClick={() => change({ settings: true, settingsTarget: source.id as 'roles' | 'users' | 'employees' | 'sod' })}>
+                    <button type="button" className="dashboard-source" data-state={state.key} data-source={source.id} aria-label={`${SOURCE_NAMES[source.id] ?? source.name}: ${state.label}. Open source settings`} onClick={() => change({ settings: true, settingsTarget: `data-sources/${source.id}` as 'data-sources/roles' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod' })}>
                       {body}
                     </button>
                   ) : (
@@ -486,7 +509,7 @@ export function Dashboard() {
   return (
     <section aria-label="Dashboard" className="space-y-4">
       <PageHeader title="Dashboard" icon={<LayoutDashboard size={22} aria-hidden="true"/>}/>
-      <FilterLayout workspace="dashboard" label="Filters" storageKey="authlens-dashboard-filter-sidebar" defaultOpen={false} activeCount={activeCount}
+      <FilterLayout workspace="dashboard" label="Filters" storageKey="authlens-dashboard-filter-sidebar" defaultOpen={false} persistOpen={false} activeCount={activeCount}
         onClear={()=>setFilters(emptyDashboardFilters())} clearDisabled={!filtered} clearLabel="Reset dashboard filters"
         toolbar={<PageToolbar lead={<div className="flex flex-wrap items-center gap-2"><ScopeBadge kind={filtered ? 'filtered' : 'global'} /><p className="ui-description dashboard-scope" role="status" aria-label="Dashboard scope">{filtered
           ? `Filtered overview: user metrics count the selected user population${dashboardOnly&&query.data&&!population?'; drill-down opens with the organization filters only because the population has more than 500 users':''}. Global totals are marked.`

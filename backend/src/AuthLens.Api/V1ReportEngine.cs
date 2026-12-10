@@ -131,7 +131,7 @@ public static class V1ReportEngine
             return Bad("Select a review period for Formal Access Review.");
         var (options, errors) = SodReports.ParseOptions(req.DocumentOptions);
         if (options is null) return Results.Json(new { detail = errors }, statusCode: 422);
-        var model = await SodReports.BuildModelAsync(http.RequestServices, req.Context, options, ct);
+        var model = await SodReports.BuildModelAsync(http.RequestServices, req.Context, options, ct, Actors.Current(http));
         if (preview)
         {
             var sections = (model["sections"] as JsonArray ?? []).Select(s => new
@@ -140,10 +140,25 @@ public static class V1ReportEngine
                 title = (string?)s?["title"] ?? "",
                 rows = (s?["tables"] as JsonArray ?? []).Sum(t => Math.Max(0, (t?.AsArray().Count ?? 0) - 1)),
             }).ToList();
+            var execMetrics = (model["sections"] as JsonArray ?? [])
+                .FirstOrDefault(s => (string?)s?["key"] == "executive")?["tables"]?[0] as JsonArray;
+            int MetricInt(string measure)
+            {
+                var row = execMetrics?.Skip(1).FirstOrDefault(r => (string?)r?[0] == measure);
+                return int.TryParse((string?)row?[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+            }
+            var summary = new Dictionary<string, int>
+            {
+                ["users_with_conflicts"] = MetricInt("Users with detected potential conflicts"),
+                ["total_risk_findings"] = MetricInt("Detected potential conflicts"),
+            };
+            if (execMetrics?.Skip(1).Any(r => (string?)r?[0] == "Activities in review scope") == true)
+                summary["total_activity_findings"] = MetricInt("Activities in review scope");
             return Results.Ok(new
             {
                 total_rows = sections.Sum(s => s.rows),
                 sections,
+                summary,
                 status = (string?)model["status"] ?? "",
                 status_statement = (string?)model["status_statement"] ?? "",
                 snapshot_checksum = (string?)model["snapshot_checksum"] ?? "",
@@ -179,12 +194,13 @@ public static class V1ReportEngine
                 else if (selectedCols.Select(i => dsCols[i].Key).FirstOrDefault(currentOnly.Contains) is { } badCol)
                     return Bad($"{badCol} needs current data; frozen review-period evidence does not contain it and current data is never substituted.");
             }
-            var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: true, ct);
-            var scope = await SodScope.ScopedAsync(services, q, ct);
+            var actor = Actors.Current(http);
+            var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: true, ct, actor);
+            var scope = await SodScope.ScopedAsync(services, q, ct, actor);
             Func<string, string> employee = _ => "", functional = _ => "", department = _ => "", manager = _ => "", description = _ => "";
             if (!frozen && selectedCols.Any(i => currentOnly.Contains(dsCols[i].Key)))
             {
-                var snapshot = await services.GetRequiredService<SnapshotService>().GetAsync(ct);
+                var snapshot = UserAccessScope.ScopeSnapshot(actor, await services.GetRequiredService<SnapshotService>().GetAsync(ct));
                 var settings = await services.GetRequiredService<V1Settings>().GetAsync(ct);
                 var byKey = snapshot.Users.Users.Values.GroupBy(u => SubjectSelection.Key(u.Username)).ToDictionary(g => g.Key, g => g.First(), Ordinal);
                 var directory = V1Employees.Available(snapshot, settings);
@@ -225,10 +241,18 @@ public static class V1ReportEngine
                     ]);
                 }
 
+            var scopeRiskFindings = scope.View.Values.Sum(e => e.Findings.Count);
+            var scopeActivityFindings = scope.View.Values.Sum(e => e.Activities.Count);
             var extra = new Dictionary<string, object?>
             {
                 ["ambiguous_excluded"] = ambiguous,
-                ["scope_note"] = $"Operational SAP role removal list ({(frozen ? "frozen period" : "current evidence")}). Deduplicated exact user-role pairs; {ambiguous} mixed-decision role pair(s) excluded.",
+                ["summary"] = new Dictionary<string, int>
+                {
+                    ["eligible_role_removals"] = rows.Count,
+                    ["total_risk_findings"] = scopeRiskFindings,
+                    ["total_activity_findings"] = scopeActivityFindings,
+                },
+                ["scope_note"] = $"Operational SAP role removal list ({(frozen ? "frozen period" : "current evidence")}). Deduplicated exact user-role pairs; {ambiguous} mixed-decision role pair(s) excluded. Scope context: {scopeRiskFindings} risk finding(s), {scopeActivityFindings} activity finding(s).",
             };
             if (preview) return PreviewJson(dsCols, selectedCols, rows, extra);
             var fileBase = $"authlens-role-removal-list-{TodayIso()}";
@@ -241,6 +265,8 @@ public static class V1ReportEngine
                     ("Generated", DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)),
                     ("Eligible removals", rows.Count.ToString(CultureInfo.InvariantCulture)),
                     ("Excluded (mixed decisions)", ambiguous.ToString(CultureInfo.InvariantCulture)),
+                    ("Total Risk Findings (in scope)", scopeRiskFindings.ToString(CultureInfo.InvariantCulture)),
+                    ("Total Activity Findings (in scope)", scopeActivityFindings.ToString(CultureInfo.InvariantCulture)),
                     ("Safeguard", "Includes only exact user-role combinations where every visible assignment is decided Removal required. Recommendations are not proof of removal in SAP."),
                 ]);
                 var dataSheet = BuildTabularSheet("Role Removal List", dsCols, selectedCols, rows, freezeCols: Math.Min(2, selectedCols.Length));
@@ -257,6 +283,7 @@ public static class V1ReportEngine
                     ("Scope and Safeguards", [
                         $"Context: {(frozen ? $"Review period {req.Context}" : "Current live evidence")}.",
                         $"Eligible deduplicated user-role removals: {rows.Count}. Excluded mixed-decision user-role combinations: {ambiguous}.",
+                        $"Detected conflict scope: {scopeRiskFindings} distinct risk finding(s) (user, risk) and {scopeActivityFindings} distinct activity finding(s) (user, activity).",
                     ], []),
                     ("Operational Role Removals", rows.Count == 0 ? ["No role assignments meet the unambiguous removal eligibility rule in this scope."] : [],
                         rows.Count == 0 ? [] : [BuildDocTable(dsCols, selectedCols, rows)]),
@@ -270,7 +297,7 @@ public static class V1ReportEngine
         var (remOpts, remErrors) = SodReports.ParseRemediationOptions(remOptsNode);
         if (remOpts is null) return Results.Json(new { detail = remErrors }, statusCode: 422);
         var popFilters = PickOrgFilters(req.Filters);
-        var model = await SodReports.BuildRemediationAsync(services, req.Context, remOpts, ct, popFilters.Count > 0 ? popFilters : null);
+        var model = await SodReports.BuildRemediationAsync(services, req.Context, remOpts, ct, popFilters.Count > 0 ? popFilters : null, Actors.Current(http));
         var rawRows = (model["rows"] as JsonArray ?? []).Select(r => r!.AsObject()).ToList();
         var tableRows = rawRows.Select(r => new string?[]
         {
@@ -280,11 +307,28 @@ public static class V1ReportEngine
             (string?)r["verification"], (string?)r["controls"], (string?)r["reason"],
         }).ToList();
 
+        var distinctRemRiskFindings = rawRows
+            .SelectMany(r => (r["risks"] as JsonArray ?? []).Select(rk => ((string?)r["user"] ?? "", (string?)rk ?? "")))
+            .Where(pair => pair.Item1.Length > 0 && pair.Item2.Length > 0)
+            .Distinct()
+            .Count();
+        var distinctRemActivityFindings = rawRows
+            .Select(r => ((string?)r["user"] ?? "", (string?)r["activity"] ?? ""))
+            .Where(pair => pair.Item1.Length > 0 && pair.Item2.Length > 0)
+            .Distinct()
+            .Count();
+
         if (preview)
             return PreviewJson(dsCols, selectedCols, tableRows, new()
             {
                 ["model_checksum"] = (string?)model["model_checksum"] ?? "",
-                ["scope_note"] = $"Remediation recommendations ({(req.Context == "current" ? "current evidence" : $"period {req.Context}")}). Distinguishes recommendations, recorded actions and SAP-verified removals.",
+                ["summary"] = new Dictionary<string, int>
+                {
+                    ["remediation_rows"] = tableRows.Count,
+                    ["total_risk_findings"] = distinctRemRiskFindings,
+                    ["total_activity_findings"] = distinctRemActivityFindings,
+                },
+                ["scope_note"] = $"Remediation recommendations ({(req.Context == "current" ? "current evidence" : $"period {req.Context}")}). {distinctRemRiskFindings} distinct risk finding(s), {distinctRemActivityFindings} distinct activity finding(s). Distinguishes recommendations, recorded actions and SAP-verified removals.",
             });
 
         var baseName = $"authlens-access-remediation-{req.Context}-{TodayIso()}";
@@ -296,7 +340,9 @@ public static class V1ReportEngine
                 ("Context", req.Context == "current" ? "Current evidence" : req.Context),
                 ("Prepared by", remOpts.PreparedBy),
                 ("Report date", remOpts.ReportDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-                ("Rows", tableRows.Count.ToString(CultureInfo.InvariantCulture)),
+                ("Remediation rows", tableRows.Count.ToString(CultureInfo.InvariantCulture)),
+                ("Total Risk Findings", distinctRemRiskFindings.ToString(CultureInfo.InvariantCulture)),
+                ("Total Activity Findings", distinctRemActivityFindings.ToString(CultureInfo.InvariantCulture)),
                 ("Note", "Recommendations and manually completed actions are not proof of removal; verification reflects newer imported SAP evidence."),
             ]);
             var dataSheet = BuildTabularSheet("Remediation", dsCols, selectedCols, tableRows, freezeCols: 1);
@@ -310,8 +356,9 @@ public static class V1ReportEngine
     private static async Task<IResult> RunUserAccessProfileAsync(HttpContext http, V1Reports.CatalogEntry def, ReportRequest req, bool preview, CancellationToken ct)
     {
         var services = http.RequestServices;
+        var actor = Actors.Current(http);
         var snapshots = services.GetRequiredService<SnapshotService>();
-        var snapshot = await snapshots.GetAsync(ct);
+        var snapshot = UserAccessScope.ScopeSnapshot(actor, await snapshots.GetAsync(ct));
         if (snapshot.Ids.Users is null) return Results.Json(new { detail = "No validated User Access dataset is loaded." }, statusCode: 409);
         var settings = await services.GetRequiredService<V1Settings>().GetAsync(ct);
         var today = V1Access.Today();
@@ -338,7 +385,7 @@ public static class V1ReportEngine
         var fgData = await services.GetRequiredService<FunctionalGroupStore>().ReadAsync(ct);
         var fgClasses = FunctionalGroupStore.ClassificationMap(fgData);
         var fgLabels = FunctionalGroupStore.ListGroups(fgData).ToDictionary(g => (string)g["id"]!, g => (string)g["name"]!, Ordinal);
-        var (subjectNames, selErr) = await SubjectSelection.ResolveAsync(services, q, ct);
+        var (subjectNames, selErr) = await SubjectSelection.ResolveAsync(services, q, ct, actor: actor);
         if (selErr is not null) return selErr;
 
         Dictionary<string, object?>? MatchDir(SapUser sap) =>
@@ -566,8 +613,9 @@ public static class V1ReportEngine
     private static async Task<IResult> RunSodMatrixAsync(HttpContext http, ReportRequest req, bool preview, CancellationToken ct)
     {
         var services = http.RequestServices;
-        var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct);
-        var scope = await SodScope.ScopedAsync(services, q, ct);
+        var actor = Actors.Current(http);
+        var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct, actor);
+        var scope = await SodScope.ScopedAsync(services, q, ct, actor);
 
         if (req.Dataset == "group_heatmap")
         {
@@ -584,16 +632,19 @@ public static class V1ReportEngine
             var totalUsers = (int)(totals["users"] ?? 0);
             var totalRisks = (int)(totals["risks"] ?? 0);
             var totalActivities = (int)(totals["activities"] ?? 0);
+            var totalFindings = (int)(totals["findings"] ?? 0);
+            var totalRiskFindings = (int)(totals["user_risk"] ?? 0);
+            var totalActivityFindings = (int)(totals["user_activity"] ?? 0);
 
             var isRiskMode = mode == "risk";
             var modeHeader = isRiskMode ? "Risks" : "Activities";
             var modeTotal = isRiskMode ? totalRisks : totalActivities;
 
-            var headers = new List<string> { "SAP user group", "Users", modeHeader };
+            var headers = new List<string> { "SAP user group", "Users", modeHeader, "Findings" };
             headers.AddRange(dynamicCols.Select(c => c.Id));
             var maxCell = Math.Max(1, groupRows.SelectMany(r => r["cells"]!.AsObject().Select(c => (int)(c.Value!["users"] ?? 0))).DefaultIfEmpty(1).Max());
 
-            var csvCols = headers.Select((h, i) => new CsvColumn(i < 3 ? h.ToLowerInvariant().Replace(' ', '_') : h, h)).ToList();
+            var csvCols = headers.Select((h, i) => new CsvColumn(i < 4 ? h.ToLowerInvariant().Replace(' ', '_') : h, h)).ToList();
             var selected = Enumerable.Range(0, csvCols.Count).ToArray();
             var stringRows = groupRows.Select(r =>
             {
@@ -602,16 +653,31 @@ public static class V1ReportEngine
                 arr[0] = (string?)r["user"];
                 arr[1] = ((int)(r["users"] ?? 0)).ToString(CultureInfo.InvariantCulture);
                 arr[2] = ((int)(r[isRiskMode ? "risks" : "activities"] ?? 0)).ToString(CultureInfo.InvariantCulture);
+                arr[3] = ((int)(r["findings"] ?? 0)).ToString(CultureInfo.InvariantCulture);
                 for (var i = 0; i < dynamicCols.Count; i++)
-                    arr[3 + i] = cells.TryGetPropertyValue(dynamicCols[i].Id, out var c) && c is not null ? ((int)(c["users"] ?? 0)).ToString(CultureInfo.InvariantCulture) : "0";
+                    arr[4 + i] = cells.TryGetPropertyValue(dynamicCols[i].Id, out var c) && c is not null ? ((int)(c["users"] ?? 0)).ToString(CultureInfo.InvariantCulture) : "0";
                 return arr;
             }).ToList();
 
             if (preview)
                 return PreviewJson(csvCols, selected, stringRows, new()
                 {
-                    ["totals"] = new { users = totalUsers, risks = totalRisks, activities = totalActivities },
-                    ["scope_note"] = $"SAP User Group Heatmap ({mode} mode · {req.Context}). Totals: {totalUsers} users, {modeTotal} {modeHeader.ToLowerInvariant()} (deduplicated across complete scope).",
+                    ["totals"] = new
+                    {
+                        users = totalUsers,
+                        risks = totalRisks,
+                        activities = totalActivities,
+                        findings = totalFindings,
+                        total_risk_findings = totalRiskFindings,
+                        total_activity_findings = totalActivityFindings,
+                    },
+                    ["summary"] = new Dictionary<string, int>
+                    {
+                        ["distinct_users"] = totalUsers,
+                        [isRiskMode ? "distinct_risks" : "distinct_activities"] = modeTotal,
+                        [isRiskMode ? "total_risk_findings" : "total_activity_findings"] = totalFindings,
+                    },
+                    ["scope_note"] = $"SAP User Group Heatmap ({mode} mode · {req.Context}). Totals: {totalUsers} users, {modeTotal} {modeHeader.ToLowerInvariant()}, {totalFindings} {(isRiskMode ? "risk" : "activity")} findings (deduplicated across complete scope).",
                 });
 
             var fileBase = $"authlens-sod-group-{mode}-heatmap-{TodayIso()}";
@@ -621,11 +687,12 @@ public static class V1ReportEngine
                 totalsRow[0] = "Totals";
                 totalsRow[1] = totalUsers.ToString(CultureInfo.InvariantCulture);
                 totalsRow[2] = modeTotal.ToString(CultureInfo.InvariantCulture);
-                for (var i = 0; i < dynamicCols.Count; i++) totalsRow[3 + i] = dynamicCols[i].Users.ToString(CultureInfo.InvariantCulture);
+                totalsRow[3] = totalFindings.ToString(CultureInfo.InvariantCulture);
+                for (var i = 0; i < dynamicCols.Count; i++) totalsRow[4 + i] = dynamicCols[i].Users.ToString(CultureInfo.InvariantCulture);
                 return CsvDownload(http, $"{fileBase}.csv", csvCols, selected, [.. stringRows, totalsRow], req.Delimiter);
             }
 
-            // XLSX: preserve numeric matrix cells, restrained heatmap fills, frozen header & SAP user group column, and deduplicated Totals footer (SOD-02).
+            // XLSX: preserve numeric matrix cells, restrained heatmap fills, frozen header & SAP user group column, and deduplicated Totals footer (SOD-02 / RC-UX-05).
             var xlsxRows = new List<IReadOnlyList<XlsxCell>>();
             foreach (var r in groupRows)
             {
@@ -635,6 +702,7 @@ public static class V1ReportEngine
                     XlsxCell.Text((string?)r["user"]),
                     XlsxCell.Int((int)(r["users"] ?? 0)),
                     XlsxCell.Int((int)(r[isRiskMode ? "risks" : "activities"] ?? 0)),
+                    XlsxCell.Int((int)(r["findings"] ?? 0)),
                 };
                 foreach (var col in dynamicCols)
                 {
@@ -648,6 +716,7 @@ public static class V1ReportEngine
                 XlsxCell.Text("Totals"),
                 XlsxCell.Int(totalUsers),
                 XlsxCell.Int(modeTotal),
+                XlsxCell.Int(totalFindings),
             };
             footer.AddRange(dynamicCols.Select(c => XlsxCell.Int(c.Users)));
 
@@ -657,6 +726,7 @@ public static class V1ReportEngine
                 ("Evaluation date", scope.Bundle.AsOf),
                 ("Distinct users", totalUsers.ToString(CultureInfo.InvariantCulture)),
                 (isRiskMode ? "Distinct detected risks" : "Distinct detected activities", modeTotal.ToString(CultureInfo.InvariantCulture)),
+                (isRiskMode ? "Total Risk Findings" : "Total Activity Findings", totalFindings.ToString(CultureInfo.InvariantCulture)),
                 ("Note", "Totals are calculated across the complete applicable population, never by summing group counts. " + SodLimitation),
             ]);
             var heatSheet = new XlsxSheet("Group Heatmap", headers, xlsxRows, FreezeRows: 1, FreezeColumns: 1, AutoFilter: true, FooterRow: footer);
@@ -668,6 +738,7 @@ public static class V1ReportEngine
         var matrix = isRisk ? SodViews.RiskMatrix(scope.View, scope.State) : SodViews.ActivityMatrix(scope.View, scope.State);
         var cols = (matrix["columns"] as JsonArray ?? []).Select(c => (string)c![isRisk ? "risk_id" : "activity"]!).ToList();
         var matrixRows = (matrix["rows"] as JsonArray ?? []).Select(r => r!.AsObject()).ToList();
+        var matrixFindings = (int)(matrix["totals"]?[isRisk ? "user_risk" : "user_activity"] ?? 0);
         var mHeaders = new List<string> { "SAP username", "SAP user group" };
         mHeaders.AddRange(cols);
         var mCsvCols = mHeaders.Select((h, i) => new CsvColumn(i == 0 ? "username" : i == 1 ? "groups" : h, h)).ToList();
@@ -687,7 +758,13 @@ public static class V1ReportEngine
             return PreviewJson(mCsvCols, mSelected, mStringRows, new()
             {
                 ["columns_count"] = cols.Count,
-                ["scope_note"] = $"{(isRisk ? "Risk Matrix" : "Activity Matrix")} ({req.Context}) · {matrixRows.Count} user(s) × {cols.Count} {(isRisk ? "risk(s)" : "activity(ies)")}.",
+                ["summary"] = new Dictionary<string, int>
+                {
+                    ["distinct_users"] = matrixRows.Count,
+                    [isRisk ? "distinct_risks" : "distinct_activities"] = cols.Count,
+                    [isRisk ? "total_risk_findings" : "total_activity_findings"] = matrixFindings,
+                },
+                ["scope_note"] = $"{(isRisk ? "Risk Matrix" : "Activity Matrix")} ({req.Context}) · {matrixRows.Count} user(s) × {cols.Count} {(isRisk ? "risk(s)" : "activity(ies)")} · {matrixFindings} distinct {(isRisk ? "risk" : "activity")} finding(s).",
             });
 
         var mBase = isRisk ? $"authlens-sod-risk-matrix-{TodayIso()}" : $"authlens-sod-activity-matrix-{TodayIso()}";
@@ -699,6 +776,7 @@ public static class V1ReportEngine
             ("Evaluation date", scope.Bundle.AsOf),
             ("Distinct users", matrixRows.Count.ToString(CultureInfo.InvariantCulture)),
             (isRisk ? "Distinct risks" : "Distinct activities", cols.Count.ToString(CultureInfo.InvariantCulture)),
+            (isRisk ? "Total Risk Findings" : "Total Activity Findings", matrixFindings.ToString(CultureInfo.InvariantCulture)),
             ("Limitation", SodLimitation),
         ]);
         var mSheet = BuildTabularSheet(isRisk ? "Risk Matrix" : "Activity Matrix", mCsvCols, mSelected, mStringRows, freezeCols: 1);
@@ -716,13 +794,20 @@ public static class V1ReportEngine
 
         var rows = new List<string?[]>();
         string evalDate;
+        int? distinctUsersCount = null;
+        int? totalRiskFindingsCount = null;
+        int? totalActivityFindingsCount = null;
 
         if (req.Dataset is "users" or "assignments" or "roles")
         {
+            var actor = Actors.Current(http);
             var table = req.Dataset switch { "users" => "user_risk", "assignments" => "access_list", _ => "lookup" };
-            var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct);
-            var scope = await SodScope.ScopedAsync(services, q, ct);
+            var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct, actor);
+            var scope = await SodScope.ScopedAsync(services, q, ct, actor);
             evalDate = scope.Bundle.AsOf;
+            distinctUsersCount = scope.View.Count;
+            totalRiskFindingsCount = scope.View.Values.Sum(e => e.Findings.Count);
+            totalActivityFindingsCount = scope.View.Values.Sum(e => e.Activities.Count);
             var raw = SodViews.ExplorerRows(table, scope.View, scope.State);
             if (req.Dataset == "users")
                 rows = [.. raw.Select(n => n!.AsObject()).Select(r => new string?[] { (string?)r["user"], JoinArr(r["groups"]), (string?)r["risk_id"], (string?)r["criticality"], (string?)r["display_name"], (string?)r["category"], JoinArr(r["activities"]), JoinArr(r["roles"]), (string?)r["acceptance"] })];
@@ -738,11 +823,17 @@ public static class V1ReportEngine
             var (parsed, err) = V1SodAnalysis.Parse(q);
             if (err is not null) return err;
             var effective = parsed! with { Kind = req.Dataset == "role_conflicts" ? "roles" : "users" };
-            effective = await V1SodAnalysis.OrganizationalAsync(services, effective, q, ct);
-            var (captured, capErr) = await V1SodAnalysis.CaptureAsync(services, effective, ct);
+            var actor = Actors.Current(http);
+            effective = await V1SodAnalysis.OrganizationalAsync(services, effective, q, ct, actor);
+            var (captured, capErr) = await V1SodAnalysis.CaptureAsync(services, effective, ct, actor);
             if (capErr is not null) return capErr;
             evalDate = captured!.AsOf;
             var source = req.Dataset == "role_conflicts" ? captured.Roles : captured.Users;
+            if (req.Dataset == "detailed_findings")
+            {
+                distinctUsersCount = source.Select(f => (string?)f["subject"]).Where(s => !string.IsNullOrEmpty(s)).Distinct(Ordinal).Count();
+                totalRiskFindingsCount = source.Count;
+            }
             rows = [.. source.Select(f =>
             {
                 var risk = f["risk"] as JsonObject;
@@ -759,22 +850,39 @@ public static class V1ReportEngine
             })];
         }
 
+        var analysisSummary = new Dictionary<string, int>();
+        if (distinctUsersCount is { } du) analysisSummary["distinct_users"] = du;
+        if (totalRiskFindingsCount is { } trf) analysisSummary["total_risk_findings"] = trf;
+        if (totalActivityFindingsCount is { } taf) analysisSummary["total_activity_findings"] = taf;
+
         if (preview)
-            return PreviewJson(dsCols, selectedCols, rows, new()
+        {
+            var extra = new Dictionary<string, object?>
             {
-                ["scope_note"] = $"SoD Analysis ({req.Dataset} · {req.Context} · evaluation date {evalDate}). {SodLimitation}",
-            });
+                ["scope_note"] = $"SoD Analysis ({req.Dataset} · {req.Context} · evaluation date {evalDate})" +
+                    (totalRiskFindingsCount is { } rf ? $" · {rf} distinct risk finding(s)" : "") +
+                    (totalActivityFindingsCount is { } af ? $", {af} distinct activity finding(s)" : "") +
+                    $". {SodLimitation}",
+            };
+            if (analysisSummary.Count > 0) extra["summary"] = analysisSummary;
+            return PreviewJson(dsCols, selectedCols, rows, extra);
+        }
 
         var fileBase = $"authlens-sod-analysis-{req.Dataset}-{TodayIso()}";
         if (req.Format == "csv") return CsvDownload(http, $"{fileBase}.csv", dsCols, selectedCols, rows, req.Delimiter);
 
-        var scopeSheet = XlsxReportRenderer.BuildMetadataSheet($"SoD Analysis — {req.Dataset}", [
+        var scopeMeta = new List<(string, string)>
+        {
             ("Dataset", req.Dataset),
             ("Context", req.Context == "current" ? "Current evidence" : req.Context),
             ("Evaluation date", evalDate),
             ("Rows", rows.Count.ToString(CultureInfo.InvariantCulture)),
-            ("Limitation", SodLimitation),
-        ]);
+        };
+        if (distinctUsersCount is { } duMeta) scopeMeta.Add(("Distinct affected SAP users", duMeta.ToString(CultureInfo.InvariantCulture)));
+        if (totalRiskFindingsCount is { } trfMeta) scopeMeta.Add(("Total Risk Findings", trfMeta.ToString(CultureInfo.InvariantCulture)));
+        if (totalActivityFindingsCount is { } tafMeta) scopeMeta.Add(("Total Activity Findings", tafMeta.ToString(CultureInfo.InvariantCulture)));
+        scopeMeta.Add(("Limitation", SodLimitation));
+        var scopeSheet = XlsxReportRenderer.BuildMetadataSheet($"SoD Analysis — {req.Dataset}", scopeMeta);
         var numericKeys = req.Dataset == "roles" ? new HashSet<string>(Ordinal) { "users" } : null;
         var dataSheet = BuildTabularSheet("SoD Analysis", dsCols, selectedCols, rows, freezeCols: 1, numericKeys: numericKeys);
         return XlsxDownload(http, $"{fileBase}.xlsx", XlsxReportRenderer.Render("SoD Analysis", [scopeSheet, dataSheet], Actors.Name(http)), rows.Count);
@@ -785,9 +893,10 @@ public static class V1ReportEngine
     private static async Task<IResult> RunSodRiskSummaryAsync(HttpContext http, ReportRequest req, bool preview, CancellationToken ct)
     {
         var services = http.RequestServices;
+        var actor = Actors.Current(http);
         var today = V1Access.Today();
-        var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct);
-        var scope = await SodScope.ScopedAsync(services, q, ct);
+        var q = await BuildSodQueryAsync(services, req.Context, req.Filters, reviewPopulation: false, ct, actor);
+        var scope = await SodScope.ScopedAsync(services, q, ct, actor);
         var catCtx = await V1SodCatalogue.ContextAsync(services, ct);
         var entries = catCtx.Storage["entries"]!.AsObject();
         var configuredEnabled = entries.Count(p => (bool?)p.Value?["metadata"]?["enabled"] ?? true);
@@ -803,7 +912,28 @@ public static class V1ReportEngine
         var distinctRisks = (int)(totals["risks"] ?? 0);
         var distinctActivities = (int)(totals["activities"] ?? 0);
         var multiRiskUsers = (int)(concentration["multi_risk_users"] ?? 0);
-        var userRiskFindings = (int)(riskMatrix["totals"]?["user_risk"] ?? 0);
+        var userRiskFindings = (int)(totals["user_risk"] ?? riskMatrix["totals"]?["user_risk"] ?? 0);
+        var userActivityFindings = (int)(totals["user_activity"] ?? 0);
+
+        // RC-UX-08: read existing authoritative refresh observation baseline for unfiltered current evidence (never fabricate trends).
+        JsonObject? changeObs = null;
+        if (req.Context == "current" && req.Filters.Count == 0 && scope.Bundle.OnlyCurrent)
+        {
+            var observed = await SodScope.ObserveAsync(services, scope.Bundle, scope.View, ct);
+            if (observed is JsonObject obs && !((bool?)obs["unavailable"] ?? false))
+                changeObs = obs;
+        }
+        int? prevFindings = changeObs is not null ? (int)(changeObs["previous_total"] ?? 0) : null;
+        int? currFindings = changeObs is not null ? (int)(changeObs["total"] ?? 0) : null;
+        int? newlyDetected = changeObs is not null ? (int)(changeObs["new"] ?? 0) : null;
+        int? noLongerDetected = changeObs is not null ? (int)(changeObs["no_longer_detected"] ?? 0) : null;
+        int? netReduction = prevFindings.HasValue && currFindings.HasValue ? prevFindings.Value - currFindings.Value : null;
+        double? reductionPct = prevFindings.HasValue && netReduction.HasValue && prevFindings.Value > 0
+            ? Math.Round(netReduction.Value * 100.0 / prevFindings.Value, 1)
+            : null;
+        var reductionPctText = prevFindings.HasValue
+            ? (reductionPct.HasValue ? $"{reductionPct.Value.ToString("0.0", CultureInfo.InvariantCulture)}%" : "N/A (no baseline findings)")
+            : null;
 
         // Risk prevalence (authoritative distinct users per detected risk; never summed!)
         var prevalence = (riskMatrix["columns"] as JsonArray ?? []).Select(c => new
@@ -815,13 +945,15 @@ public static class V1ReportEngine
             Users = (int)(c["users"] ?? 0),
         }).OrderByDescending(r => r.Users).ThenBy(r => r.RiskId, Ordinal).ToList();
 
-        // Organizational exposure by SAP user group (distinct Users, Risks, Activities + Distinct totals)
+        // Organizational exposure by SAP user group (distinct Users, Risks, Activities, Risk Findings, Activity Findings + deduplicated Distinct totals)
         var orgExposure = (grouped["rows"] as JsonArray ?? []).Select(r => new
         {
             Group = (string)r!["user"]!,
             Users = (int)(r["users"] ?? 0),
             Risks = (int)(r["risks"] ?? 0),
             Activities = (int)(r["activities"] ?? 0),
+            RiskFindings = (int)(r["risk_findings"] ?? 0),
+            ActivityFindings = (int)(r["activity_findings"] ?? 0),
         }).OrderByDescending(g => g.Users).ThenBy(g => g.Group, Ordinal).ToList();
 
         // Review coverage (separated by type: Role / Activity / Risk, distinguishing Recorded vs Derived vs Formal Risk Acceptance)
@@ -861,7 +993,7 @@ public static class V1ReportEngine
             return Results.Ok(new
             {
                 total_rows = prevalence.Count,
-                scope_note = $"SoD Risk Summary ({scopeText} · evaluation date {scope.Bundle.AsOf}).",
+                scope_note = $"SoD Risk Summary ({scopeText} · evaluation date {scope.Bundle.AsOf}). {userRiskFindings} distinct risk finding(s), {userActivityFindings} distinct activity finding(s).",
                 summary = new
                 {
                     configured_enabled_risks = configuredEnabled,
@@ -870,12 +1002,24 @@ public static class V1ReportEngine
                     distinct_detected_risks = distinctRisks,
                     distinct_detected_activities = distinctActivities,
                     users_with_multiple_risks = multiRiskUsers,
+                    total_risk_findings = userRiskFindings,
+                    total_activity_findings = userActivityFindings,
                     user_risk_findings = userRiskFindings,
                     removal_recommended = removalRecommended,
                     open_remediation_actions = openActions,
                     overdue_remediation_actions = overdueActions,
                     verified_removals = verifiedRemovals,
                 },
+                findings_comparison = changeObs is not null ? new
+                {
+                    since = (string?)changeObs["since"],
+                    previous_findings = prevFindings!.Value,
+                    current_findings = currFindings!.Value,
+                    newly_detected = newlyDetected!.Value,
+                    no_longer_detected = noLongerDetected!.Value,
+                    net_reduction = netReduction!.Value,
+                    reduction_pct = reductionPct,
+                } : null,
                 columns = new[] { new { key = "risk_id", label = "Risk ID" }, new { key = "name", label = "Risk name" }, new { key = "criticality", label = "Criticality" }, new { key = "users", label = "Distinct affected users" } },
                 rows = prevalence.Take(10).Select(r => new[] { r.RiskId, r.Name, r.Criticality, r.Users.ToString(CultureInfo.InvariantCulture) }).ToList(),
             });
@@ -888,6 +1032,8 @@ public static class V1ReportEngine
                 ("Context", scopeText),
                 ("Evaluation date", scope.Bundle.AsOf),
                 ("Applied filters", filterSummary),
+                ("Total Risk Findings", userRiskFindings.ToString(CultureInfo.InvariantCulture)),
+                ("Total Activity Findings", userActivityFindings.ToString(CultureInfo.InvariantCulture)),
                 ("Generated", DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)),
                 ("Prepared by", PreparedBy(req.DocumentOptions, http)),
                 ("Limitation", SodLimitation),
@@ -900,8 +1046,18 @@ public static class V1ReportEngine
                 new[] { XlsxCell.Text("Distinct detected activities (in scope)"), XlsxCell.Int(distinctActivities), XlsxCell.Text("Distinct conflict-contributing activities detected in this scope") },
                 new[] { XlsxCell.Text("Distinct affected SAP users"), XlsxCell.Int(distinctUsers), XlsxCell.Text("SAP users with at least one detected potential conflict") },
                 new[] { XlsxCell.Text("Users with multiple risks (2+ risk IDs)"), XlsxCell.Int(multiRiskUsers), XlsxCell.Text("Distinct SAP users holding two or more different detected risk IDs") },
-                new[] { XlsxCell.Text("Detected user-risk findings"), XlsxCell.Int(userRiskFindings), XlsxCell.Text("Distinct (user, risk) finding pairs; one user may have multiple findings") },
+                new[] { XlsxCell.Text("Total Risk Findings"), XlsxCell.Int(userRiskFindings), XlsxCell.Text("Distinct (SAP user, Risk ID) conflict findings; accepting a risk never reduces detected findings") },
+                new[] { XlsxCell.Text("Total Activity Findings"), XlsxCell.Int(userActivityFindings), XlsxCell.Text("Distinct (SAP user, Activity) conflict findings; reported separately from Risk Findings") },
             };
+            if (changeObs is not null)
+            {
+                execRows.Add(new[] { XlsxCell.Text("Previous findings (prior refresh baseline)"), XlsxCell.Int(prevFindings!.Value), XlsxCell.Text("Distinct (SAP user, Risk ID) findings in previous refresh observation") });
+                execRows.Add(new[] { XlsxCell.Text("Current findings"), XlsxCell.Int(currFindings!.Value), XlsxCell.Text("Distinct (SAP user, Risk ID) findings in current evidence") });
+                execRows.Add(new[] { XlsxCell.Text("Newly detected findings"), XlsxCell.Int(newlyDetected!.Value), XlsxCell.Text("Distinct findings present now that were not in the previous refresh") });
+                execRows.Add(new[] { XlsxCell.Text("No longer detected findings"), XlsxCell.Int(noLongerDetected!.Value), XlsxCell.Text("Prior findings absent now (reflects source comparison, not proof of verified SAP removal)") });
+                execRows.Add(new[] { XlsxCell.Text("Net findings reduction"), XlsxCell.Int(netReduction!.Value), XlsxCell.Text("Previous findings minus current findings (positive indicates reduction)") });
+                execRows.Add(new[] { XlsxCell.Text("Findings reduction %"), XlsxCell.Text(reductionPctText!), XlsxCell.Text("Net reduction as a percentage of previous findings") });
+            }
             var execSheet = new XlsxSheet("Executive Summary", ["Metric", "Count", "Definition & Scope"], execRows, FreezeRows: 1, FreezeColumns: 0, AutoFilter: false);
 
             var prevRows = prevalence.Select(r => (IReadOnlyList<XlsxCell>)new[]
@@ -912,10 +1068,10 @@ public static class V1ReportEngine
 
             var orgRows = orgExposure.Select(g => (IReadOnlyList<XlsxCell>)new[]
             {
-                XlsxCell.Text(g.Group), XlsxCell.Int(g.Users), XlsxCell.Int(g.Risks), XlsxCell.Int(g.Activities),
+                XlsxCell.Text(g.Group), XlsxCell.Int(g.Users), XlsxCell.Int(g.Risks), XlsxCell.Int(g.Activities), XlsxCell.Int(g.RiskFindings), XlsxCell.Int(g.ActivityFindings),
             }).ToList();
-            var orgFooter = new[] { XlsxCell.Text("Distinct totals"), XlsxCell.Int(distinctUsers), XlsxCell.Int(distinctRisks), XlsxCell.Int(distinctActivities) };
-            var orgSheet = new XlsxSheet("Organizational Exposure", ["SAP User Group", "Distinct Users", "Distinct Risks", "Distinct Activities"], orgRows, FreezeRows: 1, FreezeColumns: 1, AutoFilter: true, FooterRow: orgFooter);
+            var orgFooter = new[] { XlsxCell.Text("Distinct totals"), XlsxCell.Int(distinctUsers), XlsxCell.Int(distinctRisks), XlsxCell.Int(distinctActivities), XlsxCell.Int(userRiskFindings), XlsxCell.Int(userActivityFindings) };
+            var orgSheet = new XlsxSheet("Organizational Exposure", ["SAP User Group", "Distinct Users", "Distinct Risks", "Distinct Activities", "Risk Findings", "Activity Findings"], orgRows, FreezeRows: 1, FreezeColumns: 1, AutoFilter: true, FooterRow: orgFooter);
 
             var revRows = new List<IReadOnlyList<XlsxCell>>
             {
@@ -937,7 +1093,7 @@ public static class V1ReportEngine
                 SodLimitation,
             ], []),
             ("Key Exposure Metrics", [
-                "Configured risk definitions describe the global ruleset and are distinct from detected risks in scope. Do not sum overlapping risk populations.",
+                "Configured risk definitions describe the global ruleset and are distinct from detected risks in scope. Risk Findings count distinct (SAP user, Risk ID) pairs and Activity Findings count distinct (SAP user, Activity) pairs; they are reported separately and never summed. Accepting a risk never reduces detected findings.",
             ], [
                 [
                     ["Metric", "Count", "Notes"],
@@ -946,7 +1102,8 @@ public static class V1ReportEngine
                     ["Distinct detected activities", distinctActivities.ToString(CultureInfo.InvariantCulture), "Detected in applicable scope"],
                     ["Distinct affected SAP users", distinctUsers.ToString(CultureInfo.InvariantCulture), "Users with 1+ detected potential conflict"],
                     ["Users with multiple risks", multiRiskUsers.ToString(CultureInfo.InvariantCulture), "Users with 2+ different risk IDs"],
-                    ["Detected user-risk findings", userRiskFindings.ToString(CultureInfo.InvariantCulture), "Distinct user-risk finding pairs"],
+                    ["Total Risk Findings", userRiskFindings.ToString(CultureInfo.InvariantCulture), "Distinct (SAP user, Risk ID) conflict findings"],
+                    ["Total Activity Findings", userActivityFindings.ToString(CultureInfo.InvariantCulture), "Distinct (SAP user, Activity) conflict findings"],
                 ],
             ]),
             ("Risk Prevalence", [
@@ -958,12 +1115,12 @@ public static class V1ReportEngine
                 ],
             ]),
             ("Organizational Risk Distribution", [
-                "Distinct users, detected risks and detected activities per SAP user group. Distinct totals are computed across the complete population, never by summing group counts.",
+                "Distinct users, detected risks, detected activities, risk findings and activity findings per SAP user group. Distinct totals are computed across the complete population, never by summing group counts.",
             ], orgExposure.Count == 0 ? [] : [
                 [
-                    ["SAP User Group", "Users", "Risks", "Activities"],
-                    .. orgExposure.Select(g => new List<string> { g.Group, g.Users.ToString(CultureInfo.InvariantCulture), g.Risks.ToString(CultureInfo.InvariantCulture), g.Activities.ToString(CultureInfo.InvariantCulture) }),
-                    ["Distinct totals", distinctUsers.ToString(CultureInfo.InvariantCulture), distinctRisks.ToString(CultureInfo.InvariantCulture), distinctActivities.ToString(CultureInfo.InvariantCulture)],
+                    ["SAP User Group", "Users", "Risks", "Activities", "Risk Findings", "Activity Findings"],
+                    .. orgExposure.Select(g => new List<string> { g.Group, g.Users.ToString(CultureInfo.InvariantCulture), g.Risks.ToString(CultureInfo.InvariantCulture), g.Activities.ToString(CultureInfo.InvariantCulture), g.RiskFindings.ToString(CultureInfo.InvariantCulture), g.ActivityFindings.ToString(CultureInfo.InvariantCulture) }),
+                    ["Distinct totals", distinctUsers.ToString(CultureInfo.InvariantCulture), distinctRisks.ToString(CultureInfo.InvariantCulture), distinctActivities.ToString(CultureInfo.InvariantCulture), userRiskFindings.ToString(CultureInfo.InvariantCulture), userActivityFindings.ToString(CultureInfo.InvariantCulture)],
                 ],
             ]),
             ("Review Progress and Remediation Summary", [
@@ -972,11 +1129,29 @@ public static class V1ReportEngine
                 $"Risk reviews: {riskCov.Covered}/{riskCov.Total} covered ({riskCov.Recorded} recorded, {riskCov.Derived} derived, {riskCov.Pending} uncovered; formal risk acceptance: {riskCov.FormalAccepted}). Derived risk coverage is not formal risk acceptance.",
                 $"Remediation: {removalRecommended} removal recommendation(s), {openActions} open action(s), {overdueActions} overdue action(s), {verifiedRemovals} removal(s) confirmed by newer SAP evidence.",
             ], []),
-            ("Evidence Coverage and Limitations", [
-                SodLimitation,
-                "This summary reports authoritative metrics for the selected evaluation snapshot only and does not fabricate historical trends.",
-            ], []),
         };
+        if (changeObs is not null)
+        {
+            docSections.Add(("Changes Since Previous Refresh", [
+                "Comparison of distinct (SAP user, Risk ID) findings against the previous refresh observation. No-longer-detected findings reflect source evidence comparison and remain distinct from verified SAP removals.",
+            ], [
+                [
+                    ["Findings metric", "Value", "Notes"],
+                    ["Previous findings", prevFindings!.Value.ToString(CultureInfo.InvariantCulture), "Distinct (SAP user, Risk ID) findings in previous baseline"],
+                    ["Current findings", currFindings!.Value.ToString(CultureInfo.InvariantCulture), "Distinct (SAP user, Risk ID) findings in current evidence"],
+                    ["Newly detected", newlyDetected!.Value.ToString(CultureInfo.InvariantCulture), "Present now, absent in previous baseline"],
+                    ["No longer detected", noLongerDetected!.Value.ToString(CultureInfo.InvariantCulture), "Absent now (not proof of verified SAP removal)"],
+                    ["Net reduction", netReduction!.Value.ToString(CultureInfo.InvariantCulture), "Previous findings minus current findings"],
+                    ["Reduction %", reductionPctText!, "Net reduction relative to previous baseline"],
+                ],
+            ]));
+        }
+        docSections.Add(("Evidence Coverage and Limitations", [
+            SodLimitation,
+            changeObs is not null
+                ? "Historical comparison uses the authoritative previous refresh observation recorded for current evidence."
+                : "This summary reports authoritative metrics for the selected evaluation snapshot only and does not fabricate historical trends.",
+        ], []));
 
         var docModel = await BuildGenericDocumentModelAsync(services,
             Title(req.DocumentOptions, "SoD Risk Summary"),
@@ -1102,14 +1277,14 @@ public static class V1ReportEngine
         return model;
     }
 
-    private static async Task<SodQuery> BuildSodQueryAsync(IServiceProvider services, string context, JsonObject filters, bool reviewPopulation, CancellationToken ct)
+    private static async Task<SodQuery> BuildSodQueryAsync(IServiceProvider services, string context, JsonObject filters, bool reviewPopulation, CancellationToken ct, Principal? actor = null)
     {
         var dict = new Dictionary<string, StringValues>(Ordinal) { ["context"] = context };
         AddJsonToQuery(dict, filters);
         var (q, err) = SodScope.Parse(new QueryCollection(dict));
         if (err is not null) throw new SodReports.ReportException(422, "Invalid report filter parameters.");
         var query = q! with { ReviewPopulation = reviewPopulation };
-        return await SodScope.OrganizationalAsync(services, query, ct);
+        return await SodScope.OrganizationalAsync(services, query, ct, actor);
     }
 
     private static IQueryCollection BuildQueryCollection(JsonObject filters, JsonObject parameters)

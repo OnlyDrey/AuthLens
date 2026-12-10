@@ -208,7 +208,7 @@ test('Dashboard is the default landing route and configuration links target thei
     'Dashboard key figures',
     'Access Landscape',
     'Account Review',
-    'Directory & Data Health',
+    'Directory & Identity Health',
     'Data Sources & Configuration',
   ])
     await expect(page.getByRole('region', { name, exact: true })).toBeVisible()

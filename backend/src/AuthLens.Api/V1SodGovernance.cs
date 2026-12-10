@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using AuthLens.Application;
+using AuthLens.Application.Accounts;
 using AuthLens.Domain.Sod;
 
 namespace AuthLens.Api;
@@ -46,7 +47,7 @@ public static partial class V1SodGovernance
     {
         var (q, error) = SodScope.Parse(http.Request.Query);
         if (error is not null) return (null, error);
-        return (await SodScope.OrganizationalAsync(http.RequestServices, q!, ct), null);
+        return (await SodScope.OrganizationalAsync(http.RequestServices, q!, ct, Actors.Current(http)), null);
     }
 
     private static async Task<JsonObject> InfoAsync(HttpContext http, SodBundle b, CancellationToken ct) => await SodScope.InfoAsync(http.RequestServices, b, ct);
@@ -65,7 +66,7 @@ public static partial class V1SodGovernance
 
     private static async Task<(SodScope.Scoped Scope, IReadOnlyDictionary<string, SodUserEntry> View, JsonObject Matrix)> BuiltAsync(HttpContext http, string kind, SodQuery q, CancellationToken ct, HashSet<string>? population = null)
     {
-        var scope = await SodScope.ScopedAsync(http.RequestServices, q, ct);
+        var scope = await SodScope.ScopedAsync(http.RequestServices, q, ct, Actors.Current(http));
         // BUG-015: the population selects whole users after conflict evaluation, so a selected user keeps every conflict of their complete access.
         IReadOnlyDictionary<string, SodUserEntry> view = population is null ? scope.View
             : scope.View.Where(p => population.Contains(SubjectSelection.Key(p.Key))).ToDictionary(p => p.Key, p => p.Value, Ordinal);
@@ -82,7 +83,7 @@ public static partial class V1SodGovernance
         var mode = http.Request.Query["population"].FirstOrDefault() ?? "";
         if (mode == "") { var (plain, plainError) = await QueryAsync(http, ct); return (plain, null, plainError); }
         if (mode != "overview") return (null, null, Bad("population must be overview."));
-        var (names, selectionError) = await SubjectSelection.ResolveAsync(http.RequestServices, http.Request.Query, ct, includeSearch: true);
+        var (names, selectionError) = await SubjectSelection.ResolveAsync(http.RequestServices, http.Request.Query, ct, includeSearch: true, actor: Actors.Current(http));
         if (selectionError is not null) return (null, null, selectionError);
         var rest = new QueryCollection(http.Request.Query.Where(p => !OverviewPopulationKeys.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value));
         var (q, error) = SodScope.Parse(rest);
@@ -121,7 +122,7 @@ public static partial class V1SodGovernance
         var rows = matrix["rows"]!.AsArray().Select(r => r!.AsObject()).ToList();
         if (q!.Sort == "findings")
         {
-            rows = [.. rows.OrderBy(r => -r["cells"]!.AsObject().Count).ThenBy(r => (string)r["user"]!, Ordinal)];
+            rows = [.. rows.OrderBy(r => -(int)(r["findings"] ?? r["cells"]!.AsObject().Count)).ThenBy(r => (string)r["user"]!, Ordinal)];
             if (q.Descending) rows.Reverse();
         }
         else if (q.Sort == "group") rows = ByGroup(rows, q.Descending);
@@ -164,17 +165,20 @@ public static partial class V1SodGovernance
         var totalUsers = S(totals["users"]);
         var totalRisks = S(totals["risks"]);
         var totalActivities = S(totals["activities"]);
+        var totalFindings = S(totals["findings"]);
         var isRisk = kind == "risk";
         var rows = grouped["rows"]!.AsArray().SelectMany(r => r!["cells"]!.AsObject().Select(c => new[]
         {
             (string?)r["user"], c.Key, S(c.Value!["users"]), S(r["users"]),
             isRisk ? S(r["risks"]) : S(r["activities"]),
+            S(r["findings"]),
             totalUsers,
             isRisk ? totalRisks : totalActivities,
+            totalFindings,
         }));
         return Csv(http, isRisk
-            ? ["SAP_USER_GROUP", "RISK_ID", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL"]
-            : ["SAP_USER_GROUP", "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "ACTIVITIES_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL"],
+            ? ["SAP_USER_GROUP", "RISK_ID", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "FINDINGS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL", "DISTINCT_FINDINGS_TOTAL"]
+            : ["SAP_USER_GROUP", "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "ACTIVITIES_IN_GROUP", "FINDINGS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL", "DISTINCT_FINDINGS_TOTAL"],
             rows, $"group-{kind}-heatmap");
     }
 
@@ -230,7 +234,7 @@ public static partial class V1SodGovernance
         var groupRoles = SodScope.Flag(query["group_roles"].FirstOrDefault());
         string[] own = field == "role" ? [field, Plural[field], "role_families", "role_exact"] : Plural.TryGetValue(field, out var plural) ? [field, plural] : [field];
         // v1 always takes the scoped path here (its role_match default is a non-empty value): options follow the other active filters.
-        var scope = await SodScope.ScopedAsync(http.RequestServices, q!.Without(own) with { Sort = "subject", Descending = false }, ct);
+        var scope = await SodScope.ScopedAsync(http.RequestServices, q!.Without(own) with { Sort = "subject", Descending = false }, ct, Actors.Current(http));
         var values = OptionValues(scope.View, field);
         var families = field == "role" && groupRoles ? SodScope.FamilyMap(scope.Bundle) : new Dictionary<string, string>(Ordinal);
         if (families.Count > 0) values = [.. values.Select(v => families.GetValueOrDefault(v, v)).Distinct().OrderBy(SodViews.Fold, Ordinal).ThenBy(v => v, Ordinal)];
@@ -248,7 +252,7 @@ public static partial class V1SodGovernance
 
     private static async Task<(SodScope.Scoped Scope, List<JsonObject> Rows)> ExplorerAsync(HttpContext http, string table, SodQuery q, CancellationToken ct)
     {
-        var scope = await SodScope.ScopedAsync(http.RequestServices, q, ct);
+        var scope = await SodScope.ScopedAsync(http.RequestServices, q, ct, Actors.Current(http));
         var array = SodViews.ExplorerRows(table, scope.View, scope.State);
         var rows = array.Select(r => r!.AsObject()).ToList();
         array.Clear();   // detach the rows so responses can own them
@@ -328,7 +332,7 @@ public static partial class V1SodGovernance
     private static async Task<(SodScope.Scoped Scope, List<JsonObject> Items, JsonObject Counts)> QueueAsync(HttpContext http, SodQuery q, string kind, string status, CancellationToken ct)
     {
         var services = http.RequestServices;
-        var scope = await SodScope.ScopedAsync(services, q with { ReviewPopulation = true }, ct);
+        var scope = await SodScope.ScopedAsync(services, q with { ReviewPopulation = true }, ct, Actors.Current(http));
         var b = scope.Bundle;
         var items = SodViews.QueueItems(scope.View, scope.State);
         var filtered = QueueFilterNames.Any(n => q.S(n).Length > 0 || q.L(n).Count > 0) || q.AssignmentDecision.Length > 0 || q.ReviewStatus.Length > 0;
@@ -462,7 +466,7 @@ public static partial class V1SodGovernance
         HttpContext http, SodQuery q, CancellationToken ct)
     {
         var services = http.RequestServices;
-        var scope = await SodScope.ScopedAsync(services, q with { ReviewPopulation = true }, ct);
+        var scope = await SodScope.ScopedAsync(services, q with { ReviewPopulation = true }, ct, Actors.Current(http));
         var b = scope.Bundle;
         var actions = await SodScope.ActionsAsync(services, b, ct);
         Func<string, string, string> verify;
@@ -544,10 +548,17 @@ public static partial class V1SodGovernance
     // ---- overview
 
     /// <summary>routers/sod_reviews.review_data: the live legacy review listing; a historical finding is Resolved only with conservative, verifiable absence.</summary>
-    public static async Task<(SodBundle Bundle, JsonObject Data)> ReviewDataAsync(IServiceProvider services, CancellationToken ct)
+    public static async Task<(SodBundle Bundle, JsonObject Data)> ReviewDataAsync(IServiceProvider services, CancellationToken ct, Principal? actor = null)
     {
-        var b = await SodScope.LoadAsync(services, "current", "active", null, ct);
+        var b = await SodScope.LoadAsync(services, "current", "active", null, ct, actor);
         var data = await services.GetRequiredService<SodReviewStore>().ListingAsync(b.Findings, "current", b.Coverage, ct);
+        if (b.AllowedUserKeys is { } allowed)
+        {
+            var scopedRows = new JsonArray([.. data["items"]!.AsArray().OfType<JsonObject>()
+                .Where(r => allowed.Contains(AuthLens.Domain.Roles.RoleNames.NormalizeUsername((string?)r["finding"]?["subject"] ?? "")))
+                .Select(r => (JsonNode?)r.DeepClone())]);
+            data["items"] = scopedRows;
+        }
         var c = await V1SodCatalogue.ContextAsync(services, ct);
         var reference = (string?)c.Settings["data_lifecycle"]?["sources"]?["sod"]?["snapshot"];
         var mapping = (bool?)c.Settings["features"]?["user_role_mapping"] ?? true;
@@ -570,9 +581,9 @@ public static partial class V1SodGovernance
     }
 
     /// <summary>governance_overview: actionable SoD 2.0 summary; counts distinguish users, findings, activities and assignments.</summary>
-    private static async Task<JsonObject> GovernanceOverviewAsync(IServiceProvider services, CancellationToken ct, HashSet<string>? selectedNames = null)
+    private static async Task<JsonObject> GovernanceOverviewAsync(IServiceProvider services, CancellationToken ct, HashSet<string>? selectedNames = null, Principal? actor = null)
     {
-        var b = await SodScope.LoadAsync(services, "current", "active", null, ct);
+        var b = await SodScope.LoadAsync(services, "current", "active", null, ct, actor);
         if ((string?)b.Coverage["status"] != "available")
             return new JsonObject { ["available"] = false, ["reason"] = b.Coverage["reason"]?.DeepClone(), ["missing"] = b.Coverage["missing"]?.DeepClone() ?? new JsonArray() };
         var conflicts = SodScope.Model(b);
@@ -602,7 +613,7 @@ public static partial class V1SodGovernance
         foreach (var period in periods.OrderByDescending(p => (string)p["modified"]!, Ordinal))
         {
             if (period["deleted_at"] is JsonValue || SodScope.FrozenStates.Contains((string)period["state"]!)) continue;
-            if (await SodPeriods.ProgressAsync(services, period, ct) is not { } assessment) continue;
+            if (await SodPeriods.ProgressAsync(services, period, ct, actor) is not { } assessment) continue;
             var row = new JsonObject { ["id"] = period["id"]!.DeepClone(), ["name"] = period["name"]!.DeepClone(), ["state"] = period["state"]!.DeepClone() };
             foreach (var (k, v) in assessment) row[k] = v?.DeepClone();
             progress.Add(row);
@@ -635,8 +646,9 @@ public static partial class V1SodGovernance
     private static async Task<IResult> OverviewAsync(HttpContext http, CancellationToken ct)
     {
         var services = http.RequestServices;
-        var (b, reviews) = await ReviewDataAsync(services, ct);
-        var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(services, http.Request.Query, ct, includeSearch: true);
+        var actor = Actors.Current(http);
+        var (b, reviews) = await ReviewDataAsync(services, ct, actor);
+        var (selectedNames, selectionError) = await SubjectSelection.ResolveAsync(services, http.Request.Query, ct, includeSearch: true, actor: actor);
         if (selectionError is not null) return selectionError;
         var findings = b.Findings.Where(f => selectedNames is null || selectedNames.Contains(SubjectSelection.Key((string?)f["subject"] ?? ""))).ToList();
         if (selectedNames is not null)
@@ -657,7 +669,7 @@ public static partial class V1SodGovernance
         int? roles = null;
         if (roleFindings)
         {
-            var (captured, _) = await V1SodAnalysis.CaptureAsync(services, b.Query!, ct);
+            var (captured, _) = await V1SodAnalysis.CaptureAsync(services, b.Query!, ct, actor);
             roles = captured?.Roles.Count;
         }
         var counts = new JsonObject
@@ -669,7 +681,7 @@ public static partial class V1SodGovernance
         return Json(new JsonObject
         {
             ["counts"] = counts, ["criticality"] = criticality, ["source"] = catalogue["source"]?.DeepClone(), ["coverage"] = b.Coverage.DeepClone(),
-            ["governance"] = await GovernanceOverviewAsync(services, ct, selectedNames),
+            ["governance"] = await GovernanceOverviewAsync(services, ct, selectedNames, actor),
             ["organizational_basis"] = "current",
         });
     }
@@ -683,7 +695,7 @@ public static partial class V1SodGovernance
         {
             var context = http.Request.Query["context"].FirstOrDefault() ?? "current";
             if (context.Length > 64) return Bad("context: String should have at most 64 characters");
-            var b = await SodScope.LoadAsync(http.RequestServices, context, "active", null, ct);
+            var b = await SodScope.LoadAsync(http.RequestServices, context, "active", null, ct, Actors.Current(http));
             return Json(await InfoAsync(http, b, ct));
         }));
         api.MapGet("/sod/overview", (HttpContext http, CancellationToken ct) => Guard(() => OverviewAsync(http, ct)));

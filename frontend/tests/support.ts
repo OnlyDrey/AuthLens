@@ -204,9 +204,35 @@ export const copiedText = (page: Page) => page.evaluate(() => (window as Window 
 /** A number as the application renders it (`toLocaleString()` in the page's locale): grouping may be a comma, a full stop, a space or a
  *  non-breaking space depending on the machine's locale, so expectations are formatted by the page instead of hard-coding one locale. */
 export const localeNumber = (page: Page, value: number) => page.evaluate(number => number.toLocaleString(), value)
+const SETTINGS_TAB_MAP: Record<string, [string, string?]> = {
+  'Organization & SAP System': ['Organization', 'Organization'],
+  'SAP System': ['Organization', 'SAP System'],
+  'Appearance': ['Appearance & Branding', 'Appearance'],
+  'Branding': ['Appearance & Branding', 'Branding'],
+  'Data Sources': ['Data & Integrations', 'Data Sources'],
+  'SAP Modules': ['Data & Integrations', 'SAP Modules'],
+  'Runtime & Scheduling': ['Data & Integrations', 'Runtime & Scheduling'],
+  'Functional Groups': ['Access Governance', 'Functional Groups'],
+  'SoD Risk Configuration': ['Access Governance', 'SoD Risk Configuration'],
+  'Backup & Restore': ['System & Maintenance', 'Backup & Restore'],
+  'Health & Diagnostics': ['System & Maintenance', 'Health & Diagnostics'],
+  'Features': ['System & Maintenance', 'Features'],
+}
+
 export async function selectSettingsSection(page: Page, label: string) {
-  if((page.viewportSize()?.width??1280)<768){
-    await page.getByRole('button',{name:/^Settings sections:/}).click()
-    await page.getByRole('dialog',{name:'Settings sections',exact:true}).getByRole('button',{name:label,exact:true}).click()
-  }else await page.getByRole('tab',{name:label,exact:true}).click()
+  if (label === 'Component Library') {
+    await page.evaluate(() => { window.location.hash = '#/settings/component-library' })
+    await expect(page.locator('#settings-heading')).toHaveText('Component Library')
+    return
+  }
+  const [destination, innerTab] = SETTINGS_TAB_MAP[label] ?? [label, undefined]
+  if ((page.viewportSize()?.width ?? 1280) < 768) {
+    await page.getByRole('button', { name: /^Settings sections:/ }).click()
+    await page.getByRole('dialog', { name: 'Settings sections', exact: true }).getByRole('button', { name: destination, exact: true }).click()
+  } else {
+    await page.getByRole('tablist', { name: 'Settings sections', exact: true }).getByRole('tab', { name: destination, exact: true }).click()
+  }
+  if (innerTab) {
+    await page.locator('.settings-main').getByRole('tab', { name: innerTab, exact: true }).click()
+  }
 }

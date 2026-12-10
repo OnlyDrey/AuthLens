@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using AuthLens.Application.Accounts;
 using AuthLens.Domain.Json;
 using AuthLens.Domain.Roles;
 using AuthLens.Domain.Sod;
@@ -48,7 +49,7 @@ public static class V1SodAnalysis
     }
 
     /// <summary>organizational_usernames: Functional Group and Manager select users by name through the username filter (never conflict evaluation).</summary>
-    public static async Task<Query> OrganizationalAsync(IServiceProvider services, Query query, IQueryCollection q, CancellationToken ct)
+    public static async Task<Query> OrganizationalAsync(IServiceProvider services, Query query, IQueryCollection q, CancellationToken ct, Principal? actor = null)
     {
         var groups = q["functional_groups"].Select(v => v ?? "").Where(v => v.Length > 0).ToList();
         var managers = q["managers"].Select(v => v ?? "").Where(v => v.Length > 0).ToList();
@@ -58,32 +59,35 @@ public static class V1SodAnalysis
             Context = "current", Validity = query.Validity, AsOf = query.AsOf,
             Lists = new Dictionary<string, List<string>>(StringComparer.Ordinal) { ["usernames"] = query.Usernames, ["functional_groups"] = groups, ["managers"] = managers },
         };
-        var expanded = await SodScope.OrganizationalAsync(services, scope, ct);
+        var expanded = await SodScope.OrganizationalAsync(services, scope, ct, actor);
         return query with { Usernames = expanded.L("usernames") };
     }
 
     private static readonly Dictionary<string, Captured> Cache = new(StringComparer.Ordinal);
 
     /// <summary>captured(): analysis of the current snapshots for this context, enriched with catalogue metadata and account state.</summary>
-    public static async Task<(Captured? Result, IResult? Error)> CaptureAsync(IServiceProvider services, Query query, CancellationToken ct)
+    public static async Task<(Captured? Result, IResult? Error)> CaptureAsync(IServiceProvider services, Query query, CancellationToken ct, Principal? actor = null)
     {
         var c = await V1SodCatalogue.ContextAsync(services, ct);
         var features = c.Settings["features"];
         var (mapping, directoryEnabled, sodEnabled) = ((bool?)features?["user_role_mapping"] ?? true, (bool?)features?["employee_directory"] ?? false, (bool?)features?["sod"] ?? false);
         var references = c.Settings["data_lifecycle"]?["sources"]?.DeepClone() ?? new JsonObject();
+        var scopeKey = actor is null ? "all" : UserAccessScope.ScopeCacheKey(actor);
         var generation = CanonicalJson.Sha256(new object?[]
         {
             c.Snapshot.Ids.Roles, c.Snapshot.Ids.Users, c.Snapshot.Ids.Sod, c.Snapshot.Ids.Employees, c.Revision, query.AsOf.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), query.Validity, query.SelectedRoles,
-            mapping, directoryEnabled, sodEnabled, references.ToJsonString(),
+            mapping, directoryEnabled, sodEnabled, references.ToJsonString(), scopeKey,
         });
-        lock (Cache) if (Cache.TryGetValue(generation, out var cached)) return (cached, null);
+        var cacheKey = $"{services.GetRequiredService<HostSettings>().DataDirectory}|{generation}";
+        lock (Cache) if (Cache.TryGetValue(cacheKey, out var cached)) return (cached, null);
         var entries = c.Storage["entries"]!.AsObject();
         var enabled = entries.ToDictionary(p => p.Key, p => (bool?)p.Value!["metadata"]!["enabled"] ?? true, StringComparer.Ordinal);
         var sod = sodEnabled ? c.Snapshot.Sod : null;
+        var scopedUsers = mapping ? (actor is null ? c.Snapshot.Users : UserAccessScope.FilterDirectory(actor, c.Snapshot.Users)) : new AuthLens.Domain.Users.UserDirectory();
         SodResult result;
         try
         {
-            result = SodAnalyzer.Analyze(c.Snapshot.Catalogue, mapping ? c.Snapshot.Users : new AuthLens.Domain.Users.UserDirectory(), sod, query.AsOf, query.Validity,
+            result = SodAnalyzer.Analyze(c.Snapshot.Catalogue, scopedUsers, sod, query.AsOf, query.Validity,
                 query.SelectedRoles, enabled, directoryEnabled ? c.Snapshot.Directory : null, directoryEnabled);
         }
         catch (ArgumentException) { return (null, Detail(422, "A selected role or analysis option is unavailable in the current dataset.")); }
@@ -131,7 +135,7 @@ public static class V1SodAnalysis
                 ["historical"] = "All-validity findings do not prove concurrent historical access.", ["role_validity"] = "Catalogue role coverage has no assignment validity.",
             },
             new JsonObject { ["sod_content_hash"] = sod?.ContentHash, ["sap_revision"] = null, ["references"] = references });
-        lock (Cache) { if (Cache.Count > 8) Cache.Clear(); Cache[generation] = captured; }
+        lock (Cache) { if (Cache.Count > 8) Cache.Clear(); Cache[cacheKey] = captured; }
         return (captured, null);
     }
 
@@ -205,9 +209,9 @@ public static class V1SodAnalysis
             http.Response.Headers.CacheControl = "no-store";
             var (query, error) = Parse(http.Request.Query);
             if (error is not null) return error;
-            query = await OrganizationalAsync(services, query!, http.Request.Query, ct);
+            query = await OrganizationalAsync(services, query!, http.Request.Query, ct, Actors.Current(http));
             if (Paging(http.Request.Query) is not var (offset, limit)) return Detail(422, "Invalid paging parameters.");
-            var (result, failure) = await CaptureAsync(services, query!, ct);
+            var (result, failure) = await CaptureAsync(services, query!, ct, Actors.Current(http));
             if (failure is not null) return failure;
             var rows = Filtered(result!, query!);
             var items = new JsonArray([.. rows.Skip(offset).Take(limit).Select(row =>
@@ -237,9 +241,9 @@ public static class V1SodAnalysis
             if (!Hex(findingId) || !Hex(expected) || side is not ("ACTVT1" or "ACTVT2")) return Detail(422, "Invalid evidence request.");
             var (query, error) = Parse(q);
             if (error is not null) return error;
-            query = await OrganizationalAsync(services, query!, q, ct);
+            query = await OrganizationalAsync(services, query!, q, ct, Actors.Current(http));
             if (Paging(q) is not var (offset, limit)) return Detail(422, "Invalid paging parameters.");
-            var (result, failure) = await CaptureAsync(services, query!, ct);
+            var (result, failure) = await CaptureAsync(services, query!, ct, Actors.Current(http));
             if (failure is not null) return failure;
             if (result!.Generation != expected) return Detail(409, "SoD evidence changed. Reload findings before inspecting further evidence.");
             var row = (query!.Kind == "users" ? result.Users : result.Roles).FirstOrDefault(r => (string)r["finding_id"]! == findingId);
@@ -256,9 +260,9 @@ public static class V1SodAnalysis
         {
             var (query, error) = Parse(http.Request.Query);
             if (error is not null) return error;
-            query = await OrganizationalAsync(services, query!, http.Request.Query, ct);
+            query = await OrganizationalAsync(services, query!, http.Request.Query, ct, Actors.Current(http));
             var expected = http.Request.Query["expected_generation"].FirstOrDefault();
-            var (result, failure) = await CaptureAsync(services, query!, ct);
+            var (result, failure) = await CaptureAsync(services, query!, ct, Actors.Current(http));
             if (failure is not null) return failure;
             if (expected is not null && result!.Generation != expected) return Detail(409, "SoD evidence changed. Reload findings before exporting.");
             var rows = Filtered(result!, query!);

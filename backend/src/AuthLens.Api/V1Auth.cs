@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using AuthLens.Application;
 using AuthLens.Application.Accounts;
 
 namespace AuthLens.Api;
@@ -51,8 +52,9 @@ public static partial class V1Auth
     public static string Permission(string method, string path)
     {
         if (path == "/api/branding/preview") return "unknown";
-        if (path.StartsWith("/api/auth/users", StringComparison.Ordinal) || path.StartsWith("/api/auth/migration", StringComparison.Ordinal) || path is "/api/auth/audit" or "/api/auth/policy") return "accounts";
+        if (path.StartsWith("/api/auth/users", StringComparison.Ordinal) || path.StartsWith("/api/auth/migration", StringComparison.Ordinal) || path is "/api/auth/audit" or "/api/auth/policy" or "/api/auth/sap-user-groups") return "accounts";
         if (path.StartsWith("/api/auth/", StringComparison.Ordinal)) return "profile";
+        if (method is "GET" or "HEAD" && path == "/api/roles/export") return "export";
         if (method is "GET" or "HEAD") return AdminRead.Any(p => path.StartsWith(p, StringComparison.Ordinal)) ? "admin" : "read";
         // v1 answered "unknown" for every PUT, PATCH and DELETE, so in Server account mode no session could save the retention policy, the SoD reference
         // library, report branding or a functional group rename. Here they are administrator writes on the administrator paths only; other methods and paths stay denied.
@@ -101,6 +103,32 @@ public static partial class V1Auth
             _seen.Add(name);
             if (!json.TryGetPropertyValue(name, out var node) || node?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False)) { Valid = false; return false; }
             return node.GetValue<bool>();
+        }
+
+        public string? OptionalText(string name, int min, int max)
+        {
+            _seen.Add(name);
+            if (!json.TryGetPropertyValue(name, out var node) || node is null) return null;
+            if (node.GetValueKind() != JsonValueKind.String) { Valid = false; return null; }
+            var value = node.GetValue<string>();
+            Valid &= Passwords.Length(value) >= min && Passwords.Length(value) <= max;
+            return value;
+        }
+
+        public string[]? OptionalStringList(string name, int maxItems, int maxItemLength)
+        {
+            _seen.Add(name);
+            if (!json.TryGetPropertyValue(name, out var node) || node is null) return null;
+            if (node is not JsonArray array || array.Count > maxItems) { Valid = false; return null; }
+            var items = new string[array.Count];
+            for (var i = 0; i < array.Count; i++)
+            {
+                if (array[i]?.GetValueKind() != JsonValueKind.String) { Valid = false; return null; }
+                var value = array[i]!.GetValue<string>();
+                if (Passwords.Length(value) > maxItemLength) { Valid = false; return null; }
+                items[i] = value;
+            }
+            return items;
         }
 
         public bool Done() => Valid && json.All(p => _seen.Contains(p.Key));
@@ -165,6 +193,8 @@ public static partial class V1Auth
                 http.Response.Cookies.Append(name, value, new CookieOptions { HttpOnly = httpOnly, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true });
             var result = principal.Snapshot();
             result["role"] = principal.Role;
+            result["access_scope"] = principal.IsUnrestricted ? "all" : principal.AccessScope;
+            result["access_groups"] = principal.EffectiveAccessGroups;
             return Json(result);
         }, signedIn: false);
 
@@ -226,20 +256,48 @@ public static partial class V1Auth
 
         Route("GET", "/auth/users", async (_, store, actor) => Json(new { items = await store.UsersAsync(actor) }));
 
+        Route("GET", "/auth/sap-user-groups", async (http, store, actor) =>
+        {
+            var assigned = await store.AssignedSapUserGroupsAsync(actor);
+            var snapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(http.RequestAborted);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var snapshotGroups = new List<string>();
+            foreach (var group in snapshot.Users.Users.Values.SelectMany(u => u.Groups.Concat(u.Accounts.Select(a => a.UserGroup))))
+            {
+                var clean = group.Trim();
+                if (clean.Length > 0 && seen.Add(clean)) snapshotGroups.Add(clean);
+            }
+            snapshotGroups.Sort(StringComparer.OrdinalIgnoreCase);
+            var allGroups = new HashSet<string>(snapshotGroups, StringComparer.OrdinalIgnoreCase);
+            var orphaned = assigned.Where(g => !allGroups.Contains(g)).OrderBy(g => g, StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (var g in orphaned) allGroups.Add(g);
+            return Json(new
+            {
+                items = allGroups.OrderBy(g => g, StringComparer.OrdinalIgnoreCase).ToArray(),
+                active_groups = snapshotGroups,
+                unmatched_assigned_groups = orphaned,
+                loaded = snapshot.Ids.Users is not null,
+            });
+        });
+
         Route("POST", "/auth/users", async (http, store, actor) =>
         {
             if (await Read(http) is not { } b) return Invalid();
             var (username, password, display, role) = (b.Text("username", 0, 100), b.Text("password", 0, 1024), b.Text("display_name", 1, 120), b.Text("role", 0, int.MaxValue));
+            var accessScope = b.OptionalText("access_scope", 1, 32);
+            var accessGroups = b.OptionalStringList("access_groups", 500, 128);
             if (!b.Done()) return Invalid();
-            return Json(await store.CreateUserAsync(actor, username, display, role, password));
+            return Json(await store.CreateUserAsync(actor, username, display, role, password, accessScope, accessGroups));
         });
 
         Route("POST", "/auth/users/{identity}", async (http, store, actor) =>
         {
             if (await Read(http) is not { } b) return Invalid();
             var (revision, display, role, enabled) = (b.Integer("expected_revision", 0), b.Text("display_name", 1, 120), b.Text("role", 0, int.MaxValue), b.Flag("enabled"));
+            var accessScope = b.OptionalText("access_scope", 1, 32);
+            var accessGroups = b.OptionalStringList("access_groups", 500, 128);
             if (!b.Done()) return Invalid();
-            return Json(await store.UpdateUserAsync(actor, (string)http.GetRouteValue("identity")!, revision, role, enabled, display));
+            return Json(await store.UpdateUserAsync(actor, (string)http.GetRouteValue("identity")!, revision, role, enabled, display, accessScope, accessGroups));
         });
 
         Route("DELETE", "/auth/users/{identity}", async (http, store, actor) =>

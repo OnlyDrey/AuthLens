@@ -167,13 +167,16 @@ public static class SodViews
         return result;
     }
 
-    /// <summary>SOD-01: group heatmap aggregation including distinct detected risk and activity counts per group and distinct overall totals (never summed across groups).</summary>
+    /// <summary>SOD-01 / RC-UX-05: group heatmap aggregation including distinct users, risks, activities, and distinct (user, item) findings per group and deduplicated overall totals (never summed across groups).</summary>
     public static JsonObject AggregateByGroupWithSummary(JsonObject matrix, IReadOnlyDictionary<string, SodUserEntry> view)
     {
-        var groups = new SortedDictionary<string, (HashSet<string> Users, HashSet<string> Risks, HashSet<string> Activities, SortedDictionary<string, HashSet<string>> Cells)>(Ordinal);
+        var groups = new SortedDictionary<string, (HashSet<string> Users, HashSet<string> Risks, HashSet<string> Activities, HashSet<(string User, string Item)> ModeFindings, HashSet<(string User, string Item)> RiskFindings, HashSet<(string User, string Item)> ActivityFindings, SortedDictionary<string, HashSet<string>> Cells)>(Ordinal);
         var allUsers = new HashSet<string>(Ordinal);
         var allRisks = new HashSet<string>(Ordinal);
         var allActivities = new HashSet<string>(Ordinal);
+        var allModeFindings = new HashSet<(string User, string Item)>();
+        var allRiskFindings = new HashSet<(string User, string Item)>();
+        var allActivityFindings = new HashSet<(string User, string Item)>();
         foreach (var row in matrix["rows"]!.AsArray())
         {
             var user = (string)row!["user"]!;
@@ -183,20 +186,27 @@ public static class SodViews
             {
                 allRisks.UnionWith(entry.Findings.Keys);
                 allActivities.UnionWith(entry.Activities.Keys);
+                foreach (var riskId in entry.Findings.Keys) allRiskFindings.Add((user, riskId));
+                foreach (var activityId in entry.Activities.Keys) allActivityFindings.Add((user, activityId));
             }
+            var cellsObj = row["cells"]!.AsObject();
+            foreach (var (column, _) in cellsObj) allModeFindings.Add((user, column));
             var names = row["groups"]!.AsArray().Select(g => (string)g!).ToList();
             foreach (var group in names.Count > 0 ? names : ["(no group)"])
             {
                 if (!groups.TryGetValue(group, out var item))
-                    groups[group] = item = (new HashSet<string>(Ordinal), new HashSet<string>(Ordinal), new HashSet<string>(Ordinal), new SortedDictionary<string, HashSet<string>>(Ordinal));
+                    groups[group] = item = (new HashSet<string>(Ordinal), new HashSet<string>(Ordinal), new HashSet<string>(Ordinal), new HashSet<(string, string)>(), new HashSet<(string, string)>(), new HashSet<(string, string)>(), new SortedDictionary<string, HashSet<string>>(Ordinal));
                 item.Users.Add(user);
                 if (entry is not null)
                 {
                     item.Risks.UnionWith(entry.Findings.Keys);
                     item.Activities.UnionWith(entry.Activities.Keys);
+                    foreach (var riskId in entry.Findings.Keys) item.RiskFindings.Add((user, riskId));
+                    foreach (var activityId in entry.Activities.Keys) item.ActivityFindings.Add((user, activityId));
                 }
-                foreach (var (column, _) in row["cells"]!.AsObject())
+                foreach (var (column, _) in cellsObj)
                 {
+                    item.ModeFindings.Add((user, column));
                     if (!item.Cells.TryGetValue(column, out var users)) item.Cells[column] = users = new HashSet<string>(Ordinal);
                     users.Add(user);
                 }
@@ -214,6 +224,9 @@ public static class SodViews
                 ["users"] = p.Value.Users.Count,
                 ["risks"] = p.Value.Risks.Count,
                 ["activities"] = p.Value.Activities.Count,
+                ["findings"] = p.Value.ModeFindings.Count,
+                ["risk_findings"] = p.Value.RiskFindings.Count,
+                ["activity_findings"] = p.Value.ActivityFindings.Count,
                 ["cells"] = cells,
             };
         })]);
@@ -221,6 +234,9 @@ public static class SodViews
         totals["users"] = allUsers.Count;
         totals["risks"] = allRisks.Count;
         totals["activities"] = allActivities.Count;
+        totals["findings"] = allModeFindings.Count;
+        totals["user_risk"] = allRiskFindings.Count;
+        totals["user_activity"] = allActivityFindings.Count;
         result["totals"] = totals;
         return result;
     }

@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using AuthLens.Application;
+using AuthLens.Application.Accounts;
+using AuthLens.Domain.Roles;
 using AuthLens.Domain.Sod;
 using AuthLens.Persistence;
 
@@ -34,10 +36,10 @@ public static partial class V1SodDecisions
     private sealed record Bundle(string Generation, DateOnly AsOf, string Validity, Dictionary<string, SodUserEntry> Model, Dictionary<string, SodUserEntry> Review,
         Dictionary<string, string> Versions, JsonObject Coverage, SodBundle Scope);
 
-    private static async Task<(Bundle? Bundle, IResult? Error)> LoadAsync(IServiceProvider services, CancellationToken ct, string validity = "active", DateOnly? asOf = null, string context = "current")
+    private static async Task<(Bundle? Bundle, IResult? Error)> LoadAsync(IServiceProvider services, CancellationToken ct, string validity = "active", DateOnly? asOf = null, string context = "current", Principal? actor = null)
     {
         SodBundle b;
-        try { b = await SodScope.LoadAsync(services, context, validity, asOf, ct); }
+        try { b = await SodScope.LoadAsync(services, context, validity, asOf, ct, actor); }
         catch (SodDecisionException error) { return (null, Detail(error.Status, error.Message)); }
         return (new Bundle(b.Generation, DateOnly.ParseExact(b.AsOf, "yyyy-MM-dd", CultureInfo.InvariantCulture), validity, SodScope.Model(b), SodScope.ReviewModel(b), b.Versions, b.Coverage, b), null);
     }
@@ -185,7 +187,10 @@ public static partial class V1SodDecisions
         if (user.Length > 512 || risk.Length > 512 || activity.Length > 512 || !SodDecisionStore.ContextPattern().IsMatch(context) || validity is not ("active" or "expired" or "future" or "unknown" or "all"))
             return Errors([V1Validation.At("value_error", "Invalid subject query.", "query")]);
         var services = http.RequestServices;
-        var (bundle, loadError) = await LoadAsync(services, ct, validity, asOf, context);
+        var actor = Actors.Current(http);
+        var rawSnapshot = await services.GetRequiredService<SnapshotService>().GetAsync(ct);
+        if (UserAccessScope.RequireUserAccess(actor, rawSnapshot, user) is { } forbidden) return forbidden;
+        var (bundle, loadError) = await LoadAsync(services, ct, validity, asOf, context, actor);
         if (loadError is not null) return loadError;
         var model = bundle!.Review;
         if (!model.TryGetValue(user, out var entry)) return Detail(404, "The SAP user has no detected conflict evidence in this context.");
@@ -193,6 +198,13 @@ public static partial class V1SodDecisions
         if (risk.Length > 0 && !entry.Findings.ContainsKey(risk)) return Detail(404, "The risk is not detected for this user in this context.");
         if (activity.Length > 0 && !entry.Activities.ContainsKey(activity)) return Detail(404, "The activity is not evidenced for this user in this context.");
         var names = entry.Activities.Where(p => (risk.Length == 0 || p.Value.Risks.Contains(risk)) && (activity.Length == 0 || p.Key == activity)).Select(p => p.Key).Order(StringComparer.Ordinal).ToList();
+        string RoleDescription(SodAssignment assignment)
+        {
+            if (bundle.Scope.Frozen) return "";
+            if (rawSnapshot.Catalogue.Roles.TryGetValue(assignment.Role, out var direct)) return direct.Text ?? "";
+            if (assignment.CatalogueRoles.Count == 1 && rawSnapshot.Catalogue.Roles.TryGetValue(assignment.CatalogueRoles.First(), out var matched)) return matched.Text ?? "";
+            return "";
+        }
 
         var rows = new JsonArray();
         foreach (var name in names)
@@ -201,9 +213,16 @@ public static partial class V1SodDecisions
             var item = state.Items["activity"][(string)detail["key"]!];
             foreach (var assignment in detail["assignments"]!.AsArray().Select(a => a!.AsObject()))
             {
-                var a = state.Items["assignment"][(string)assignment["id"]!];
+                var aid = (string)assignment["id"]!;
+                var a = state.Items["assignment"][aid];
                 assignment["decision"] = a.Lifecycle;
                 assignment["event"] = EventJson(a);
+                if (entry.Assignments.TryGetValue(aid, out var sa))
+                {
+                    assignment["suffix"] = SodViews.RoleSuffix(sa.Role);
+                    assignment["role_description"] = RoleDescription(sa);
+                    assignment["scope"] = RoleNames.Scope(sa.Role);
+                }
             }
             detail["decision"] = item.Lifecycle;
             detail["event"] = EventJson(item);
@@ -254,10 +273,16 @@ public static partial class V1SodDecisions
         {
             var item = state.Items["assignment"][a.Id];
             anyRemove |= item.Event?.Decision == "Remove";
+            var supplies = new JsonObject();
+            foreach (var (actName, codes) in a.Supplies.OrderBy(p => p.Key, StringComparer.Ordinal))
+                supplies[actName] = List(codes.Order(StringComparer.Ordinal));
             assignments.Add(new JsonObject
             {
-                ["id"] = a.Id, ["role"] = a.Role, ["decision"] = item.Lifecycle, ["event"] = EventJson(item), ["evidence_version"] = a.EvidenceVersion, ["risks"] = List(a.Risks),
-                ["activities"] = List(a.Supplies.Keys), ["valid_from"] = a.ValidFrom, ["valid_to"] = a.ValidTo, ["interval_status"] = a.IntervalStatus, ["user_group"] = a.UserGroup,
+                ["id"] = a.Id, ["role"] = a.Role, ["suffix"] = SodViews.RoleSuffix(a.Role), ["role_description"] = RoleDescription(a), ["scope"] = RoleNames.Scope(a.Role),
+                ["decision"] = item.Lifecycle, ["event"] = EventJson(item), ["evidence_version"] = a.EvidenceVersion, ["risks"] = List(a.Risks),
+                ["activities"] = List(a.Supplies.Keys), ["supplies"] = supplies, ["single_roles"] = List(a.SingleRoles),
+                ["tcodes"] = List(a.Supplies.Values.SelectMany(c => c).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)),
+                ["valid_from"] = a.ValidFrom, ["valid_to"] = a.ValidTo, ["interval_status"] = a.IntervalStatus, ["user_group"] = a.UserGroup,
                 ["catalogue_roles"] = List(a.CatalogueRoles), ["review_coverage"] = state.Coverage["assignment"][a.Id].DeepClone(),
                 ["decision_summary"] = SodGovernance.DecisionSummary(entry, state, "assignment", a.Id),
             });
@@ -280,9 +305,15 @@ public static partial class V1SodDecisions
             var definition = f["risk"] as JsonObject;
             var acceptance = state.Items["acceptance"][id];
             var review = state.Items["risk"][id];
+            var sides = new JsonObject();
+            if (f["evidence"] is JsonObject evidenceObj)
+                foreach (var (side, paths) in evidenceObj)
+                    sides[side] = List(paths!.AsArray().Select(p => (string)p!["activity"]!).Distinct().Order(StringComparer.Ordinal));
             risks.Add(new JsonObject
             {
                 ["risk_id"] = riskId, ["criticality"] = f["criticality"]?.DeepClone(), ["display_name"] = (string?)definition?["display_name"] ?? "", ["source_text"] = (string?)definition?["source_text"] ?? "",
+                ["category"] = (string?)definition?["business_category"] ?? "", ["risk_type"] = (string?)definition?["risk_type"] ?? "", ["sides"] = sides,
+                ["activities"] = List(entry.Activities.Where(p => p.Value.Risks.Contains(riskId)).Select(p => p.Key).Order(StringComparer.Ordinal)),
                 ["finding_id"] = id, ["evidence_version"] = f["evidence_version"]?.DeepClone(), ["acceptance"] = acceptance.Lifecycle, ["event"] = EventJson(acceptance),
                 ["review_coverage"] = state.Coverage["acceptance"][id].DeepClone(), ["decision_summary"] = SodGovernance.DecisionSummary(entry, state, "acceptance", id),
                 ["risk_review_summary"] = SodGovernance.EffectiveDecision(entry, state, "risk", id), ["risk_review"] = review.Lifecycle, ["risk_review_event"] = EventJson(review),
@@ -348,10 +379,13 @@ public static partial class V1SodDecisions
         var context = (string?)body["context"] ?? "current";
         var (name, identity, refused) = await AttributionAsync(http, ct);
         if (refused is not null) return refused;
-        var (bundle, loadError) = await LoadAsync(http.RequestServices, ct, context: context);
+        var actor = Actors.Current(http);
+        var user = (string)body["user"]!;
+        var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+        if (UserAccessScope.RequireUserAccess(actor, rawSnapshot, user) is { } forbidden) return forbidden;
+        var (bundle, loadError) = await LoadAsync(http.RequestServices, ct, context: context, actor: actor);
         if (loadError is not null) return loadError;
         if (bundle!.Scope.Frozen) return Detail(409, "Frozen periods retain their remediation actions unchanged. Track follow-up in current evidence.");
-        var user = (string)body["user"]!;
         var assignment = (string?)body["assignment_id"] ?? "";
         if (!bundle!.Review.TryGetValue(user, out var entry) || (assignment.Length > 0 && !entry.Assignments.ContainsKey(assignment)))
             return Detail(409, "The action refers to evidence that is not present in this context.");
@@ -412,12 +446,15 @@ public static partial class V1SodDecisions
         var (name, identity, refused) = await AttributionAsync(http, ct);
         if (refused is not null) return refused;
         var services = http.RequestServices;
-        var (bundle, loadError) = await LoadAsync(services, ct, context: context);
+        var actor = Actors.Current(http);
+        var items = body["items"]!.AsArray().Select(i => i!.AsObject()).ToList();
+        var rawSnapshot = await services.GetRequiredService<SnapshotService>().GetAsync(ct);
+        if (UserAccessScope.RequireAllUsersAccess(actor, rawSnapshot, items.Select(i => (string?)i["user"])) is { } forbidden) return forbidden;
+        var (bundle, loadError) = await LoadAsync(services, ct, context: context, actor: actor);
         if (loadError is not null) return loadError;
         if (!bundle!.Scope.Reviewable) return Detail(409, ReadOnlyContext);
         var expectedGeneration = (string)body["expected_generation"]!;
         if (bundle!.Generation != expectedGeneration) return Detail(409, "SoD evidence changed. Reload before reviewing.");
-        var items = body["items"]!.AsArray().Select(i => i!.AsObject()).ToList();
         if (items.Select(i => (string)i["key"]!).Distinct(StringComparer.Ordinal).Count() != items.Count) return Detail(422, "Each assignment may be listed once.");
         if (atomic == true && track == true) return Detail(422, "Atomic assignment review does not support separate action mutations.");
         if (atomicActions == true && (atomic != true || (string)body["action"]! != "Investigate")) return Detail(422, "atomic_actions applies to an atomic Investigate review only.");
@@ -450,7 +487,7 @@ public static partial class V1SodDecisions
         async Task Guard(CancellationToken token)
         {
             if (context != "current") { await PeriodStillOpenAsync(services, context, expectedGeneration, token); return; }
-            var (now, _) = await V1SodAnalysis.CaptureAsync(services, LiveQuery(), token);
+            var (now, _) = await V1SodAnalysis.CaptureAsync(services, LiveQuery(), token, actor);
             if (now?.Generation != expectedGeneration) throw new SodDecisionException(409, "SoD source evidence changed. Reload before saving.");
         }
         JsonObject InvestigationAction(SodDecisionItem item) => new()
@@ -515,7 +552,7 @@ public static partial class V1SodDecisions
         var context = q["context"].FirstOrDefault() ?? "current";
         if (!SodDecisionStore.ContextPattern().IsMatch(context)) return Errors([V1Validation.At("string_pattern_mismatch", "String should match pattern '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$'", "query", "context")]);
         if (q["usernames"].Count > 200) return Errors([V1Validation.At("too_long", $"List should have at most 200 items after validation, not {q["usernames"].Count}", "query", "usernames")]);
-        var (bundle, loadError) = await LoadAsync(http.RequestServices, ct, context: context);
+        var (bundle, loadError) = await LoadAsync(http.RequestServices, ct, context: context, actor: Actors.Current(http));
         if (loadError is not null) return loadError;
         var result = await InfoAsync(http.RequestServices, bundle!, ct);
         result["users"] = List(q["usernames"].OfType<string>().Where(bundle!.Review.ContainsKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
@@ -542,9 +579,12 @@ public static partial class V1SodDecisions
         }
         if (errors.Count > 0) return Errors(errors);
         var context = (string?)body["context"] ?? "current";
-        var (bundle, loadError) = await LoadAsync(http.RequestServices, ct, context: context);
-        if (loadError is not null) return loadError;
+        var actor = Actors.Current(http);
         var user = (string)body["user"]!;
+        var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+        if (UserAccessScope.RequireUserAccess(actor, rawSnapshot, user) is { } forbidden) return forbidden;
+        var (bundle, loadError) = await LoadAsync(http.RequestServices, ct, context: context, actor: actor);
+        if (loadError is not null) return loadError;
         if (!bundle!.Model.TryGetValue(user, out var entry)) return Detail(404, "The SAP user has no detected conflict evidence in this context.");
         var state = await StatesAsync(http.RequestServices, bundle, bundle.Model, ct);
         var mapping = entry.Activities.Values.ToDictionary(a => a.Name, a => state.Items["activity"][a.Key].Lifecycle, StringComparer.Ordinal);
@@ -597,7 +637,11 @@ public static partial class V1SodDecisions
             var (name, identity, refused) = await AttributionAsync(http, ct);
             if (refused is not null) return refused;
 
-            var (bundle, loadError) = await LoadAsync(http.RequestServices, ct, context: context);
+            var actor = Actors.Current(http);
+            var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+            if (UserAccessScope.RequireAllUsersAccess(actor, rawSnapshot, body["items"]!.AsArray().Select(i => (string?)i!["user"])) is { } forbidden) return forbidden;
+
+            var (bundle, loadError) = await LoadAsync(http.RequestServices, ct, context: context, actor: actor);
             if (loadError is not null) return loadError;
             if (!bundle!.Scope.Reviewable) return Detail(409, ReadOnlyContext);
             var expectedGeneration = (string)body["expected_generation"]!;
@@ -624,7 +668,7 @@ public static partial class V1SodDecisions
                     // publication_guard: the evidence generation must still be the one the reviewer saw when the decision commits; a period must still be open.
                     if (context == "current")
                     {
-                        var (now, _) = await V1SodAnalysis.CaptureAsync(http.RequestServices, LiveQuery(), token);
+                        var (now, _) = await V1SodAnalysis.CaptureAsync(http.RequestServices, LiveQuery(), token, actor);
                         if (now?.Generation != expectedGeneration) throw new SodDecisionException(409, "SoD source evidence changed. Reload before saving.");
                     }
                     else await PeriodStillOpenAsync(http.RequestServices, context, expectedGeneration, token);
@@ -661,6 +705,12 @@ public static partial class V1SodDecisions
             List<JsonObject> items;
             try { items = await store.HistoryAsync(kind, context, key, ct); }
             catch (SodDecisionException error) { return Detail(error.Status, error.Message); }
+            var actor = Actors.Current(http);
+            if (!UserAccessScope.IsUnrestricted(actor) && items.Count > 0)
+            {
+                var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+                if (UserAccessScope.RequireAllUsersAccess(actor, rawSnapshot, items.Select(i => (string?)i["user"])) is { } forbidden) return forbidden;
+            }
             JsonNode? verification = context == "current" && kind == "assignment" && items.Count > 0 && (string?)items[0]["decision"] == "Remove" ? await VerifyRemovalAsync(http.RequestServices, items[0], ct) : null;
             return Json(new JsonObject { ["items"] = new JsonArray([.. items]), ["verification"] = verification, ["reviewer_identity"] = IdentityNotice });
         });
@@ -677,6 +727,12 @@ public static partial class V1SodDecisions
             {
                 var e = (await store.HistoryAsync(kind, context, key, ct)).FirstOrDefault(i => (string?)i["event_id"] == eventId);
                 if (e is null) return Detail(404, "Decision event is not available.");
+                var actor = Actors.Current(http);
+                if (!UserAccessScope.IsUnrestricted(actor))
+                {
+                    var rawSnapshot = await http.RequestServices.GetRequiredService<SnapshotService>().GetAsync(ct);
+                    if (UserAccessScope.RequireUserAccess(actor, rawSnapshot, (string?)e["user"]) is { } forbidden) return forbidden;
+                }
                 return Json(new JsonObject { ["event"] = e, ["evidence"] = await store.EvidenceAsync(e, ct) });
             }
             catch (SodDecisionException error) { return Detail(error.Status, error.Message); }

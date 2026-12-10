@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using AuthLens.Application;
+using AuthLens.Application.Accounts;
 using AuthLens.Domain.Json;
 using AuthLens.Domain.Roles;
 using AuthLens.Domain.Sod;
@@ -33,6 +34,8 @@ public sealed class SodBundle
     public V1SodAnalysis.Query? Query { get; init; }
     /// <summary>Complete users of a period (all business assignments matched) for comparisons.</summary>
     public JsonObject? Saved { get; init; }
+    /// <summary>R5-07: null when unrestricted; otherwise normalized SAP user keys authorized for this request.</summary>
+    public HashSet<string>? AllowedUserKeys { get; init; }
 
     internal Dictionary<string, SodUserEntry>? ModelCache, ReviewCache;
     internal int? RevisionCache;
@@ -151,11 +154,12 @@ public static class SodScope
 
     private static T Service<T>(IServiceProvider services) where T : notnull => services.GetRequiredService<T>();
 
-    /// <summary>sod_scope.load. Throws SodDecisionException (404/409) like v1's HTTPException.</summary>
-    public static async Task<SodBundle> LoadAsync(IServiceProvider services, string context, string validity, DateOnly? asOf, CancellationToken ct)
+    /// <summary>sod_scope.load. Throws SodDecisionException (404/409) like v1's HTTPException.
+    /// R5-07: when <paramref name="actor"/> is restricted, both live and historical/frozen contexts are filtered to currently authorized SAP users.</summary>
+    public static async Task<SodBundle> LoadAsync(IServiceProvider services, string context, string validity, DateOnly? asOf, CancellationToken ct, Principal? actor = null)
     {
         SodDecisionStore.CheckContext(context);
-        if (context == "current") return await LiveAsync(services, validity, asOf, ct);
+        if (context == "current") return await LiveAsync(services, validity, asOf, ct, actor);
         var periods = Service<SodPeriodStore>(services);
         var index = await periods.ReadAsync(ct);
         var period = SodPeriodStore.Find(index, context, archived: true);
@@ -166,28 +170,40 @@ public static class SodScope
         var analysis = saved["analysis"]!.AsObject();
         var versions = new Dictionary<string, string>(Ordinal);
         if (saved["source_versions"] is JsonObject sv) foreach (var (k, v) in sv) if (v is JsonValue) versions[k] = (string)v!;
+        HashSet<string>? allowed = null;
+        if (actor is not null && !UserAccessScope.IsUnrestricted(actor))
+        {
+            var currentSnapshot = await Service<SnapshotService>(services).GetAsync(ct);
+            allowed = UserAccessScope.AllowedUserKeys(actor, currentSnapshot.Users)!;
+        }
         List<(string, List<SodGovernance.SourceAssignment>)>? source = null;
         if (saved["assignment_source"] is JsonObject cut)
-            source = [.. cut.Select(p => (p.Key, p.Value!["assignments"]!.AsArray().Select(a => a!.AsObject()).Select(a => new SodGovernance.SourceAssignment(
+            source = [.. cut.Where(p => allowed is null || allowed.Contains(RoleNames.NormalizeUsername(p.Key)))
+                .Select(p => (p.Key, p.Value!["assignments"]!.AsArray().Select(a => a!.AsObject()).Select(a => new SodGovernance.SourceAssignment(
                 (string?)a["role_name"] ?? "", (string?)a["valid_from"], (string?)a["valid_to"], (string?)a["user_group"] ?? "", (string?)a["match_status"],
                 a["catalogue_roles"] is JsonArray roles ? [.. roles.Select(r => (string)r!)] : [], a["tcodes"] is JsonArray codes ? [.. codes.Select(c => (string)c!)] : [])).ToList()))];
+        var findings = analysis["users"]!.AsArray().Select(f => f!.AsObject())
+            .Where(f => allowed is null || allowed.Contains(RoleNames.NormalizeUsername((string?)f["subject"] ?? "")))
+            .ToList();
         return new SodBundle
         {
             Context = context, Generation = (string)period["snapshot"]!, AsOf = (string)saved["evaluation_date"]!, Coverage = analysis["coverage"]!.DeepClone().AsObject(),
             Period = period.DeepClone().AsObject(), Frozen = frozen, Reviewable = state is "Draft" or "In review", OnlyCurrent = true, Versions = versions,
             FrozenDecisions = frozen ? saved["decisions"] as JsonObject : null, Legacy = (int?)saved["model"] != 2, AssignmentSource = source,
             CatalogueNames = saved["catalogue_names"] is JsonArray names ? [.. names.Select(n => (string)n!)] : [], Validity = validity,
-            Findings = [.. analysis["users"]!.AsArray().Select(f => f!.AsObject())], Saved = saved,
+            Findings = findings, Saved = saved, AllowedUserKeys = allowed,
         };
     }
 
-    private static async Task<SodBundle> LiveAsync(IServiceProvider services, string validity, DateOnly? asOf, CancellationToken ct)
+    private static async Task<SodBundle> LiveAsync(IServiceProvider services, string validity, DateOnly? asOf, CancellationToken ct, Principal? actor = null)
     {
         await Service<AssignmentLifecycle>(services).ObserveAsync(ct);
         var query = new V1SodAnalysis.Query("users", validity, asOf ?? DateOnly.FromDateTime(DateTime.Now), [], "", "", "", "", "", "", "", "", "", "", "", [], [], [], [], [], [], "subject", false);
-        var (captured, error) = await V1SodAnalysis.CaptureAsync(services, query, ct);
+        var (captured, error) = await V1SodAnalysis.CaptureAsync(services, query, ct, actor);
         if (error is not null) throw new SodDecisionException(409, "SoD evidence is unavailable.");
-        var snapshot = await Service<SnapshotService>(services).GetAsync(ct);
+        var rawSnapshot = await Service<SnapshotService>(services).GetAsync(ct);
+        var allowed = actor is null ? null : UserAccessScope.AllowedUserKeys(actor, rawSnapshot.Users);
+        var snapshot = actor is null ? rawSnapshot : UserAccessScope.ScopeSnapshot(actor, rawSnapshot);
         var settings = await Service<V1Settings>(services).GetAsync(ct);
         var features = settings["features"];
         var sourceEnabled = ((bool?)features?["sod"] ?? false) && ((bool?)features?["user_role_mapping"] ?? true);
@@ -203,7 +219,7 @@ public static class SodScope
         {
             Context = "current", Generation = captured!.Generation, AsOf = captured.AsOf, Coverage = captured.Coverage, Frozen = false, Reviewable = validity == "active",
             OnlyCurrent = validity == "active", Versions = versions, AssignmentSource = source, CatalogueNames = [.. snapshot.Catalogue.Roles.Keys], Validity = validity,
-            Findings = captured.Users, Query = query,
+            Findings = captured.Users, Query = query, AllowedUserKeys = allowed,
         };
     }
 
@@ -222,23 +238,35 @@ public static class SodScope
     public static async Task<int> RevisionAsync(IServiceProvider services, SodBundle b, CancellationToken ct) =>
         b.RevisionCache ??= await Service<SodDecisionStore>(services).RevisionAsync(ct);
 
-    /// <summary>latest_for: kind -> key -> latest event (the snapshot copy when frozen).</summary>
+    /// <summary>latest_for: kind -> key -> latest event (the snapshot copy when frozen), scoped to <see cref="SodBundle.AllowedUserKeys"/>.</summary>
     public static async Task<Dictionary<string, IReadOnlyDictionary<string, SodDecisionEvent>>> LatestAsync(IServiceProvider services, SodBundle b, CancellationToken ct)
     {
         if (b.LatestCache is not null) return b.LatestCache;
+        var allowed = b.AllowedUserKeys;
+        Dictionary<string, IReadOnlyDictionary<string, SodDecisionEvent>> raw;
         if (b.FrozenDecisions is not null)
         {
-            var result = new Dictionary<string, IReadOnlyDictionary<string, SodDecisionEvent>>(Ordinal);
+            raw = new Dictionary<string, IReadOnlyDictionary<string, SodDecisionEvent>>(Ordinal);
             foreach (var kind in SodGovernance.Decisions.Keys)
             {
                 var map = new Dictionary<string, SodDecisionEvent>(Ordinal);
                 if (b.FrozenDecisions["events"]?[kind] is JsonObject events)
-                    foreach (var (key, items) in events) if (items is JsonArray { Count: > 0 } list) map[key] = SodDecisionEvent.FromJson(list[^1]!.AsObject());
-                result[kind] = map;
+                    foreach (var (key, items) in events)
+                        if (items is JsonArray { Count: > 0 } list)
+                        {
+                            var ev = SodDecisionEvent.FromJson(list[^1]!.AsObject());
+                            if (allowed is null || allowed.Contains(RoleNames.NormalizeUsername(ev.User))) map[key] = ev;
+                        }
+                raw[kind] = map;
             }
-            return b.LatestCache = result;
+            return b.LatestCache = raw;
         }
-        return b.LatestCache = await Service<SodDecisionStore>(services).LatestAsync(b.Context, ct);
+        raw = await Service<SodDecisionStore>(services).LatestAsync(b.Context, ct);
+        if (allowed is null) return b.LatestCache = raw;
+        var filtered = new Dictionary<string, IReadOnlyDictionary<string, SodDecisionEvent>>(Ordinal);
+        foreach (var (kind, events) in raw)
+            filtered[kind] = events.Where(p => allowed.Contains(RoleNames.NormalizeUsername(p.Value.User))).ToDictionary(p => p.Key, p => p.Value, Ordinal);
+        return b.LatestCache = filtered;
     }
 
     /// <summary>states_for: frozen assessments keep their approval-date lifecycle and captured evidence; live contexts use today and the reappearance memory.</summary>
@@ -258,8 +286,12 @@ public static class SodScope
     public static async Task<List<JsonObject>> ActionsAsync(IServiceProvider services, SodBundle b, CancellationToken ct)
     {
         if (b.ActionsCache is not null) return b.ActionsCache;
-        if (b.FrozenDecisions is not null) return b.ActionsCache = [.. (b.FrozenDecisions["actions"] as JsonArray ?? []).Select(a => a!.AsObject())];
-        return b.ActionsCache = await Service<SodDecisionStore>(services).ActionsAsync(b.Context, ct);
+        var raw = b.FrozenDecisions is not null
+            ? (b.FrozenDecisions["actions"] as JsonArray ?? []).Select(a => a!.AsObject()).ToList()
+            : await Service<SodDecisionStore>(services).ActionsAsync(b.Context, ct);
+        if (b.AllowedUserKeys is { } allowed)
+            raw = raw.Where(a => allowed.Contains(RoleNames.NormalizeUsername((string?)a["user"] ?? ""))).ToList();
+        return b.ActionsCache = raw;
     }
 
     /// <summary>context_info.</summary>
@@ -430,18 +462,19 @@ public static class SodScope
     }
 
     /// <summary>Functional Group and Manager select users by name through the username filter; they never alter conflict evaluation.</summary>
-    public static async Task<SodQuery> OrganizationalAsync(IServiceProvider services, SodQuery q, CancellationToken ct)
+    public static async Task<SodQuery> OrganizationalAsync(IServiceProvider services, SodQuery q, CancellationToken ct, Principal? actor = null)
     {
         var groups = q.L("functional_groups").Where(v => v.Length > 0).ToList();
         var managers = q.L("managers").Where(v => v.Length > 0).ToList();
         if (groups.Count == 0 && managers.Count == 0) return q;
-        var snapshot = await Service<SnapshotService>(services).GetAsync(ct);
+        var rawSnapshot = await Service<SnapshotService>(services).GetAsync(ct);
+        var snapshot = actor is null ? rawSnapshot : UserAccessScope.ScopeSnapshot(actor, rawSnapshot);
         var settings = await Service<V1Settings>(services).GetAsync(ct);
         var directory = V1Employees.Available(snapshot, settings);
         var data = await Service<FunctionalGroupStore>(services).ReadAsync(ct);
         var keep = V1FunctionalGroups.Selection(snapshot, directory, data, groups, managers);
         if (keep is null) return q;
-        var universe = Model(await LoadAsync(services, q.Context, q.Validity, q.AsOf, ct)).Keys;
+        var universe = Model(await LoadAsync(services, q.Context, q.Validity, q.AsOf, ct, actor)).Keys;
         var people = snapshot.Users.UserOrder.Select(k => snapshot.Users.Users[k]).ToList();
         var known = people.Select(u => u.Username.Trim().PyUpper()).ToHashSet(Ordinal);
         var extra = universe.Where(n => !known.Contains(n.Trim().PyUpper())).Select(n => new SapUser { Username = n });
@@ -459,9 +492,9 @@ public static class SodScope
     public sealed record Scoped(SodBundle Bundle, Dictionary<string, SodUserEntry> Model, SodStates State, Dictionary<string, SodUserEntry> View, SodQuery Query);
 
     /// <summary>scoped(): bundle, full model, decision state and the filtered view for one request.</summary>
-    public static async Task<Scoped> ScopedAsync(IServiceProvider services, SodQuery q, CancellationToken ct)
+    public static async Task<Scoped> ScopedAsync(IServiceProvider services, SodQuery q, CancellationToken ct, Principal? actor = null)
     {
-        var b = await LoadAsync(services, q.Context, q.Validity, q.AsOf, ct);
+        var b = await LoadAsync(services, q.Context, q.Validity, q.AsOf, ct, actor);
         if (q.ReviewPopulation && b.AssignmentSource is not null) q = q with { AssignmentScope = "all" };
         q = q with { FamilyMap = q.L("role_families").Count > 0 ? FamilyMap(b) : new Dictionary<string, string>(Ordinal) };
         var model = q.AssignmentScope == "all" ? ReviewModel(b) : Model(b);
@@ -559,7 +592,7 @@ public static class SodScope
 
     public static async Task<JsonNode?> ObserveAsync(IServiceProvider services, SodBundle b, IReadOnlyDictionary<string, SodUserEntry> model, CancellationToken ct)
     {
-        if (b.Context != "current" || !b.OnlyCurrent) return null;
+        if (b.Context != "current" || !b.OnlyCurrent || b.AllowedUserKeys is not null) return null;
         try
         {
             var key = CanonicalJson.Sha256(b.Versions.OrderBy(p => p.Key, Ordinal).Select(p => new object[] { p.Key, p.Value }).ToList());

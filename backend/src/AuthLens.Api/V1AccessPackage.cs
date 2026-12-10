@@ -14,9 +14,9 @@ public static class V1AccessPackage
 
     public static void Map(RouteGroupBuilder api)
     {
-        api.MapGet("/roles/naming", async (SnapshotService snapshots, CancellationToken ct) =>
+        api.MapGet("/roles/naming", async (HttpContext http, SnapshotService snapshots, CancellationToken ct) =>
         {
-            var state = await snapshots.GetAsync(ct);
+            var state = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
             var names = state.Catalogue.Ordered.Select(r => r.AgrName).Concat(state.Users.Assignments.Select(a => a.RoleName)).ToList();
             var evidence = AccessPackage.NamingEvidence(names);
             return Results.Ok(new
@@ -86,7 +86,7 @@ public static class V1AccessPackage
             }
         if (errors.Count > 0) return (null, Results.Json(new { detail = errors }, statusCode: 422));
 
-        var state = await snapshots.GetAsync(ct);
+        var state = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
         var catalogue = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var r in state.Catalogue.Ordered) catalogue[r.AgrName] = r.Text ?? "";
         var release = items.Any(i => i.Source == "release")

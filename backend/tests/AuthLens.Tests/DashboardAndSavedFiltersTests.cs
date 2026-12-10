@@ -287,32 +287,48 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
         var expectedGroupUsers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var expectedGroupRisks = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var expectedGroupActivities = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var expectedGroupRiskFindings = new Dictionary<string, HashSet<(string, string)>>();
+        var expectedGroupActivityFindings = new Dictionary<string, HashSet<(string, string)>>();
         var allExpectedRisks = new HashSet<string>(StringComparer.Ordinal);
         var allExpectedActivities = new HashSet<string>(StringComparer.Ordinal);
+        var allExpectedRiskFindings = new HashSet<(string, string)>();
+        var allExpectedActivityFindings = new HashSet<(string, string)>();
         foreach (var (user, userGroups) in groupsByUser)
         {
             var ur = risksByUser.GetValueOrDefault(user) ?? [];
             var ua = activitiesByUser.GetValueOrDefault(user) ?? [];
             allExpectedRisks.UnionWith(ur);
             allExpectedActivities.UnionWith(ua);
+            foreach (var rId in ur) allExpectedRiskFindings.Add((user, rId));
+            foreach (var aId in ua) allExpectedActivityFindings.Add((user, aId));
             foreach (var group in userGroups)
             {
                 if (!expectedGroupUsers.TryGetValue(group, out var gu)) expectedGroupUsers[group] = gu = new(StringComparer.Ordinal);
                 if (!expectedGroupRisks.TryGetValue(group, out var gr)) expectedGroupRisks[group] = gr = new(StringComparer.Ordinal);
                 if (!expectedGroupActivities.TryGetValue(group, out var ga)) expectedGroupActivities[group] = ga = new(StringComparer.Ordinal);
+                if (!expectedGroupRiskFindings.TryGetValue(group, out var grf)) expectedGroupRiskFindings[group] = grf = new();
+                if (!expectedGroupActivityFindings.TryGetValue(group, out var gaf)) expectedGroupActivityFindings[group] = gaf = new();
                 gu.Add(user);
                 gr.UnionWith(ur);
                 ga.UnionWith(ua);
+                foreach (var rId in ur) grf.Add((user, rId));
+                foreach (var aId in ua) gaf.Add((user, aId));
             }
         }
 
+        // Reconcile Risk Findings total with SoD Overview Detected user-risk findings KPI.
+        var overview = await Get("/api/sod/overview");
+        Assert.Equal(allExpectedRiskFindings.Count, (int)overview["governance"]!["user_risk_findings"]!);
+
         foreach (var kind in new[] { "risk", "activity" })
         {
-            // Without summary=true, v1 row shape has no risks/activities counters.
-            var legacy = await Get($"/api/sod/matrix/{kind}?context=current&group_by=group&limit=200");
-            Assert.All(legacy["rows"]!.AsArray(), r => { Assert.Null(r!["risks"]); Assert.Null(r["activities"]); });
+            var expectedTotalFindings = kind == "risk" ? allExpectedRiskFindings.Count : allExpectedActivityFindings.Count;
 
-            // With summary=true, both risk and activity modes expose exact per-group and overall distinct counts.
+            // Without summary=true, v1 row shape has no risks/activities/findings counters.
+            var legacy = await Get($"/api/sod/matrix/{kind}?context=current&group_by=group&limit=200");
+            Assert.All(legacy["rows"]!.AsArray(), r => { Assert.Null(r!["risks"]); Assert.Null(r["activities"]); Assert.Null(r["findings"]); });
+
+            // With summary=true, both risk and activity modes expose exact per-group and overall distinct counts including Findings.
             var summary = await Get($"/api/sod/matrix/{kind}?context=current&group_by=group&limit=200&summary=true");
             var rows = summary["rows"]!.AsArray().Select(r => r!.AsObject()).ToList();
             Assert.NotEmpty(rows);
@@ -322,40 +338,51 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
                 Assert.Equal(expectedGroupUsers[group].Count, (int)row["users"]!);
                 Assert.Equal(expectedGroupRisks[group].Count, (int)row["risks"]!);
                 Assert.Equal(expectedGroupActivities[group].Count, (int)row["activities"]!);
+                var expectedGroupFindings = kind == "risk" ? expectedGroupRiskFindings[group].Count : expectedGroupActivityFindings[group].Count;
+                Assert.Equal(expectedGroupFindings, (int)row["findings"]!);
+                Assert.Equal(expectedGroupRiskFindings[group].Count, (int)row["risk_findings"]!);
+                Assert.Equal(expectedGroupActivityFindings[group].Count, (int)row["activity_findings"]!);
             }
             var totals = summary["totals"]!.AsObject();
             Assert.Equal(groupsByUser.Count, (int)totals["users"]!);
             Assert.Equal(allExpectedRisks.Count, (int)totals["risks"]!);
             Assert.Equal(allExpectedActivities.Count, (int)totals["activities"]!);
+            Assert.Equal(expectedTotalFindings, (int)totals["findings"]!);
+            // Pagination independence: requesting limit=1 still returns the complete deduplicated totals.findings.
+            var paged = await Get($"/api/sod/matrix/{kind}?context=current&group_by=group&limit=1&offset=0&summary=true");
+            Assert.Equal(expectedTotalFindings, (int)paged["totals"]!["findings"]!);
             // Distinct totals must never exceed the sum of per-group counts.
             Assert.True((int)totals["risks"]! <= rows.Sum(r => (int)r["risks"]!));
             Assert.True((int)totals["activities"]! <= rows.Sum(r => (int)r["activities"]!));
+            Assert.True((int)totals["findings"]! <= rows.Sum(r => (int)r["findings"]!));
             // Only detected risks are counted (never configured definitions without detected evidence).
             Assert.Equal(riskUsers["columns"]!.AsArray().Count, (int)totals["risks"]!);
             Assert.Equal(activityUsers["columns"]!.AsArray().Count, (int)totals["activities"]!);
 
-            // Empty population returns 0 across all distinct totals.
+            // Empty population returns 0 across all distinct totals including findings.
             var empty = await Get($"/api/sod/matrix/{kind}?context=current&group_by=group&summary=true&population=overview&usernames=NO_SUCH_USER_X");
             Assert.Empty(empty["rows"]!.AsArray());
             Assert.Equal(0, (int)empty["totals"]!["users"]!);
             Assert.Equal(0, (int)empty["totals"]!["risks"]!);
             Assert.Equal(0, (int)empty["totals"]!["activities"]!);
+            Assert.Equal(0, (int)empty["totals"]!["findings"]!);
 
-            // CSV export includes mode-specific per-group summary column and distinct overall totals.
+            // CSV export includes mode-specific per-group summary columns, FINDINGS_IN_GROUP, and DISTINCT_FINDINGS_TOTAL.
             var csv = await _client.GetStringAsync($"/api/sod/matrix/{kind}/group-export?context=current");
             var lines = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
             var header = lines[0].Trim('\r').Split(';').Select(c => c.Trim('"')).ToArray();
             var expectedHeader = kind == "risk"
-                ? new[] { "SAP_USER_GROUP", "RISK_ID", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL" }
-                : new[] { "SAP_USER_GROUP", "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "ACTIVITIES_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL" };
+                ? new[] { "SAP_USER_GROUP", "RISK_ID", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "RISKS_IN_GROUP", "FINDINGS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_RISKS_TOTAL", "DISTINCT_FINDINGS_TOTAL" }
+                : new[] { "SAP_USER_GROUP", "ACTIVITY", "USERS_WITH_ITEM", "USERS_IN_GROUP_WITH_ITEMS", "ACTIVITIES_IN_GROUP", "FINDINGS_IN_GROUP", "DISTINCT_USERS_TOTAL", "DISTINCT_ACTIVITIES_TOTAL", "DISTINCT_FINDINGS_TOTAL" };
             Assert.Equal(expectedHeader, header);
             Assert.True(lines.Length > 1);
             var first = lines[1].Trim('\r').Split(';').Select(c => c.Trim('"')).ToArray();
-            Assert.Equal(groupsByUser.Count.ToString(), first[5]);
-            Assert.Equal((kind == "risk" ? allExpectedRisks.Count : allExpectedActivities.Count).ToString(), first[6]);
+            Assert.Equal(groupsByUser.Count.ToString(), first[6]);
+            Assert.Equal((kind == "risk" ? allExpectedRisks.Count : allExpectedActivities.Count).ToString(), first[7]);
+            Assert.Equal(expectedTotalFindings.ToString(), first[8]);
         }
 
-        // Frozen review period context produces matching distinct summary counters.
+        // Frozen review period context produces matching distinct summary counters including Findings.
         var periodIndex = await Get("/api/sod/periods");
         var periodPayload = new JsonObject
         {
@@ -373,6 +400,73 @@ public sealed class DashboardAndSavedFiltersTests : IAsyncLifetime
         Assert.Equal(groupsByUser.Count, (int)frozen["totals"]!["users"]!);
         Assert.Equal(allExpectedRisks.Count, (int)frozen["totals"]!["risks"]!);
         Assert.Equal(allExpectedActivities.Count, (int)frozen["totals"]!["activities"]!);
+        Assert.Equal(allExpectedRiskFindings.Count, (int)frozen["totals"]!["findings"]!);
+    }
+
+    /// <summary>RC-UX-05: synthetic multi-risk, duplicate-role-assignment, and overlapping-SAP-group dataset verifying exact distinct (user, risk) and (user, activity) Findings calculation.</summary>
+    [Fact]
+    public async Task SoD_group_heatmap_findings_deduplicate_duplicate_assignments_and_overlapping_groups()
+    {
+        // Roles: two separate roles supply the exact same activity A1 (duplicate assignment test), plus A2 and A3 -> R1 = A1+A2, R2 = A1+A3.
+        await Import("roles", string.Join("\n",
+            "FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE",
+            "FI,ZC:FI:ACT1_A,Activity 1 Role A,ZS:FI:1A,FB60",
+            "FI,ZC:FI:ACT1_B,Activity 1 Role B,ZS:FI:1B,FB60",
+            "FI,ZC:FI:ACT2,Activity 2 Role,ZS:FI:2,F110",
+            "MM,ZC:MM:ACT3,Activity 3 Role,ZS:MM:3,ME21N"));
+        // U1: belongs to BOTH GRP_A and GRP_B, holds duplicate roles for A1 plus A2 and A3 -> 2 distinct risk findings (R1, R2) & 3 distinct activity findings (A1, A2, A3).
+        // U2: belongs only to GRP_A, holds A1 + A2 -> 1 distinct risk finding (R1) & 2 distinct activity findings (A1, A2).
+        await Import("users", string.Join("\n",
+            "USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO",
+            "U1,ZC:FI:ACT1_A,GRP_A,20200101,99991231",
+            "U1,ZC:FI:ACT1_B,GRP_A,20200101,99991231",
+            "U1,ZC:FI:ACT2,GRP_A,20200101,99991231",
+            "U1,ZC:MM:ACT3,GRP_B,20200101,99991231",
+            "U2,ZC:FI:ACT1_A,GRP_A,20200101,99991231",
+            "U2,ZC:FI:ACT2,GRP_A,20200101,99991231"));
+        await Import("sod", string.Join("\n",
+            "RISK;CRITICITY;TYPE;TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT",
+            "R001;High;S;Invoice and Payment;AP_INV;AP_PAY;ACTVT1;AP_INV;FB60;Enter Vendor Invoice",
+            "R001;High;S;Invoice and Payment;AP_INV;AP_PAY;ACTVT2;AP_PAY;F110;Automatic Payment",
+            "R002;Medium;S;Invoice and PO;AP_INV;MM_PO;ACTVT1;AP_INV;FB60;Enter Vendor Invoice",
+            "R002;Medium;S;Invoice and PO;AP_INV;MM_PO;ACTVT2;MM_PO;ME21N;Create Purchase Order"));
+        var settings = JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!.AsObject();
+        settings["features"]!["sod"] = true;
+        Assert.True((await _client.PostAsync("/api/configuration", new StringContent(settings.ToJsonString(), Encoding.UTF8, "application/json"))).IsSuccessStatusCode);
+        async Task<JsonNode> Get(string url) => JsonNode.Parse(await _client.GetStringAsync(url))!;
+
+        var riskHeat = await Get("/api/sod/matrix/risk?context=current&group_by=group&limit=200&summary=true");
+        var riskRows = riskHeat["rows"]!.AsArray().ToDictionary(r => (string)r!["user"]!, r => r!.AsObject(), StringComparer.Ordinal);
+        // GRP_A has U1 (R001, R002) + U2 (R001) -> 2 users, 2 distinct risks, 3 distinct (user, risk) findings (duplicate ACT1_A/ACT1_B does NOT inflate).
+        Assert.Equal(2, (int)riskRows["GRP_A"]["users"]!);
+        Assert.Equal(2, (int)riskRows["GRP_A"]["risks"]!);
+        Assert.Equal(3, (int)riskRows["GRP_A"]["findings"]!);
+        // GRP_B has U1 (R001, R002) -> 1 user, 2 distinct risks, 2 distinct (user, risk) findings.
+        Assert.Equal(1, (int)riskRows["GRP_B"]["users"]!);
+        Assert.Equal(2, (int)riskRows["GRP_B"]["risks"]!);
+        Assert.Equal(2, (int)riskRows["GRP_B"]["findings"]!);
+        // Overall deduplicated totals across overlapping GRP_A + GRP_B: 2 users, 2 risks, 3 distinct (user, risk) findings (NOT 3 + 2 = 5!).
+        Assert.Equal(2, (int)riskHeat["totals"]!["users"]!);
+        Assert.Equal(2, (int)riskHeat["totals"]!["risks"]!);
+        Assert.Equal(3, (int)riskHeat["totals"]!["findings"]!);
+
+        // Reconciles 1:1 with SoD Overview Detected user-risk findings KPI.
+        var overview = await Get("/api/sod/overview");
+        Assert.Equal(3, (int)overview["governance"]!["user_risk_findings"]!);
+
+        // Activities mode: GRP_A has U1 (AP_INV, AP_PAY, MM_PO) + U2 (AP_INV, AP_PAY) = 5 findings; GRP_B has U1 = 3 findings; overall deduplicated = 5 findings (NOT 8).
+        var actHeat = await Get("/api/sod/matrix/activity?context=current&group_by=group&limit=200&summary=true");
+        var actRows = actHeat["rows"]!.AsArray().ToDictionary(r => (string)r!["user"]!, r => r!.AsObject(), StringComparer.Ordinal);
+        Assert.Equal(5, (int)actRows["GRP_A"]["findings"]!);
+        Assert.Equal(3, (int)actRows["GRP_B"]["findings"]!);
+        Assert.Equal(5, (int)actHeat["totals"]!["findings"]!);
+
+        // Filtered population (usernames=U2) narrows Findings cleanly to 1 risk finding / 2 activity findings.
+        var filteredRisk = await Get("/api/sod/matrix/risk?context=current&group_by=group&limit=200&summary=true&population=overview&usernames=U2");
+        Assert.Equal(1, (int)filteredRisk["totals"]!["users"]!);
+        Assert.Equal(1, (int)filteredRisk["totals"]!["findings"]!);
+        var filteredAct = await Get("/api/sod/matrix/activity?context=current&group_by=group&limit=200&summary=true&population=overview&usernames=U2");
+        Assert.Equal(2, (int)filteredAct["totals"]!["findings"]!);
     }
 
     [Theory]
