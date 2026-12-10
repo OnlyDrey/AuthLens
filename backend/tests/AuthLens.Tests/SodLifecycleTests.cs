@@ -115,6 +115,10 @@ public sealed class SodLifecycleTests : IAsyncLifetime
         return JsonNode.Parse(text)!.AsObject();
     }
 
+    /// <summary>Additive 2.0.0 supporting-evidence and role-scope enrichment fields (R5-05, R5-06, R5-08) absent from the historical Python v1 reference fixture.</summary>
+    private static readonly string[] AssignmentAdditiveFields = ["event", "remediation_verification", "suffix", "role_description", "scope", "supplies", "single_roles", "tcodes"];
+    private static readonly string[] RiskAdditiveFields = ["event", "risk_review_event", "category", "risk_type", "sides", "activities"];
+
     private static JsonObject Comparable(JsonObject subject)
     {
         JsonArray Clean(JsonNode rows, params string[] drop) => new([.. rows.AsArray().Select(r => { var copy = r!.DeepClone().AsObject(); foreach (var d in drop) copy.Remove(d); return (JsonNode?)copy; })]);
@@ -122,9 +126,47 @@ public sealed class SodLifecycleTests : IAsyncLifetime
         return new JsonObject
         {
             ["user"] = subject["user"]!.DeepClone(), ["groups"] = subject["groups"]!.DeepClone(),
-            ["assignments"] = Clean(overview["assignments"]!, "event", "remediation_verification"), ["activities"] = Clean(overview["activities"]!, "event"),
-            ["risks"] = Clean(overview["risks"]!, "event", "risk_review_event"),
+            ["assignments"] = Clean(overview["assignments"]!, AssignmentAdditiveFields), ["activities"] = Clean(overview["activities"]!, "event"),
+            ["risks"] = Clean(overview["risks"]!, RiskAdditiveFields),
         };
+    }
+
+    private static string DescribeDiff(JsonNode? expected, JsonNode? actual, string path = "$", int maxItems = 12)
+    {
+        var diffs = new List<string>();
+        void Walk(JsonNode? want, JsonNode? got, string where)
+        {
+            if (diffs.Count >= maxItems) return;
+            if (JsonNode.DeepEquals(want, got)) return;
+            if (want is JsonObject wo && got is JsonObject go)
+            {
+                foreach (var key in wo.Select(p => p.Key).Union(go.Select(p => p.Key), StringComparer.Ordinal).Order(StringComparer.Ordinal))
+                {
+                    if (!wo.ContainsKey(key)) diffs.Add($"{where}.{key}: unexpected key (actual={go[key]?.ToJsonString() ?? "null"})");
+                    else if (!go.ContainsKey(key)) diffs.Add($"{where}.{key}: missing key (expected={wo[key]?.ToJsonString() ?? "null"})");
+                    else Walk(wo[key], go[key], $"{where}.{key}");
+                }
+                return;
+            }
+            if (want is JsonArray wa && got is JsonArray ga)
+            {
+                if (wa.Count != ga.Count) diffs.Add($"{where}: array length expected={wa.Count}, actual={ga.Count}");
+                for (var i = 0; i < Math.Min(wa.Count, ga.Count); i++) Walk(wa[i], ga[i], $"{where}[{i}]");
+                return;
+            }
+            diffs.Add($"{where}: expected={want?.ToJsonString() ?? "null"}, actual={got?.ToJsonString() ?? "null"}");
+        }
+        Walk(expected, actual, path);
+        return string.Join("; ", diffs);
+    }
+
+    private async Task<(long? ActiveUsersDatasetId, int? LifecycleRevision, string? LifecycleJson, int Events)> PersistenceStateAsync()
+    {
+        await using var db = await _app.Services.GetRequiredService<IDbContextFactory<AuthLensDb>>().CreateDbContextAsync();
+        var activeUsers = await db.Datasets.AsNoTracking().Where(d => d.Source == Sources.Users && d.Status == DatasetStatus.Active).Select(d => (long?)d.Id).FirstOrDefaultAsync();
+        var lifecycle = await db.SodDocuments.AsNoTracking().Where(d => d.Name == AssignmentLifecycle.Document).Select(d => new { d.Revision, d.Json }).FirstOrDefaultAsync();
+        var events = await db.SodDecisionEvents.CountAsync(e => e.Kind == "assignment");
+        return (activeUsers, lifecycle?.Revision, lifecycle?.Json, events);
     }
 
     private async Task Keep(string user, string role)
@@ -157,13 +199,11 @@ public sealed class SodLifecycleTests : IAsyncLifetime
             var name = (string)step["name"]!;
             if (step["users"] is JsonObject spec) Assert.Equal("Completed", await Import("users", Transform(spec)));
             foreach (var role in step["keep"]!.AsArray().Select(r => (string)r!)) await Keep(user, role);
-            var actual = Comparable(await Subject(user));
+            var liveSubject = await Subject(user);
+            var actual = Comparable(liveSubject);
             if (!JsonNode.DeepEquals(step["subject"], actual))
             {
-                var want = step["subject"]!["assignments"]!.ToJsonString();
-                failures.Add($"{name}: assignments {actual["assignments"]!.ToJsonString()[..Math.Min(700, actual["assignments"]!.ToJsonString().Length)]} vs python {want[..Math.Min(700, want.Length)]}");
-                foreach (var part in new[] { "user", "groups", "activities", "risks" })
-                    if (!JsonNode.DeepEquals(step["subject"]![part], actual[part])) failures.Add($"{name}: {part} differs");
+                failures.Add($"{name}: v1 parity diff: {DescribeDiff(step["subject"], actual)}");
             }
             Assert.Equal((int)step["events"]!, await AssignmentEvents());     // decisions are only ever appended; reappearance writes none
 
@@ -171,17 +211,45 @@ public sealed class SodLifecycleTests : IAsyncLifetime
             {
                 case "removed":
                     // A restart between imports keeps the memory; a failed and a held (unconfirmed) import change nothing.
+                    var beforeRemoved = await PersistenceStateAsync();
                     await RestartAsync();
                     Assert.Equal("Failed", await Import("users", "NOT;A;USERS;FILE\n\u0000"));
                     var held = string.Join('\n', BaseUsers.Split('\n').Take(3)) + "\n";
                     Assert.Equal("Completed", await Import("users", held));
                     await using (var db = await _app.Services.GetRequiredService<IDbContextFactory<AuthLensDb>>().CreateDbContextAsync())
+                    {
                         Assert.True(await db.Datasets.AnyAsync(d => d.Source == "users" && d.Status == DatasetStatus.Held), "the drastic users file must be held, not activated");
-                    Assert.True(JsonNode.DeepEquals(step["subject"], Comparable(await Subject(user))), "a failed or held import changed the review state");
+                        Assert.Equal(1, await db.Datasets.CountAsync(d => d.Source == "users" && d.Status == DatasetStatus.Active));
+                    }
+                    var afterRemoved = await PersistenceStateAsync();
+                    var afterRemovedSubject = await Subject(user);
+                    Assert.True(
+                        beforeRemoved.ActiveUsersDatasetId == afterRemoved.ActiveUsersDatasetId
+                        && beforeRemoved.LifecycleRevision == afterRemoved.LifecycleRevision
+                        && beforeRemoved.LifecycleJson == afterRemoved.LifecycleJson
+                        && beforeRemoved.Events == afterRemoved.Events,
+                        $"a failed or held import mutated persisted state: activeUsers {beforeRemoved.ActiveUsersDatasetId}->{afterRemoved.ActiveUsersDatasetId}, lifecycleRev {beforeRemoved.LifecycleRevision}->{afterRemoved.LifecycleRevision}, events {beforeRemoved.Events}->{afterRemoved.Events}");
+                    Assert.True(
+                        JsonNode.DeepEquals(liveSubject, afterRemovedSubject),
+                        $"a failed or held import changed the live subject response (activeUsers={afterRemoved.ActiveUsersDatasetId}, lifecycleRev={afterRemoved.LifecycleRevision}): {DescribeDiff(liveSubject, afterRemovedSubject)}");
+                    Assert.True(
+                        JsonNode.DeepEquals(step["subject"], Comparable(afterRemovedSubject)),
+                        $"v1 parity failed after restart/failed/held import (activeUsers={afterRemoved.ActiveUsersDatasetId}, lifecycleRev={afterRemoved.LifecycleRevision}): {DescribeDiff(step["subject"], Comparable(afterRemovedSubject))}");
                     break;
                 case "reappeared":
+                    var beforeReappeared = await PersistenceStateAsync();
                     await RestartAsync();
-                    Assert.True(JsonNode.DeepEquals(step["subject"], Comparable(await Subject(user))), "the reappearance did not survive a restart");
+                    var afterReappeared = await PersistenceStateAsync();
+                    var afterReappearedSubject = await Subject(user);
+                    Assert.Equal(beforeReappeared.ActiveUsersDatasetId, afterReappeared.ActiveUsersDatasetId);
+                    Assert.Equal(beforeReappeared.LifecycleRevision, afterReappeared.LifecycleRevision);
+                    Assert.Equal(beforeReappeared.LifecycleJson, afterReappeared.LifecycleJson);
+                    Assert.True(
+                        JsonNode.DeepEquals(liveSubject, afterReappearedSubject),
+                        $"the reappearance live subject changed across restart: {DescribeDiff(liveSubject, afterReappearedSubject)}");
+                    Assert.True(
+                        JsonNode.DeepEquals(step["subject"], Comparable(afterReappearedSubject)),
+                        $"the reappearance did not survive a restart: {DescribeDiff(step["subject"], Comparable(afterReappearedSubject))}");
                     break;
             }
         }
