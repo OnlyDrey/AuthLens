@@ -72,7 +72,7 @@ public sealed partial class SodDecisionStore(WriteCoordinator writer, IDbContext
         Check(!(e.Kind == "activity" && e.Decision == "Conditional" && e.Controls.Length == 0), "Describe the conditions before approving this activity conditionally.");
         Check(!(e.Kind == "acceptance" && e.Decision != "Pending" && e.Approver.Length == 0), "Risk acceptance and rejection require a named approver.");
         Check(e.Kind == "acceptance" || (e.Approver.Length == 0 && e.Expires is null), "Approver and expiry apply to risk acceptance only.");
-        Check((e.SourceVersions?.Count ?? 0) <= 4, "Too many source versions.");
+        Check((e.SourceVersions?.Count ?? 0) <= Sources.All.Length, "Too many source versions.");
     }
 
     private static string ChainHash(string? previous, string json) =>
