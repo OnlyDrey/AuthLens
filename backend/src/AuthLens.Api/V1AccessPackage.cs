@@ -17,6 +17,14 @@ public static class V1AccessPackage
         api.MapGet("/roles/naming", async (HttpContext http, SnapshotService snapshots, CancellationToken ct) =>
         {
             var state = UserAccessScope.ScopeSnapshot(Actors.Current(http), await snapshots.GetAsync(ct));
+            if (state.RoleSuffixes.Loaded)
+            {
+                return Results.Ok(new
+                {
+                    suffixes = state.RoleSuffixes.SuffixStems.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal).Select(p => new { value = p.Key, roles = p.Value }).ToList(),
+                    evidence_roles = state.RoleSuffixes.Entries.Count,
+                });
+            }
             var names = state.Catalogue.Ordered.Select(r => r.AgrName).Concat(state.Users.Assignments.Select(a => a.RoleName)).ToList();
             var evidence = AccessPackage.NamingEvidence(names);
             return Results.Ok(new
@@ -92,7 +100,8 @@ public static class V1AccessPackage
         var release = items.Any(i => i.Source == "release")
             ? state.Users.Assignments.Where(a => a.Scope == "release").Select(a => RoleNames.Normalize(a.RoleName)).ToHashSet(StringComparer.Ordinal)
             : [];
-        return (AccessPackage.Preview(fallback, items, catalogue, release, state.Users.Assignments.Select(a => a.RoleName)), null);
+        var explicitRoles = state.Users.Assignments.Select(a => a.RoleName).Concat(state.RoleSuffixes.Entries.Select(e => e.RoleName));
+        return (AccessPackage.Preview(fallback, items, catalogue, release, explicitRoles), null);
     }
 }
 

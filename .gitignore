@@ -62,6 +62,11 @@ htmlcov/
 !examples/role-catalogue.example.csv
 !examples/user-access.example.csv
 !examples/employee-directory.example.csv
+!examples/sap_sod_risk_tcode.csv
+!examples/sap_user_role.csv
+!examples/sap_role_catalog.csv
+!examples/sap_role_suffix.csv
+!examples/sap_role_tcode.csv
 # The validation tracker lists expected behavior only (no SAP data) and is the source of truth for the review workflow
 !docs/validation/validation-items.csv
 **/settings.json

@@ -175,6 +175,8 @@ public static class V1Dashboard
                     ? new[]
                     {
                         Source("roles", "Role Catalogue", true, !string.IsNullOrEmpty((string?)settings["data_csv_path"]), catalogue, Freshness("roles", "data_csv_path")),
+                        Source("role_suffixes", "Role Suffixes", true, !string.IsNullOrEmpty((string?)settings["role_suffix_csv_path"]), state.Ids.RoleSuffixes is not null, Freshness("role_suffixes", "role_suffix_csv_path")),
+                        Source("role_tcodes", "Role Transactions", true, !string.IsNullOrEmpty((string?)settings["role_tcode_csv_path"]), state.Ids.RoleTcodes is not null, Freshness("role_tcodes", "role_tcode_csv_path")),
                         Source("users", "User–Role Mapping", mappingEnabled, !string.IsNullOrEmpty((string?)settings["user_csv_path"]), state.Ids.Users is not null, Freshness("users", "user_csv_path")),
                         Source("employees", "Employee Directory", directoryEnabled, (bool)directory["configured"]!, (bool)directory["loaded"]!, Freshness("employees", "employee_csv_path")),
                     }

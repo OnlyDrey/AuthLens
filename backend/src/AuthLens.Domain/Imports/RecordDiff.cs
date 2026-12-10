@@ -16,10 +16,22 @@ public sealed record RecordDiffResult(DiffCounts Counts, IReadOnlyList<RecordCha
 public static class RecordDiff
 {
     public const string IdentityNote = "Exact records are compared as multisets. Ambiguous or missing identifiers are not paired into invented modifications.";
-    private static readonly string[] RoleFields = ["AGR_NAME", "CHILD_AGR", "PARENT_AGR", "Effective_Role", "TCODE"];
-    private static readonly string[] UserFields = ["USERNAME", "ROLE_NAME", "USER_GROUP"];
+    private static readonly string[] RoleFields = ["ROLE_BASE", "CHILD_BASE", "PARENT_ROLE", "EFFECTIVE_ROLE"];
+    private static readonly string[] LegacyRoleFields = ["AGR_NAME", "CHILD_AGR", "PARENT_AGR", "Effective_Role", "TCODE"];
+    private static readonly string[] RoleSuffixFields = ["ROLE_NAME"];
+    private static readonly string[] RoleTcodeFields = ["EFFECTIVE_ROLE", "TCODE"];
+    private static readonly string[] UserFields = ["USERNAME", "ROLE_NAME", "ROLE_VALID_FROM", "ROLE_VALID_TO"];
     private static readonly string[] SodFields = ["RISK", "ACTIVITY_SLOT", "ACTIVITY", "TCODE"];
     private static readonly string[] Missing = ["missing"];
+
+    private static string[] FieldsFor(string source, IReadOnlyDictionary<string, string> row) => source switch
+    {
+        "roles" => row.ContainsKey("ROLE_BASE") ? RoleFields : LegacyRoleFields,
+        "role_suffixes" => RoleSuffixFields,
+        "role_tcodes" => RoleTcodeFields,
+        "sod" => SodFields,
+        _ => UserFields,
+    };
 
     /// <summary>record_key: the stable identity of a record, or null for a directory row without DN and account name (v1 None).</summary>
     public static string[]? Key(string source, IReadOnlyDictionary<string, string> row)
@@ -32,7 +44,7 @@ public static class RecordDiff
             return value.Length > 0 ? [dn.Length > 0 ? "dn" : "sam", value.Trim().PyCasefold()] : null;
         }
         if (source == "sod") return SodFields.Select(f => row.GetValueOrDefault(f, "")).ToArray();
-        return (source == "roles" ? RoleFields : UserFields).Select(f => row.GetValueOrDefault(f, "").Trim().PyUpper()).ToArray();
+        return FieldsFor(source, row).Select(f => row.GetValueOrDefault(f, "").Trim().PyUpper()).ToArray();
     }
 
     private static string Identity(IReadOnlyDictionary<string, string> row) =>
@@ -61,7 +73,10 @@ public static class RecordDiff
             // v1 SoD records hold the ten matrix columns, once each (parse_sod drops rows that repeat them); the optional metadata columns are descriptive
             // report metadata, not record content.
             static IReadOnlyList<IReadOnlyDictionary<string, string>> Core(IEnumerable<IReadOnlyDictionary<string, string>> rows) =>
-                rows.Select(row => (IReadOnlyDictionary<string, string>)Csv.CsvSpec.SodHeaders.Where(row.ContainsKey).ToDictionary(f => f, f => row[f]))
+                rows.Select(row => (IReadOnlyDictionary<string, string>)Csv.CsvSpec.SodHeaders.ToDictionary(f => f, f =>
+                    row.TryGetValue(f, out var v) ? v
+                    : f == "RISK_TYPE" && row.TryGetValue("TYPE", out var lt) ? lt
+                    : f == "RISK_TEXT" && row.TryGetValue("TEXT", out var ltx) ? ltx : ""))
                     .DistinctBy(Identity).ToList();
             (before, after) = (Core(before), Core(after));
         }
@@ -98,7 +113,7 @@ public static class RecordDiff
             var representative = (current.Count > 0 ? current : old)[0];
             string[] display = source == "employees"
                 ? [representative.GetValueOrDefault("DistinguishedName", "").Length > 0 ? "DistinguishedName" : "SamAccountName"]
-                : source == "roles" ? RoleFields : UserFields;
+                : FieldsFor(source, representative);
             var identifier = string.Join(" / ", display.Select(f => representative.GetValueOrDefault(f, "")).Where(v => v.Length > 0));
             if (identifier.Length == 0) identifier = "Unidentified record";
             if (old.Count == 1 && current.Count == 1 && !keyComparer.Equals(key, Missing))

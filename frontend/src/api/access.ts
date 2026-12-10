@@ -13,6 +13,12 @@ export interface Assignment {
   status: string;
   account_status: string;
   user_locked: boolean | null;
+  user_lock_raw?: string;
+  col_flag?: string;
+  assignment_origin?: "direct" | "inherited";
+  role_base?: string;
+  role_suffix?: string;
+  effective_role?: string | null;
   match_status: string;
   catalogue_roles: string[];
   tcodes: string[];
@@ -64,6 +70,7 @@ export interface UserDetail extends UserRow {
     valid_from: string | null;
     valid_to: string | null;
     locked: boolean | null;
+    user_lock_raw?: string;
     user_type: string;
     user_group: string;
     status: string;

@@ -1,4 +1,3 @@
-FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-FI,DEMO:FI,Synthetic finance viewer,DEMO:SHARED,Synthetic shared role,DEMO_DISPLAY,Synthetic display
-FI,DEMO:FI,Synthetic finance viewer,DEMO:FI:READ,Synthetic finance read,DEMO_FINANCE,Synthetic finance transaction
-MM,DEMO:MM,Synthetic materials viewer,DEMO:SHARED,Synthetic shared role,DEMO_DISPLAY,Synthetic display
+FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:S4_EXAMPLE_ROLE___:,Example composite,ZD:MM:M:S4_EXAMPLE_CHILD:,Example child,ZM:MM:M:S4_EXAMPLE_CHILD:,ZM:MM:M:S4_EXAMPLE_CHILD:
+BC,ZC:BC:S4_EXAMPLE_ADMIN__:,Example admin,ZS:BC:D:S4_EXAMPLE_DSP:,Example display,,ZS:BC:D:S4_EXAMPLE_DSP:

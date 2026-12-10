@@ -37,15 +37,22 @@ public static class SubjectSelection
     public static bool IsCurrent(Assignment a, DateOnly today) => SapDates.IntervalStatus(a.ValidFrom, a.ValidTo, today) == "active";
     public static bool MatchingAccess(IQueryCollection query) => (query["access_scope"].FirstOrDefault() ?? "") == "matching";
 
-    /// <summary>Organizational suffixes: final segments of business roles that occur under at least two role stems (the Access Package rule).</summary>
+    /// <summary>Organizational suffixes from sap_role_suffix.csv when loaded, otherwise derived via the Access Package / section 4 rule.</summary>
     public static HashSet<string> Suffixes(Snapshot snapshot) =>
-        AccessPackage.NamingEvidence(snapshot.Catalogue.Ordered.Select(r => r.AgrName).Concat(snapshot.Users.Assignments.Select(a => a.RoleName))).Keys.ToHashSet(StringComparer.Ordinal);
-    public static string? Suffix(string role, HashSet<string> suffixes)
+        snapshot.RoleSuffixes.Loaded
+            ? snapshot.RoleSuffixes.SuffixStems.Keys.ToHashSet(StringComparer.Ordinal)
+            : AccessPackage.NamingEvidence(snapshot.Catalogue.Ordered.Select(r => r.AgrName).Concat(snapshot.Users.Assignments.Select(a => a.RoleName))).Keys.ToHashSet(StringComparer.Ordinal);
+    public static string? Suffix(string role, HashSet<string> suffixes, AuthLens.Domain.Catalogue.RoleSuffixCatalog? catalog = null)
     {
+        if (catalog is { Loaded: true } && catalog.Find(role) is { } entry)
+        {
+            var s = RoleNames.Normalize(entry.RoleSuffix);
+            return s.Length > 0 && suffixes.Contains(s) ? s : null;
+        }
         var name = RoleNames.Normalize(role);
         if (RoleNames.Scope(name) != "business" || !name.Contains(':')) return null;
-        var last = name[(name.LastIndexOf(':') + 1)..];
-        return suffixes.Contains(last) ? last : null;
+        var (_, last) = RoleNames.SplitSuffix(name);
+        return last.Length > 0 && suffixes.Contains(last) ? last : null;
     }
 
     private static Dictionary<string, List<string>> Read(IQueryCollection query) =>
@@ -66,7 +73,7 @@ public static class SubjectSelection
         {
             var known = Suffixes(snapshot);
             var wanted = d["org_suffixes"].Select(RoleNames.Normalize).ToHashSet(StringComparer.Ordinal);
-            tests["org_suffixes"] = a => Suffix(a.RoleName, known) is { } s && wanted.Contains(s);
+            tests["org_suffixes"] = a => Suffix(a.RoleName, known, snapshot.RoleSuffixes) is { } s && wanted.Contains(s);
         }
         return tests;
     }

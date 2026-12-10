@@ -87,15 +87,21 @@ public sealed class CoreEnv : IAsyncDisposable
     }
 }
 
-/// <summary>Small synthetic SAP extracts (reserved names only).</summary>
+/// <summary>Small synthetic SAP extracts (reserved names only, v2.1.0 5-file schema).</summary>
 public static class Csv
 {
-    public const string RolesHeader = "FUNCTION_KEY;AGR_NAME;TEXT;CHILD_AGR;CHILD_AGR_TEXT;PARENT_AGR;Effective_Role;TCODE;TTEXT";
+    public const string RolesHeader = "FUNCTION_KEY;ROLE_BASE;ROLE_TEXT;CHILD_BASE;CHILD_TEXT;PARENT_ROLE;EFFECTIVE_ROLE";
+    public const string RoleSuffixesHeader = "ROLE_PREFIX;FUNCTION_KEY;ROLE_BASE;ROLE_SUFFIX;ROLE_NAME;PARENT_ROLE;ROLE_TEXT";
+    public const string RoleTcodesHeader = "EFFECTIVE_ROLE;TCODE;TTEXT";
     public const string UsersHeader = "USERNAME;ROLE_NAME;USER_GROUP;FIRST_NAME;LAST_NAME;EMAIL;USER_VALID_FROM;USER_VALID_TO;ROLE_VALID_FROM;ROLE_VALID_TO;USER_LOCKED;USER_TYPE";
-    public const string SodHeader = "RISK;CRITICITY;TYPE;TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT";
+    public const string UsersV21Header = "USERNAME;ROLE_NAME;USER_GROUP;FIRST_NAME;LAST_NAME;EMAIL;USER_VALID_FROM;USER_VALID_TO;ROLE_VALID_FROM;ROLE_VALID_TO;USER_LOCKED;USER_TYPE;USER_LOCK_RAW;COL_FLAG";
+    public const string SodHeader = "RISK;CRITICITY;RISK_TYPE;RISK_TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT";
 
     public static string Roles(int count, int tcodes = 3) => RolesHeader + "\n" + string.Join("\n",
-        Enumerable.Range(0, count).SelectMany(r => Enumerable.Range(0, tcodes).Select(t => $"FI;ZC:FI:ROLE_{r:D4};Role {r};;;;;T{(r * tcodes + t) % 50:D3};Transaction {t}"))) + "\n";
+        Enumerable.Range(0, count).SelectMany(r => Enumerable.Range(0, tcodes).Select(t => $"FI;ZC:FI:ROLE_{r:D4};Role {r};ZS:FI:CHILD_{r:D4}_{t};Child {t};;ZS:FI:CHILD_{r:D4}_{t}"))) + "\n";
+
+    public static string RoleTcodes(int count, int tcodes = 3) => RoleTcodesHeader + "\n" + string.Join("\n",
+        Enumerable.Range(0, count).SelectMany(r => Enumerable.Range(0, tcodes).Select(t => $"ZS:FI:CHILD_{r:D4}_{t};T{(r * tcodes + t) % 50:D3};Transaction {t}"))) + "\n";
 
     public static string Users(IEnumerable<(string User, string Role)> assignments) => UsersHeader + "\n" + string.Join("\n",
         assignments.Select(a => $"{a.User};{a.Role};GRP_FIN;First;Last;;;;;;;A")) + "\n";

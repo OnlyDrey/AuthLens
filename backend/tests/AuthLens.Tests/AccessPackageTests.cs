@@ -13,7 +13,7 @@ public sealed class AccessPackageTests : IAsyncLifetime
 {
     private static readonly string[] Names = ["ZC:MM:BUY:ENP", "ZC:FI:VIEW:ENP", "ZC:FI:VIEW:ENK", "ZC:SD:ORD:ENK", "ZC:MM:BUY:*", "ZC:SD:ORD:EN*", "ZC:HR:MISC:XYZ", "ZO:MM:M:REL:ALL", "ZC:SD:LONG_ROLE_NAME_FOR_SAP:ENP"];
     private static readonly Dictionary<string, int> Known = AccessPackage.NamingEvidence(Names);
-    private static string Catalogue => Csv.RolesHeader + "\n" + string.Concat(Names.Select((n, i) => $"MM;{n};Description of {n};ZS:{i};MM;;;MIGO;Goods\n"));
+    private static string Catalogue => Csv.RolesHeader + "\n" + string.Concat(Names.Select((n, i) => $"MM;{n};Description of {n};ZS:{i};Single {i};;ZS:{i}\n"));
 
     private readonly string _root = Directory.CreateTempSubdirectory("saplens-package-").FullName;
     private readonly string _token = HostSettings.NewToken();

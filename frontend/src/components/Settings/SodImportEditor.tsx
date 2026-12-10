@@ -93,4 +93,4 @@ export function SodImportEditor({ draft, path, onChange }: { draft: Configuratio
     </section>
   )
 }
-const DEFAULT_COLUMNS = ['RISK', 'CRITICITY', 'TYPE', 'TEXT', 'ACTVT1', 'ACTVT2', 'ACTIVITY_SLOT', 'ACTIVITY', 'TCODE', 'TTEXT']
+const DEFAULT_COLUMNS = ['RISK', 'CRITICITY', 'RISK_TYPE', 'RISK_TEXT', 'ACTVT1', 'ACTVT2', 'ACTIVITY_SLOT', 'ACTIVITY', 'TCODE', 'TTEXT']

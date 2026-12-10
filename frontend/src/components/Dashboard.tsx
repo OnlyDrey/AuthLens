@@ -39,7 +39,7 @@ import { useAuthentication } from '@/components/Auth/Authentication'
 /** Cards below the primary KPI strip, in reading order (DSH-02). Reordering this list reorders the rendered elements. */
 export const DASHBOARD_CARDS = ['access-landscape', 'directory-health', 'role-distribution', 'assignment-distribution', 'account-review', 'sod'] as const
 type DashboardCard = (typeof DASHBOARD_CARDS)[number]
-const SOURCE_NAMES: Record<string, string> = { roles: 'Role Catalogue', users: 'User–Role Mapping', employees: 'Employee Directory', sod: 'SoD Matrix' }
+const SOURCE_NAMES: Record<string, string> = { roles: 'Role Catalogue', role_suffixes: 'Role Suffixes', role_tcodes: 'Role Transactions', users: 'User–Role Mapping', employees: 'Employee Directory', sod: 'SoD Matrix' }
 /** Account Review filter applied when a Dashboard metric opens it. Each value is a real finding the review list can filter by. */
 const REVIEW_FINDING: Record<string, string> = {
   outdated: 'stale', position_changes: 'position_change', reviewed: 'reviewed', pending: 'pending', ad_disabled_open: 'ad_disabled_open',
@@ -91,7 +91,7 @@ interface Metric {
   unavailable_reason: string | null
 }
 interface Source {
-  id: 'roles' | 'users' | 'employees'
+  id: 'roles' | 'role_suffixes' | 'role_tcodes' | 'users' | 'employees'
   name: string
   enabled: boolean
   configured: boolean
@@ -453,6 +453,8 @@ export function Dashboard() {
       if (source.records === undefined) return null
       const count = (value: number, unit: string) => `${value.toLocaleString()} ${unit}`
       return source.id === 'roles' ? count(source.records, source.records === 1 ? 'composite role' : 'composite roles')
+        : source.id === 'role_suffixes' ? count(source.records, source.records === 1 ? 'role variant' : 'role variants')
+        : source.id === 'role_tcodes' ? count(source.records, 'T-code mappings')
         : source.id === 'users' ? `${count(source.records, source.records === 1 ? 'user' : 'users')} · ${count(source.assignments ?? 0, 'assignment records')}`
         : source.id === 'sod' ? count(source.records, 'matrix records') : count(source.records, 'directory records')
     }
@@ -481,7 +483,7 @@ export function Dashboard() {
               return (
                 <li key={source.id}>
                   {canAdmin ? (
-                    <button type="button" className="dashboard-source" data-state={state.key} data-source={source.id} aria-label={`${SOURCE_NAMES[source.id] ?? source.name}: ${state.label}. Open source settings`} onClick={() => change({ settings: true, settingsTarget: `data-sources/${source.id}` as 'data-sources/roles' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod' })}>
+                    <button type="button" className="dashboard-source" data-state={state.key} data-source={source.id} aria-label={`${SOURCE_NAMES[source.id] ?? source.name}: ${state.label}. Open source settings`} onClick={() => change({ settings: true, settingsTarget: `data-sources/${source.id}` as 'data-sources/roles' | 'data-sources/role_suffixes' | 'data-sources/role_tcodes' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod' })}>
                       {body}
                     </button>
                   ) : (

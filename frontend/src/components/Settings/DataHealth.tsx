@@ -9,6 +9,7 @@ import { Activity, ChevronRight } from 'lucide-react'
 import { apiRequest } from '@/api/client'
 import { PageSizeControl, Pagination, QueryState } from '@/components/Access/Shared'
 import { useViewHistory, userHref } from '@/hooks/useViewHistory'
+import type { CSVSource } from '@/api/sources'
 interface Health {
   import_totals: Record<
     string,
@@ -54,7 +55,7 @@ interface Health {
 export function DataHealth({
   onSource,
 }: {
-  onSource: (s: 'roles' | 'users' | 'employees' | 'sod') => void
+  onSource: (s: CSVSource) => void
 }) {
   const [finding, setFinding] = useState(''),
     [offset, setOffset] = useState(0),
@@ -87,7 +88,7 @@ export function DataHealth({
                   size="compact"
                   className="health-review-source"
                   onClick={() =>
-                    onSource(s.id as 'roles' | 'users' | 'employees' | 'sod')
+                    onSource(s.id as CSVSource)
                   }
                 >
                   Review source <ChevronRight size={14} />
@@ -117,7 +118,7 @@ export function DataHealth({
             ([name, counts]) =>
               counts.parsed_rows != null && (
                 <p className="text-sm" key={name}>
-                  {name === 'roles' ? 'Role Catalogue' : 'User Access'} import:{' '}
+                  {name === 'roles' ? 'Role Catalogue' : name === 'role_suffixes' ? 'Role Suffixes' : name === 'role_tcodes' ? 'Role Transactions' : 'User Access'} import:{' '}
                   {counts.unique_records} / {counts.parsed_rows} unique source
                   rows; {counts.duplicate_rows} identical rows deduplicated.
                 </p>

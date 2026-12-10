@@ -18,11 +18,13 @@ public static partial class V1DataSources
 {
     public static readonly Dictionary<string, string> Names = new()
     {
-        ["roles"] = "Role Catalogue", ["users"] = "User–Role Mapping", ["employees"] = "Employee Directory", ["sod"] = "SoD Matrix",
+        ["roles"] = "Role Catalogue", ["role_suffixes"] = "Role Suffixes", ["role_tcodes"] = "Role Transactions",
+        ["users"] = "User–Role Mapping", ["employees"] = "Employee Directory", ["sod"] = "SoD Matrix",
     };
     private static readonly Dictionary<string, string> PathField = new()
     {
-        ["roles"] = "data_csv_path", ["users"] = "user_csv_path", ["employees"] = "employee_csv_path", ["sod"] = "sod_csv_path",
+        ["roles"] = "data_csv_path", ["role_suffixes"] = "role_suffix_csv_path", ["role_tcodes"] = "role_tcode_csv_path",
+        ["users"] = "user_csv_path", ["employees"] = "employee_csv_path", ["sod"] = "sod_csv_path",
     };
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,40}$")]
@@ -68,12 +70,14 @@ public static partial class V1DataSources
                         if (current[list]?.AsArray().OfType<JsonObject>().FirstOrDefault(p => (string?)p["id"] == (string?)profile["id"]) is { } previous)
                             Versioned(profile, previous);
                 if (settings["sod_import"] is JsonObject sod && current["sod_import"] is JsonObject previousSod) Versioned(sod, previousSod);
+                if (settings["role_suffix_import"] is JsonObject rs && current["role_suffix_import"] is JsonObject previousRs) Versioned(rs, previousRs);
+                if (settings["role_tcode_import"] is JsonObject rt && current["role_tcode_import"] is JsonObject previousRt) Versioned(rt, previousRt);
             }
             // MIG-002: a changed import format of a source with a file is applied by importing that source again before the settings are saved.
             var candidate = current.DeepClone().AsObject();
             Apply(candidate);
             var forced = new HashSet<string>();
-            foreach (var source in new[] { "roles", "users", "sod" })
+            foreach (var source in new[] { "roles", "role_suffixes", "role_tcodes", "users", "sod" })
                 if ((string?)current[PathField[source]] is { Length: > 0 } && ActiveProfileJson(candidate, source) != ActiveProfileJson(current, source)) forced.Add(source);
             if (forced.Count > 0)
             {
@@ -121,16 +125,47 @@ public static partial class V1DataSources
 
         api.MapGet("/data-sources/{source}/preview", async (string source, SnapshotService snapshots, IDbContextFactory<AuthLensDb> factory, int? offset, int? limit, CancellationToken ct) =>
         {
-            if (source is not ("roles" or "users" or "sod" or "employees")) return Detail(422, "Unknown source.");
+            if (!Names.ContainsKey(source)) return Detail(422, "Unknown source.");
             var (o, l) = (offset ?? 0, limit ?? 20);
             if (o < 0 || l is < 1 or > V1Access.TablePageMax) return Detail(422, "offset must be ≥ 0 and limit between 1 and 250.");
             await using var db = await factory.CreateDbContextAsync(ct);
             var ids = await SnapshotService.ActiveAsync(db, ct);
-            var id = source switch { "roles" => ids.Roles, "users" => ids.Users, "employees" => ids.Employees, _ => ids.Sod };
-            var columns = source switch { "roles" => CsvSpec.Roles.Fields, "users" => CsvSpec.Users.Fields, "employees" => AuthLens.Domain.Directory.EmployeeDirectory.Headers, _ => (IReadOnlyList<string>)CsvSpec.SodHeaders };
+            var id = source switch { "roles" => ids.Roles, "role_suffixes" => ids.RoleSuffixes, "role_tcodes" => ids.RoleTcodes, "users" => ids.Users, "employees" => ids.Employees, _ => ids.Sod };
+            var columns = source switch
+            {
+                "roles" => CsvSpec.Roles.Fields,
+                "role_suffixes" => CsvSpec.RoleSuffixes.Fields,
+                "role_tcodes" => CsvSpec.RoleTcodes.Fields,
+                "users" => CsvSpec.Users.Fields,
+                "employees" => AuthLens.Domain.Directory.EmployeeDirectory.Headers,
+                _ => (IReadOnlyList<string>)CsvSpec.SodHeaders,
+            };
             var total = id is null ? 0 : await db.DatasetRecords.CountAsync(r => r.DatasetId == id, ct);
             var page = id is null ? [] : await db.DatasetRecords.AsNoTracking().Where(r => r.DatasetId == id).OrderBy(r => r.Ordinal).Skip(o).Take(l).Select(r => r.Payload).ToListAsync(ct);
-            var items = page.Select(p => { var row = Sources.Deserialize(p); return columns.ToDictionary(c => c, c => row.GetValueOrDefault(c, "")); }).ToList();
+            static string Value(Dictionary<string, string> row, string sourceKey, string col)
+            {
+                if (row.TryGetValue(col, out var direct)) return direct;
+                if (sourceKey == "roles")
+                    return col switch
+                    {
+                        "ROLE_BASE" => row.GetValueOrDefault("AGR_NAME", ""),
+                        "ROLE_TEXT" => row.GetValueOrDefault("TEXT", ""),
+                        "CHILD_BASE" => row.GetValueOrDefault("CHILD_AGR", ""),
+                        "CHILD_TEXT" => row.GetValueOrDefault("CHILD_AGR_TEXT", ""),
+                        "PARENT_ROLE" => row.GetValueOrDefault("PARENT_AGR", ""),
+                        "EFFECTIVE_ROLE" => row.GetValueOrDefault("Effective_Role", ""),
+                        _ => "",
+                    };
+                if (sourceKey == "sod")
+                    return col switch
+                    {
+                        "RISK_TYPE" => row.GetValueOrDefault("TYPE", ""),
+                        "RISK_TEXT" => row.GetValueOrDefault("TEXT", ""),
+                        _ => "",
+                    };
+                return "";
+            }
+            var items = page.Select(p => { var row = Sources.Deserialize(p); return columns.ToDictionary(c => c, c => Value(row, source, c)); }).ToList();
             return Results.Ok(new { source, loaded = id is not null, columns, items, total, offset = o, limit = l });
         });
 
@@ -232,12 +267,23 @@ public static partial class V1DataSources
 
             // The profile that applies: the active profile of the source, or the one sent with the selection (stored with a higher version when it changed).
             var (profilesField, activeField) = source switch { "roles" => ("import_profiles", "active_import"), "users" => ("user_import_profiles", "active_user_import"), _ => ("", "") };
-            var fields = source switch { "roles" => CsvSpec.Roles.Fields, "users" => CsvSpec.Users.Fields, _ => CsvSpec.Sod.Fields };
+            var fields = source switch
+            {
+                "roles" => CsvSpec.Roles.Fields,
+                "role_suffixes" => CsvSpec.RoleSuffixes.Fields,
+                "role_tcodes" => CsvSpec.RoleTcodes.Fields,
+                "users" => CsvSpec.Users.Fields,
+                _ => CsvSpec.Sod.Fields,
+            };
             // The Employee Directory has one fixed documented schema; it takes no import profile.
             if (source == "employees" && requestedProfile is not null) return Detail(400, "This source uses its fixed documented schema.");
-            JsonObject activeProfile = source is "sod" or "employees"
-                ? settings["sod_import"]!.AsObject()
-                : settings[profilesField]!.AsArray().Select(p => p!.AsObject()).First(p => (string?)p["id"] == (string?)settings[activeField]);
+            JsonObject activeProfile = source switch
+            {
+                "sod" or "employees" => settings["sod_import"]!.AsObject(),
+                "role_suffixes" => settings["role_suffix_import"]!.AsObject(),
+                "role_tcodes" => settings["role_tcode_import"]!.AsObject(),
+                _ => settings[profilesField]!.AsArray().Select(p => p!.AsObject()).First(p => (string?)p["id"] == (string?)settings[activeField]),
+            };
             var chosen = requestedProfile ?? activeProfile;
             var csvProfile = source == "employees" ? new CsvProfile(Id: "employees") : Profile(chosen, fields);
             if (csvProfile is null) return Detail(400, "The source import profile is invalid. Review its column mapping and format.");
@@ -304,6 +350,8 @@ public static partial class V1DataSources
                     var node = JsonNode.Parse(JsonSerializer.Serialize(new { id = stored.Id, name = (string?)requestedProfile["name"] ?? stored.Id, version = stored.Version,
                         mapping = stored.Columns, delimiter = stored.Delimiter, encoding = stored.Encoding }))!.AsObject();
                     if (source == "sod") { node["id"] = "default"; node["name"] = "Standard SoD matrix"; s["sod_import"] = Versioned(node, s["sod_import"]!.AsObject()); }
+                    else if (source == "role_suffixes") { node["id"] = "default"; node["name"] = "Standard SAP role suffix CSV"; s["role_suffix_import"] = Versioned(node, s["role_suffix_import"]!.AsObject()); }
+                    else if (source == "role_tcodes") { node["id"] = "default"; node["name"] = "Standard SAP role TCode CSV"; s["role_tcode_import"] = Versioned(node, s["role_tcode_import"]!.AsObject()); }
                     else
                     {
                         var list = s[profilesField]!.AsArray();
@@ -363,6 +411,8 @@ public static partial class V1DataSources
     private static string ActiveProfileJson(JsonObject settings, string source)
     {
         if (source == "sod") return settings["sod_import"]?.ToJsonString() ?? "";
+        if (source == "role_suffixes") return settings["role_suffix_import"]?.ToJsonString() ?? "";
+        if (source == "role_tcodes") return settings["role_tcode_import"]?.ToJsonString() ?? "";
         var (list, active) = source == "roles" ? ("import_profiles", "active_import") : ("user_import_profiles", "active_user_import");
         var profile = settings[list]?.AsArray().OfType<JsonObject>().FirstOrDefault(p => (string?)p["id"] == (string?)settings[active])?.DeepClone().AsObject();
         profile?.Remove("version");
@@ -377,6 +427,8 @@ public static partial class V1DataSources
     {
         if (source == "employees") return new CsvProfile(Id: "employees");
         if (source == "sod") return Profile(settings["sod_import"]!.AsObject(), CsvSpec.Sod.Fields);
+        if (source == "role_suffixes") return Profile(settings["role_suffix_import"]!.AsObject(), CsvSpec.RoleSuffixes.Fields);
+        if (source == "role_tcodes") return Profile(settings["role_tcode_import"]!.AsObject(), CsvSpec.RoleTcodes.Fields);
         var (list, active) = source == "roles" ? ("import_profiles", "active_import") : ("user_import_profiles", "active_user_import");
         return Profile(settings[list]!.AsArray().Select(p => p!.AsObject()).First(p => (string?)p["id"] == (string?)settings[active]),
             source == "roles" ? CsvSpec.Roles.Fields : CsvSpec.Users.Fields);

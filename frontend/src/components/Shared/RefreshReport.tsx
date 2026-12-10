@@ -188,14 +188,14 @@ export function RefreshReportDialog({
                   {result.recovery}
                 </p>
                 <small>Category: {label(result.category || 'unknown')}</small>
-                {['roles', 'users', 'employees','sod'].includes(result.source) && (
+                {['roles', 'role_suffixes', 'role_tcodes', 'users', 'employees', 'sod'].includes(result.source) && (
                   <Button
                     onClick={() => {
                       onClose()
                       changeView({
                         settings: true,
                         settingsTarget: `data-sources/${result.source}` as
-                          'data-sources/roles' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod',
+                          'data-sources/roles' | 'data-sources/role_suffixes' | 'data-sources/role_tcodes' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod',
                       })
                     }}
                   >
@@ -425,7 +425,7 @@ export function RefreshHistory() {
 
 function recordName(change:Change) {
  const values=change.after||change.before||{}
- return values.Name||[values.FIRST_NAME,values.LAST_NAME].filter(Boolean).join(' ')||values.TEXT||values.USERNAME||values.AGR_NAME||'Source record'
+ return values.Name||[values.FIRST_NAME,values.LAST_NAME].filter(Boolean).join(' ')||values.ROLE_TEXT||values.RISK_TEXT||values.TEXT||values.USERNAME||values.ROLE_NAME||values.ROLE_BASE||values.EFFECTIVE_ROLE||values.AGR_NAME||'Source record'
 }
 /** Uses only the before/after fields actually retained in the bounded report. */
 export function ChangeRecordDetails({change}:{change:Change}) {

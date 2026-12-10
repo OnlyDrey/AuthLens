@@ -66,6 +66,8 @@ public static class V1Diagnostics
         foreach (var (key, name, pathField, records, assignments) in new[]
                  {
                      (Sources.Roles, "Role Catalogue CSV", "data_csv_path", snapshot.Catalogue.Roles.Count, snapshot.Catalogue.TransactionAssignments),
+                     (Sources.RoleSuffixes, "Role Suffixes CSV", "role_suffix_csv_path", snapshot.RoleSuffixes.Entries.Count, 0),
+                     (Sources.RoleTcodes, "Role Transactions CSV", "role_tcode_csv_path", snapshot.RoleTcodes.UniquePairs, snapshot.RoleTcodes.UniqueTransactions),
                      (Sources.Users, "User Access CSV", "user_csv_path", snapshot.Users.Users.Count, snapshot.Users.Assignments.Count),
                      (Sources.Sod, "SoD Matrix CSV", "sod_csv_path", snapshot.Sod?.Records.Count ?? 0, 0),
                  })

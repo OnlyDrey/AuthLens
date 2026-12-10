@@ -11,21 +11,28 @@ public static partial class SapDates
     [GeneratedRegex(@"^\d{8}$")] private static partial Regex Compact();
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}$")] private static partial Regex Iso();
 
+    private static readonly DateOnly MinSupportedDate = new(1900, 1, 1);
+
     public static DateOnly? Parse(string? value)
     {
         if (string.IsNullOrEmpty(value) || value is "00000000" or "0000-00-00") return null;
-        if (Compact().IsMatch(value) && DateOnly.TryParseExact(value, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var a)) return a;
-        if (Iso().IsMatch(value) && DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var b)) return b;
+        if (Compact().IsMatch(value) && DateOnly.TryParseExact(value, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var a))
+            return a < MinSupportedDate ? null : a;
+        if (Iso().IsMatch(value) && DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var b))
+            return b < MinSupportedDate ? null : b;
         throw new DomainValidationException("Invalid SAP date. Use YYYY-MM-DD or YYYYMMDD; no data was applied.");
     }
 
     public static string? Iso8601(DateOnly? value) => value?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// v2.1.0 assignment/account validity semantics (SAP CSV extracts section 3.2):
+    /// Active when ROLE_VALID_FROM &lt;= today &lt;= ROLE_VALID_TO; empty start counts as open start and empty end counts as open end.
+    /// </summary>
     public static string IntervalStatus(DateOnly? start, DateOnly? end, DateOnly today)
     {
         if (end is { } e && e < today) return "expired";
         if (start is { } s && s > today) return "future";
-        if (start is null || end is null) return "unknown";
         return "active";
     }
 

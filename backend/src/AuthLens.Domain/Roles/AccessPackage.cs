@@ -41,7 +41,7 @@ public static partial class AccessPackage
     [GeneratedRegex("^[A-Z0-9_:/.-]+$", RegexOptions.CultureInvariant)]
     private static partial Regex NamePattern();
 
-    /// <summary>Final segments of business roles (ZC:) used under several stems, with the number of stems.</summary>
+    /// <summary>Final segments of business roles (ZC:) following the section 4 suffix rule (3+ colons) used under several stems, with the number of stems.</summary>
     public static Dictionary<string, int> NamingEvidence(IEnumerable<string> names)
     {
         var stems = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -49,11 +49,10 @@ public static partial class AccessPackage
         {
             var key = RoleNames.Normalize(name);
             if (key.Contains('*') || !key.Contains(':') || RoleNames.Scope(key) != "business") continue;
-            var cut = key.LastIndexOf(':');
-            var last = key[(cut + 1)..];
-            if (last.Length == 0) continue;
-            if (!stems.TryGetValue(last, out var set)) stems[last] = set = new HashSet<string>(StringComparer.Ordinal);
-            set.Add(key[..cut]);
+            var (roleBase, roleSuffix) = RoleNames.SplitSuffix(key);
+            if (roleSuffix.Length == 0) continue;
+            if (!stems.TryGetValue(roleSuffix, out var set)) stems[roleSuffix] = set = new HashSet<string>(StringComparer.Ordinal);
+            set.Add(roleBase);
         }
         return stems.Where(p => p.Value.Count >= MinStems).ToDictionary(p => p.Key, p => p.Value.Count, StringComparer.Ordinal);
     }
@@ -67,7 +66,10 @@ public static partial class AccessPackage
     {
         var key = RoleNames.Normalize(source);
         if (key.Contains('*')) return "wildcard";
-        return key.Contains(':') && known.ContainsKey(key[(key.LastIndexOf(':') + 1)..]) ? "organizational" : null;
+        // v2.1.0 composite role base ending with ':' (3+ colons, template/family root from sap_role_catalog.csv).
+        if (key.EndsWith(':') && key.Count(c => c == ':') >= 3) return "template";
+        var (_, suffix) = RoleNames.SplitSuffix(key);
+        return suffix.Length > 0 && known.ContainsKey(suffix) ? "organizational" : null;
     }
 
     public static (string? Name, string Kind, string? Message) Propose(string source, string suffix, IReadOnlyDictionary<string, int> known)
@@ -75,6 +77,7 @@ public static partial class AccessPackage
         var key = RoleNames.Normalize(source);
         var kind = SuffixKind(key, known);
         if (kind is null) return (key, "exact", null);
+        if (kind == "template") return (key + suffix, "template", null);
         if (kind == "organizational") return ($"{key[..key.LastIndexOf(':')]}:{suffix}", "organizational", null);
         if (key.Count(c => c == '*') != 1 || !key.EndsWith('*') || key.Length == 1) return (null, "ambiguous", "Unsupported wildcard pattern; only a trailing * is supported.");
         var prefix = key[..^1];
@@ -150,6 +153,12 @@ public static partial class AccessPackage
             if (name is null) { (row.Status, row.Messages) = ("ambiguous", [message!]); continue; }
             if (NameError(name) is { } nameProblem) { (row.Status, row.Validation, row.Messages) = ("invalid", "invalid", [nameProblem]); continue; }
             var match = matcher.Match(name);
+            if (!match.Resolved)
+            {
+                var (proposedBase, _) = RoleNames.SplitSuffix(name);
+                if (proposedBase.Length > 0 && catalogue.ContainsKey(proposedBase))
+                    match = new RoleMatch("wildcard", [proposedBase]);
+            }
             row.Catalogue = match;
             if (explicitNames.Contains(name)) Finish(row, name, "confirmed");
             else if (match.Status is "exact" or "wildcard")

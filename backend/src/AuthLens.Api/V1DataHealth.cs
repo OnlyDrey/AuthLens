@@ -14,12 +14,14 @@ public static class V1DataHealth
     private static readonly (string Id, string Title, string Severity, string Explanation)[] Labels =
     [
         ("unmapped", "Assigned roles absent from catalogue", "warning", "No exact or unambiguous wildcard mapping; absence does not prove invalid access."),
+        ("missing_role_suffix", "Assigned roles absent from Role Suffixes", "warning", "Assigned ROLE_NAME values in sap_user_role.csv that have no matching row in sap_role_suffix.csv."),
         ("ambiguous", "Ambiguous catalogue matches", "warning", "Multiple equally specific catalogue patterns; no transaction access is inferred."),
-        ("unknown_dates", "Assignments with missing dates", "warning", "Missing bounds do not establish current access."),
+        ("unknown_dates", "Assignments with missing dates", "warning", "Empty start or end dates are treated as open-ended bounds; inspect if an explicit bound is expected."),
         ("expired", "Expired assignment records", "information", "Historical records; not inherently a security or data-quality problem."),
         ("future", "Future assignment records", "information", "Scheduled assignments; not evidence of current access."),
         ("unparsed_release", "Unparsed release-role names", "information", "Naming does not match the confirmed PR/PO parser; records are retained."),
         ("no_transactions", "Catalogue roles without T-code mappings", "information", "The export may omit mappings; this does not prove no authorization."),
+        ("effective_roles_without_tcodes", "Catalogue effective roles without T-codes", "information", "EFFECTIVE_ROLE values in sap_role_catalog.csv with zero rows in sap_role_tcode.csv."),
         ("missing_description", "Catalogue roles without descriptions", "information", "Optional description missing."),
         ("unknown_module", "Unclassified catalogue roles", "information", "No reliable SAP module from the imported catalogue."),
         ("unknown_type", "Unknown or missing SAP user type", "warning", "Technical values are retained; classification cannot be assumed."),
@@ -31,8 +33,11 @@ public static class V1DataHealth
     private static Dictionary<string, List<Dictionary<string, object?>>> Calculations(Snapshot state, DateOnly today)
     {
         var findings = Labels.Where(l => l.Id is not ("lifecycle_integrity" or "reappeared_assignments")).ToDictionary(l => l.Id, _ => new List<Dictionary<string, object?>>());
-        foreach (var a in state.Users.Assignments.Where(a => a.Scope != "other"))
+        foreach (var a in state.Users.Assignments)
         {
+            if (state.RoleSuffixes.Loaded && !a.SuffixFound)
+                findings["missing_role_suffix"].Add(new() { ["identifier"] = a.RoleName, ["username"] = a.Username, ["source"] = "users", ["destination"] = "user" });
+            if (a.Scope == "other") continue;
             Dictionary<string, object?> Evidence() => new() { ["identifier"] = a.RoleName, ["username"] = a.Username, ["source"] = "users", ["destination"] = "user" };
             if (a.MatchStatus == "unmapped") findings["unmapped"].Add(Evidence());
             else if (a.MatchStatus == "ambiguous") findings["ambiguous"].Add(Evidence());
@@ -41,6 +46,8 @@ public static class V1DataHealth
             if (string.IsNullOrEmpty(a.ValidFrom) || string.IsNullOrEmpty(a.ValidTo)) findings["unknown_dates"].Add(Evidence());
             if (a.Scope == "release" && a.Release is not { Parsed: true }) findings["unparsed_release"].Add(Evidence());
         }
+        foreach (var eff in state.Catalogue.EffectiveRolesWithoutTcodes)
+            findings["effective_roles_without_tcodes"].Add(new() { ["identifier"] = eff, ["source"] = "role_tcodes", ["destination"] = "role" });
         foreach (var role in state.Catalogue.Ordered)
         {
             Dictionary<string, object?> Row() => new() { ["identifier"] = role.AgrName, ["source"] = "roles", ["destination"] = "role" };
@@ -73,6 +80,8 @@ public static class V1DataHealth
             var data = Calculations(state, today);
             var mapping = (bool?)settings["features"]?["user_role_mapping"] ?? true;
             var catalogue = state.Ids.Roles is not null;
+            var roleSuffixesLoaded = state.Ids.RoleSuffixes is not null;
+            var roleTcodesLoaded = state.Ids.RoleTcodes is not null;
             var users = mapping && state.Ids.Users is not null;
 
             // Review continuity (routers/data_health._continuity): the assignment lifecycle memory, plus, beyond v1, the hash chains of the decision stores.
@@ -103,6 +112,8 @@ public static class V1DataHealth
             var findings = Labels.Select(label =>
             {
                 var usable = label.Id is "no_transactions" or "missing_description" or "unknown_module" ? catalogue
+                    : label.Id == "effective_roles_without_tcodes" ? catalogue && roleTcodesLoaded
+                    : label.Id == "missing_role_suffix" ? users && roleSuffixesLoaded
                     : users && (label.Id is "unmapped" or "ambiguous" ? catalogue : true);
                 int? count = continuity.TryGetValue(label.Id, out var c) ? c.Count : usable ? data[label.Id].Count : null;
                 var explanation = label.Id == "lifecycle_integrity" && continuity["lifecycle_integrity"].Count > 0 ? label.Explanation + " " + detail : label.Explanation;
@@ -132,6 +143,10 @@ public static class V1DataHealth
                 {
                     new { id = "roles", name = "Role Catalogue", enabled = true, configured = !string.IsNullOrEmpty((string?)settings["data_csv_path"]), available = catalogue,
                         records = catalogue ? state.Catalogue.Roles.Count : (int?)null, snapshot = catalogue ? "Durable local snapshot" : "Memory; no durable snapshot yet", last_successful = Last("roles") },
+                    new { id = "role_suffixes", name = "Role Suffixes", enabled = true, configured = !string.IsNullOrEmpty((string?)settings["role_suffix_csv_path"]), available = roleSuffixesLoaded,
+                        records = roleSuffixesLoaded ? state.RoleSuffixes.Entries.Count : (int?)null, snapshot = roleSuffixesLoaded ? "Durable local snapshot" : "No durable snapshot", last_successful = Last("role_suffixes") },
+                    new { id = "role_tcodes", name = "Role Transactions", enabled = true, configured = !string.IsNullOrEmpty((string?)settings["role_tcode_csv_path"]), available = roleTcodesLoaded,
+                        records = roleTcodesLoaded ? state.RoleTcodes.UniquePairs : (int?)null, snapshot = roleTcodesLoaded ? "Durable local snapshot" : "No durable snapshot", last_successful = Last("role_tcodes") },
                     new { id = "users", name = "User–Role Mapping", enabled = mapping, configured = !string.IsNullOrEmpty((string?)settings["user_csv_path"]), available = state.Ids.Users is not null,
                         records = state.Ids.Users is not null ? state.Users.Users.Count : (int?)null, snapshot = state.Ids.Users is not null ? "Durable local snapshot" : "Memory; no durable snapshot yet", last_successful = Last("users") },
                     new { id = "employees", name = "Employee Directory", enabled = (bool)directory["enabled"]!, configured = (bool)directory["configured"]!, available = state.Directory is not null,
@@ -142,13 +157,15 @@ public static class V1DataHealth
                 coverage = new[]
                 {
                     Ratio("Business/release assignment records mapped to catalogue", matched, eligible.Count, users && catalogue),
+                    Ratio("Assigned roles present in Role Suffixes", state.Users.Assignments.Count - state.Users.MissingSuffixAssignments, state.Users.Assignments.Count, users && roleSuffixesLoaded),
                     Ratio("Catalogue roles with transaction mappings", state.Catalogue.Ordered.Count(r => r.TcodeCount > 0), state.Catalogue.Roles.Count, catalogue),
+                    Ratio("Catalogue effective roles with T-code mappings", state.Catalogue.EffectiveRoleCount - state.Catalogue.EffectiveRolesWithoutTcodes.Count, state.Catalogue.EffectiveRoleCount, catalogue && roleTcodesLoaded),
                     Ratio("SAP identities matched to Employee Directory", coverage.GetValueOrDefault("matched"), (int)directory["coverage_total"]!, (int)directory["coverage_total"]! > 0),
                 },
                 findings, items = rows.Skip(offset).Take(limit).ToList(), total = rows.Count, offset, limit,
                 directory_coverage_reason = (string)directory["coverage_reason"]!,
                 data_revision = V1Access.Revision(state.Ids),
-                import_totals = new { roles = Totals("roles"), users = Totals("users") },
+                import_totals = new { roles = Totals("roles"), role_suffixes = Totals("role_suffixes"), role_tcodes = Totals("role_tcodes"), users = Totals("users") },
                 validation_note = "Only validated published snapshots are counted. Invalid headers, missing usernames, invalid dates and reversed intervals reject the replacement atomically. Identical duplicate rows are deduplicated at import; import totals below count raw rows, not duplicate role definitions.",
             });
         });

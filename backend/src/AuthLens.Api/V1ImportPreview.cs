@@ -19,10 +19,10 @@ public static partial class V1ImportPreview
     private static partial Regex ProfileId();
 
     private const string RoleHeadersFailed = "Could not inspect the CSV header. Check path, encoding and delimiter.";
-    private const string RolePreviewFailed = "Import preview failed. Check the absolute path, encoding, delimiter, mappings and required AGR_NAME column.";
+    private const string RolePreviewFailed = "Import preview failed. Check the absolute path, encoding, delimiter, mappings and required ROLE_BASE column.";
     private const string UserHeadersFailed = "Could not inspect user CSV. Check path, encoding and delimiter.";
     private const string UserPreviewFailed = "User CSV preview failed. Check USERNAME, mappings, row widths and YYYY-MM-DD/YYYYMMDD dates.";
-    private static readonly string[] UserSampleKeys = ["USERNAME", "ROLE_NAME", "USER_GROUP", "FIRST_NAME", "LAST_NAME", "EMAIL", "ROLE_VALID_FROM", "ROLE_VALID_TO"];
+    private static readonly string[] UserSampleKeys = ["USERNAME", "ROLE_NAME", "USER_GROUP", "FIRST_NAME", "LAST_NAME", "EMAIL", "ROLE_VALID_FROM", "ROLE_VALID_TO", "COL_FLAG"];
 
     public static void Map(RouteGroupBuilder api)
     {
@@ -64,20 +64,20 @@ public static partial class V1ImportPreview
             }
             var records = import.Records(ct).ToList();
             var report = BaseReport(import.Report);
+            var snapshot = await http.RequestServices.GetRequiredService<AuthLens.Application.SnapshotService>().GetAsync(ct);
             if (users)
             {
-                var snapshot = await http.RequestServices.GetRequiredService<AuthLens.Application.SnapshotService>().GetAsync(ct);
-                var directory = UserDirectoryBuilder.Build(records, snapshot.Catalogue);
+                var directory = UserDirectoryBuilder.Build(records, snapshot.Catalogue, snapshot.RoleSuffixes, snapshot.RoleTcodes);
                 report["unique_users"] = directory.Users.Count;
                 report["assignments"] = directory.Assignments.Count;
                 report["relevant_assignments"] = directory.RelevantAssignments;
                 report["directory_only_users"] = directory.DirectoryOnlyUsers;
                 report["invalid_catalogue_patterns"] = directory.InvalidCataloguePatterns;
-                // Bounded response-only evidence (v1: the first 20 source records, eight columns); never stored.
+                // Bounded response-only evidence (v1: the first 20 source records); never stored.
                 report["samples"] = records.Take(20).Select(row => UserSampleKeys.ToDictionary(key => key, key => row.GetValueOrDefault(key, ""))).ToList();
                 return Json(report);
             }
-            var catalogue = CatalogueBuilder.Build(records);
+            var catalogue = CatalogueBuilder.Build(records, snapshot.RoleTcodes);
             report["unique_roles"] = catalogue.Ordered.Count;
             report["unique_transactions"] = catalogue.UniqueTransactions;
             report["transaction_assignments"] = catalogue.TransactionAssignments;
@@ -91,7 +91,7 @@ public static partial class V1ImportPreview
             report["count_definitions"] = new Dictionary<string, string>
             {
                 ["parsed_rows"] = "Logical CSV records before blank/duplicate filtering", ["transaction_assignments"] = "Distinct composite/child/parent/effective-role/T-code tuples",
-                ["unique_transactions"] = "Distinct source transaction spellings; search remains case-insensitive", ["unique_roles"] = "Distinct AGR_NAME composites",
+                ["unique_transactions"] = "Distinct source transaction spellings; search remains case-insensitive", ["unique_roles"] = "Distinct ROLE_BASE composite families",
             };
             return Json(report);
         }
@@ -142,7 +142,7 @@ public static partial class V1ImportPreview
         var mapping = new Dictionary<string, string>(StringComparer.Ordinal);
         if (profile["mapping"] is JsonObject map)
         {
-            if (map.Count > 12) errors.Add(V1Validation.Error("too_long", "mapping", "Dictionary should have at most 12 items", at));
+            if (map.Count > 16) errors.Add(V1Validation.Error("too_long", "mapping", "Dictionary should have at most 16 items", at));
             foreach (var (field, column) in map)
             {
                 var text = column is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;

@@ -5,7 +5,7 @@ The Users module (formerly User Access) has three pages: User Directory (`#/user
 
 ## Directory and profiles
 
-Enable User–Role Mapping and import its [CSV](../data/CSV_SCHEMAS.md#userrole-mapping).
+Enable User–Role Mapping and import its [CSV](../data/CSV_SCHEMAS.md#32-sap_user_rolecsv-q02).
 Search by SAP username, source name/email or group. Sort and paginate the directory;
 open a user for SAP identity, Account Status and Organization. SAP CSV is authoritative
 for SAP name/email. Optional [Employee Directory](../data/EMPLOYEE_DIRECTORY.md)

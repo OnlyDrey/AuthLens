@@ -9,7 +9,7 @@ import {SAPUserLink} from '@/components/Shared/SAPUserLink'
 import {ExportCSVButton} from '@/components/Shared/ExportCSVButton'
 import { ASSIGNMENT_BANDS, LEGACY_ASSIGNMENT_BANDS } from '@/lib/assignmentBands'
 import {useAssignmentCSVExport} from '@/hooks/useAssignmentCSVExport'
-import { PageHeader } from '@/components/Shared/Presentation'
+import { PageHeader, StatusBadge } from '@/components/Shared/Presentation'
 import { UsersRound as PageIcon } from 'lucide-react'
 import { useRoles } from '@/hooks/useRoles'
 import { FilterChip } from '@/components/Shared/FilterChip'
@@ -486,14 +486,15 @@ export function UserDetails({
   const exportGeneration = useRef(0);
   const [scope, setScope] = useState("all"),
     [status, setStatus] = useState(""),
+    [origin, setOrigin] = useState(""),
     [offset, setOffset] = useState(0),
     [accountOffset, setAccountOffset] = useState(0),
     [nameOffset, setNameOffset] = useState(0),
     [emailOffset, setEmailOffset] = useState(0);
-  useEffect(() => { setOffset(0) }, [scope, status, username, transaction.key, transactionMode, dateKey]);
-  useEffect(() => { exportGeneration.current++;  return () => { exportGeneration.current++ } }, [username, scope, status, transaction.key, transactionMode, dateKey]);
+  useEffect(() => { setOffset(0) }, [scope, status, origin, username, transaction.key, transactionMode, dateKey]);
+  useEffect(() => { exportGeneration.current++;  return () => { exportGeneration.current++ } }, [username, scope, status, origin, transaction.key, transactionMode, dateKey]);
 
-  useEffect(() => { setAssignmentDates({ ...emptyDates }); setTransactionMode('and'); setAccountOffset(0); setNameOffset(0); setEmailOffset(0) }, [username]);
+  useEffect(() => { setAssignmentDates({ ...emptyDates }); setTransactionMode('and'); setOrigin(''); setAccountOffset(0); setNameOffset(0); setEmailOffset(0) }, [username]);
   const result = useQuery<UserDetail>({
     queryKey: [
       "access-user",
@@ -503,6 +504,7 @@ export function UserDetails({
       username,
       scope,
       status,
+      origin,
       offset,
       accountOffset,
       nameOffset,
@@ -512,6 +514,7 @@ export function UserDetails({
     queryFn: ({ signal }) =>
       accessQuery<UserDetail>(`users/${encodeURIComponent(username)}`, {
         scope,
+        ...(origin ? { origin } : {}),
         ...dateParams(assignmentDates),
         tcodes: transactionCodes,
         transaction_mode: transactionMode,
@@ -585,27 +588,49 @@ export function UserDetails({
               </Select>
             </Filter>
 
-          {(datesActive(assignmentDates) || transaction.codes.length > 0 || status) && <ClearFilterButton onClick={() => { setAssignmentDates({ ...emptyDates }); transaction.clear(); setTransactionMode('and'); setStatus('') }}>Clear all assignment filters</ClearFilterButton>}
+            <Filter label="Assignment origin">
+              <Select aria-label="Assignment origin"
+                className={inputClass}
+                value={origin}
+                onChange={(e) => setOrigin(e.target.value)}
+              >
+                <option value="">All origins</option>
+                <option value="direct">Direct</option>
+                <option value="inherited">Inherited (composite)</option>
+              </Select>
+            </Filter>
+
+          {(datesActive(assignmentDates) || transaction.codes.length > 0 || status || origin) && <ClearFilterButton onClick={() => { setAssignmentDates({ ...emptyDates }); transaction.clear(); setTransactionMode('and'); setStatus(''); setOrigin('') }}>Clear all assignment filters</ClearFilterButton>}
 
             <TransactionFilter label="Find roles by transaction" filter={transaction} mode={transactionMode} onModeChange={setTransactionMode}/>
           <AssignmentDateFilters value={assignmentDates} onChange={setAssignmentDates}/>
             <Button type="button" className="settings-secondary-button user-export-button" title="Exports every assignment matching the selected role view, validity, date bounds and transaction matching mode." disabled={exporting || result.isPlaceholderData || result.isFetching || transaction.settling || !user.total} onClick={async () => {
               const generation = exportGeneration.current;
               setExporting(true);
-              try { const saved = await exportAssignments(user, scope, status, () => generation === exportGeneration.current, transactionCodes, dateParams(assignmentDates), transactionMode);
+              try { const saved = await exportAssignments(user, scope, status, () => generation === exportGeneration.current, transactionCodes, dateParams(assignmentDates), transactionMode, origin);
                 if (generation === exportGeneration.current) announceExport(saved ? { kind: 'success', message: 'CSV exported.' } : { kind: 'info', message: 'Export cancelled.' });
               } catch (error) { if (generation === exportGeneration.current) announceExport({ kind: 'error', message: error instanceof Error ? error.message : 'CSV export failed.' }); }
               finally { setExporting(false); }
             }}><Download size={15} aria-hidden="true"/>{exporting ? 'Exporting…' : 'Export CSV'}</Button>
           </form>
-          {status && (
+          {(status || origin) && (
             <div className="active-filter-row" aria-label="Active assignment status filter">
-              <FilterChip
-                removeLabel="Remove assignment status filter"
-                onRemove={() => setStatus('')}
-              >
-                Assignment status: {status === 'active' ? 'Currently valid' : status === 'all' ? 'All assignments' : status === 'future' ? 'Future' : status === 'unknown' ? 'Unknown validity' : status === 'expired' ? 'Expired' : status}
-              </FilterChip>
+              {status && (
+                <FilterChip
+                  removeLabel="Remove assignment status filter"
+                  onRemove={() => setStatus('')}
+                >
+                  Assignment status: {status === 'active' ? 'Currently valid' : status === 'all' ? 'All assignments' : status === 'future' ? 'Future' : status === 'unknown' ? 'Unknown validity' : status === 'expired' ? 'Expired' : status}
+                </FilterChip>
+              )}
+              {origin && (
+                <FilterChip
+                  removeLabel="Remove assignment origin filter"
+                  onRemove={() => setOrigin('')}
+                >
+                  Origin: {origin === 'inherited' ? 'Inherited (composite)' : 'Direct'}
+                </FilterChip>
+              )}
             </div>
           )}
           <div className="assignment-results-summary"><strong>{user.total.toLocaleString()} matching assignments</strong><span className="ui-description">Validity evaluated on {formatDate(user.as_of)}.{result.isPlaceholderData ? ' Updating…' : ''}</span></div>
@@ -616,6 +641,7 @@ export function UserDetails({
                 <tr>
                   <th data-column-key="Exact assigned role">Role name</th>
                   {scope === 'release' && <><th>Type</th><th>Release group</th><th>Release strategy</th></>}
+                  <th>Origin</th>
                   <th>Valid from</th><th>Valid to</th>
                   <th>Assignment status</th>
                   <th>
@@ -665,6 +691,7 @@ function AssignmentRow({
   onRole: (role: string) => void;
   onRelease: (role: string) => void;
 }) {
+  const inherited = a.assignment_origin === 'inherited' || a.col_flag === 'X';
   return (
     <tr>
       <td>
@@ -674,6 +701,9 @@ function AssignmentRow({
         </div>
       </td>
       {releaseView && <><td>{a.release?.document_type || 'Unparsed'}</td><td>{a.release?.release_group || '—'}</td><td>{a.release?.release_strategy || '—'}</td></>}
+      <td>
+        <StatusBadge tone={inherited ? 'info' : 'neutral'}>{inherited ? 'Inherited' : 'Direct'}</StatusBadge>
+      </td>
       <td className="assignment-date">{formatDate(a.valid_from)}</td><td className="assignment-date">{formatDate(a.valid_to)}</td>
 
       <td>
@@ -683,7 +713,7 @@ function AssignmentRow({
         {!!a.transaction_roles?.length&&<details className="assignment-mapping-evidence"><summary>Transaction mapping evidence</summary>{a.transaction_roles.map(name=><p key={name}>Via <RoleIdentifier value={name}/></p>)}</details>}
         {a.scope === "release" ? (
           <Button className="settings-secondary-button" onClick={() => onRelease(a.role_name)}>View role details<ArrowRight size={15} aria-hidden="true"/></Button>
-        ) : a.match_status === "exact" || a.match_status === "wildcard" ? (
+        ) : (a.match_status === "exact" || a.match_status === "wildcard") && a.catalogue_roles.length > 0 ? (
           <>
             {a.catalogue_roles.map((name) => (
               <Button className="settings-secondary-button" key={name} aria-label={`View role details: ${name}`} onClick={() => onRole(name)}>
@@ -691,6 +721,8 @@ function AssignmentRow({
               </Button>
             ))}
           </>
+        ) : a.effective_role && a.tcode_count > 0 ? (
+          <span className="text-xs text-[var(--muted)]">Direct T-codes via <RoleIdentifier value={a.effective_role} /> ({a.tcode_count})</span>
         ) : (
           <span>Catalogue evidence unavailable.</span>
         )}

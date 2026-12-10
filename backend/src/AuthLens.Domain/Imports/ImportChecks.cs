@@ -14,12 +14,14 @@ public sealed record DiffCounts(int Added, int Removed, int Modified, int Unchan
 /// of csv_lifecycle.diff_records (<see cref="RecordDiff"/>).</summary>
 public static class ImportChecks
 {
-    private static readonly Dictionary<string, ((string Label, string Field)[] Entities, (string Field, string Label)? Groups)> Spec = new()
+    private static readonly Dictionary<string, ((string Label, string Field, string? LegacyField)[] Entities, (string Field, string Label)? Groups)> Spec = new()
     {
-        ["roles"] = ([("role catalogue entries", "AGR_NAME"), ("transactions", "TCODE")], ("FUNCTION_KEY", "SAP module area")),
-        ["users"] = ([("SAP users", "USERNAME"), ("assigned roles", "ROLE_NAME")], ("USER_GROUP", "SAP user group")),
-        ["sod"] = ([("risks", "RISK")], null),
-        ["employees"] = ([("directory accounts", "SamAccountName")], ("Department", "department")),
+        ["roles"] = ([("role catalogue entries", "ROLE_BASE", "AGR_NAME"), ("effective roles", "EFFECTIVE_ROLE", "Effective_Role")], ("FUNCTION_KEY", "SAP module area")),
+        ["role_suffixes"] = ([("role definitions", "ROLE_NAME", null), ("role families", "ROLE_BASE", null)], ("FUNCTION_KEY", "SAP module area")),
+        ["role_tcodes"] = ([("effective roles", "EFFECTIVE_ROLE", null), ("transactions", "TCODE", null)], null),
+        ["users"] = ([("SAP users", "USERNAME", null), ("assigned roles", "ROLE_NAME", null)], ("USER_GROUP", "SAP user group")),
+        ["sod"] = ([("risks", "RISK", null)], null),
+        ["employees"] = ([("directory accounts", "SamAccountName", null)], ("Department", "department")),
     };
     private const int GroupMinRows = 5;
 
@@ -28,8 +30,8 @@ public static class ImportChecks
     public static Dictionary<string, int> Metrics(string source, IReadOnlyList<IReadOnlyDictionary<string, string>> rows)
     {
         var result = new Dictionary<string, int> { ["records"] = rows.Count };
-        foreach (var (label, field) in Spec[source].Entities)
-            result[label] = rows.Select(r => Norm(r.GetValueOrDefault(field))).Where(v => v.Length > 0).Distinct().Count();
+        foreach (var (label, field, legacy) in Spec[source].Entities)
+            result[label] = rows.Select(r => Norm(r.TryGetValue(field, out var v) ? v : legacy is not null ? r.GetValueOrDefault(legacy) : null)).Where(v => v.Length > 0).Distinct().Count();
         return result;
     }
 

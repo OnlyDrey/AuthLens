@@ -16,7 +16,7 @@ import type { RefreshSummary } from '@/components/Shared/RefreshReport'
 /** Source snapshot identity is separate from the SAP refresh timestamp. */
 function datasetRevision(data:Awaited<ReturnType<typeof fetchConfiguration>>) {
  const sources=data.settings.data_lifecycle?.sources as Record<string,{snapshot?:string}>|undefined
- return JSON.stringify([data.instance_id??null,data.data_revision??data.analysis,...['roles','users','sod'].map(source=>sources?.[source]?.snapshot||null),data.settings.employee_snapshot_id||null])
+ return JSON.stringify([data.instance_id??null,data.data_revision??data.analysis,...['roles','role_suffixes','role_tcodes','users','sod'].map(source=>sources?.[source]?.snapshot||null),data.settings.employee_snapshot_id||null])
 }
 const Context = createContext<{
   loading: boolean

@@ -215,8 +215,10 @@ public static class V1Access
             if (dateError is not null) return dateError;
             var status = q["status"].FirstOrDefault() ?? "";
             var scope = q["scope"].FirstOrDefault() ?? "";
+            var origin = (q["origin"].FirstOrDefault() ?? "").Trim();
             var mode = q["transaction_mode"].FirstOrDefault() ?? "and";
-            if (!Statuses.Contains(status) || scope is not ("" or "business" or "release" or "other" or "all") || mode is not ("and" or "or")) return Detail(422, "Unsupported filter value.");
+            if (!Statuses.Contains(status) || scope is not ("" or "business" or "release" or "other" or "all")
+                || origin is not ("" or "all" or "direct" or "inherited") || mode is not ("and" or "or")) return Detail(422, "Unsupported filter value.");
             if (!Paging(q, 50, out var offset, out var limit) || !NonNegative(q, "account_offset", out var accountOffset) || !NonNegative(q, "name_offset", out var nameOffset)
                 || !NonNegative(q, "email_offset", out var emailOffset)) return Detail(422, "Offsets must be ≥ 0 and limit between 1 and 250.");
             var actor = Actors.Current(http);
@@ -228,14 +230,15 @@ public static class V1Access
             var showExpired = Flag(q, "show_expired");
             var effectiveShowExpired = showExpired || (status.Length == 0 && dates!.IncludesExpired(today));
             var entries = user.Assignments.Where(a => dates!.Within(a, today) && UserLookup.Relevant(a, status, effectiveShowExpired, today)
-                && (scope.Length == 0 || (scope == "all" ? a.Scope is "business" or "release" : a.Scope == scope))).ToList();
+                && (scope.Length == 0 || (scope == "all" ? a.Scope is "business" or "release" : a.Scope == scope))
+                && (origin is "" or "all" || a.AssignmentOrigin == origin)).ToList();
             var unmapped = entries.Count(a => !a.Resolved || a.Tcodes.Count == 0);
             var tcode = q["tcode"].FirstOrDefault() ?? "";
             var wanted = TransactionFilters.Normalize(tcode.Length > 0 ? [tcode, .. q["tcodes"].OfType<string>()] : q["tcodes"].OfType<string>());
             if (wanted.Count > 0)
             {
                 var names = TransactionFilters.MatchingRoleNames(snapshot.Users.TcodeIndex.ToDictionary(p => p.Key, p => p.Value.ToHashSet(StringComparer.Ordinal)), wanted, mode);
-                entries = entries.Where(a => a.Resolved && names.Overlaps(a.CatalogueRoles)).ToList();
+                entries = entries.Where(a => a.Resolved && (names.Overlaps(a.CatalogueRoles) || names.Contains(a.RoleName))).ToList();
             }
             var rows = entries.OrderBy(a => RoleNames.Normalize(a.RoleName), StringComparer.Ordinal).ThenBy(a => a.ValidFrom ?? "", StringComparer.Ordinal).ThenBy(a => a.Id).ToList();
             var summary = UserLookup.Summary(user, entries, today, scope);
@@ -243,7 +246,7 @@ public static class V1Access
             {
                 var view = AssignmentView(a, today);
                 var role = a.CatalogueRoles.Count == 1 && a.Resolved && snapshot.Catalogue.Roles.TryGetValue(a.CatalogueRoles[0], out var r) ? r : null;
-                view["role_description"] = role?.Text ?? "";
+                view["role_description"] = role?.Text ?? a.SuffixRoleText ?? "";
                 view["transaction_roles"] = a.Resolved && wanted.Count > 0
                     ? a.CatalogueRoles.Where(snapshot.Catalogue.Roles.ContainsKey).SelectMany(n => snapshot.Catalogue.Roles[n].SingleRoles)
                         .Where(s => s.Tcodes.Any(t => wanted.Any(p => TransactionFilters.MatchingCodes(snapshot.Users.TcodeIndex, p).Contains(t.Code.PyUpper()))))
@@ -261,7 +264,7 @@ public static class V1Access
                 ["emails"] = user.Emails.Skip(emailOffset).Take(100).ToList(), ["emails_total"] = user.Emails.Count,
                 ["accounts"] = user.Accounts.Skip(accountOffset).Take(50).Select(a => new
                 {
-                    valid_from = a.ValidFrom, valid_to = a.ValidTo, locked = a.Locked, user_type = a.UserType, user_group = a.UserGroup,
+                    valid_from = a.ValidFrom, valid_to = a.ValidTo, locked = a.Locked, user_lock_raw = a.UserLockRaw, user_type = a.UserType, user_group = a.UserGroup,
                     status = SapDates.IntervalStatus(a.ValidFrom, a.ValidTo, today),
                 }).ToList(),
                 ["account_total"] = user.Accounts.Count, ["account_offset"] = accountOffset, ["retained_assignments"] = user.Assignments.Count,
@@ -378,7 +381,9 @@ public static class V1Access
     internal static Dictionary<string, object?> AssignmentView(Assignment a, DateOnly today) => new()
     {
         ["id"] = a.Id, ["username"] = a.Username, ["user_key"] = a.UserKey, ["role_name"] = a.RoleName, ["user_group"] = a.UserGroup, ["scope"] = a.Scope,
-        ["valid_from"] = a.ValidFrom, ["valid_to"] = a.ValidTo, ["user_valid_from"] = a.UserValidFrom, ["user_valid_to"] = a.UserValidTo, ["user_locked"] = a.UserLocked,
+        ["valid_from"] = a.ValidFrom, ["valid_to"] = a.ValidTo, ["user_valid_from"] = a.UserValidFrom, ["user_valid_to"] = a.UserValidTo,
+        ["user_locked"] = a.UserLocked, ["user_lock_raw"] = a.UserLockRaw, ["col_flag"] = a.ColFlag, ["assignment_origin"] = a.AssignmentOrigin,
+        ["role_base"] = a.RoleBase, ["role_suffix"] = a.RoleSuffix, ["effective_role"] = a.EffectiveRole,
         ["user_type"] = a.UserType, ["match_status"] = a.MatchStatus, ["catalogue_roles"] = a.CatalogueRoles, ["tcodes"] = a.Tcodes.Take(100).ToList(), ["tcode_count"] = a.Tcodes.Count,
         ["release"] = a.Release is null ? null : a.Release.Parsed
             ? new Dictionary<string, object?> { ["parsed"] = true, ["document_type"] = a.Release.DocumentType, ["release_group"] = a.Release.ReleaseGroup, ["release_strategy"] = a.Release.ReleaseStrategy, ["opaque_scope"] = a.Release.OpaqueScope, ["opaque_suffix"] = a.Release.OpaqueSuffix }
@@ -545,7 +550,7 @@ public static class V1Access
     }
 
     internal static string Revision(Snapshot snapshot) => Revision(snapshot.Ids);
-    internal static string Revision(ActiveIds ids) => $"{V1Compatibility.Boot}.{(ids.Roles ?? 0) + (ids.Users ?? 0)}.{(ids.Employees ?? 0)}";
+    internal static string Revision(ActiveIds ids) => $"{V1Compatibility.Boot}.{(ids.Roles ?? 0) + (ids.RoleSuffixes ?? 0) + (ids.RoleTcodes ?? 0) + (ids.Users ?? 0)}.{(ids.Employees ?? 0)}";
     internal static bool Flag(IQueryCollection q, string name) => q[name].FirstOrDefault() is "true" or "True" or "1";
 
     private static bool NonNegative(IQueryCollection q, string name, out int value)

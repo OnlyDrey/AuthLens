@@ -8,16 +8,16 @@ using AuthLens.Domain.Users;
 
 namespace AuthLens.Application;
 
-/// <summary>The three import sources of the prototype and how a CSV becomes canonical records (the same mapping the equivalence harness checks).</summary>
+/// <summary>The six import sources (five SAP CSV extracts plus Employee Directory) and how each CSV becomes canonical records.</summary>
 public static class Sources
 {
-    public const string Roles = "roles", Users = "users", Sod = "sod", Employees = "employees";
-    public static readonly string[] All = [Roles, Users, Sod, Employees];
+    public const string Roles = "roles", RoleSuffixes = "role_suffixes", RoleTcodes = "role_tcodes", Users = "users", Sod = "sod", Employees = "employees";
+    public static readonly string[] All = [Roles, RoleSuffixes, RoleTcodes, Users, Sod, Employees];
     public static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
     public static bool IsKnown(string source) => All.Contains(source, StringComparer.Ordinal);
 
-    /// <summary>Streams the canonical records of a CSV. SoD keeps only the core headers, exactly as the v1 SoD source does.</summary>
+    /// <summary>Streams the canonical records of a CSV. SoD keeps only the core headers plus mapped optional metadata.</summary>
     public static (IEnumerable<IReadOnlyDictionary<string, string>> Records, ImportReport Report) Read(string source, string path, CancellationToken cancellation, CsvProfile? profile = null)
     {
         if (source == Employees)
@@ -31,6 +31,8 @@ public static class Sources
         var import = source switch
         {
             Roles => new CsvImport(path, profile ?? new CsvProfile(), CsvSpec.Roles),
+            RoleSuffixes => new CsvImport(path, profile ?? new CsvProfile(Id: "role_suffixes"), CsvSpec.RoleSuffixes),
+            RoleTcodes => new CsvImport(path, profile ?? new CsvProfile(Id: "role_tcodes"), CsvSpec.RoleTcodes),
             Users => new CsvImport(path, profile ?? new CsvProfile(), CsvSpec.Users),
             Sod => new CsvImport(path, profile ?? new CsvProfile(Id: "sod"), CsvSpec.Sod),
             _ => throw new DomainValidationException("Unknown import source."),

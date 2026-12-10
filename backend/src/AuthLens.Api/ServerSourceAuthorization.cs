@@ -43,7 +43,7 @@ public static class ServerSourceAuthorization
             var envelope = JsonSerializer.Deserialize<Envelope>(File.ReadAllText(path)) ?? throw new SourcePolicyException();
             if (!CryptographicOperations.FixedTimeEquals(Sign(host, envelope.Payload), Convert.FromHexString(envelope.Signature))) throw new SourcePolicyException();
             var doc = JsonSerializer.Deserialize<Document>(envelope.Payload) ?? throw new SourcePolicyException();
-            if (doc.Schema != 1 || doc.Data != Data(host) || doc.Files.Count > 4 || doc.Files.Any(p => !V1DataSources.Names.ContainsKey(p.Key)) || (doc.Roots?.Count ?? 0) > MaxRoots) throw new SourcePolicyException();
+            if (doc.Schema != 1 || doc.Data != Data(host) || doc.Files.Count > V1DataSources.Names.Count || doc.Files.Any(p => !V1DataSources.Names.ContainsKey(p.Key)) || (doc.Roots?.Count ?? 0) > MaxRoots) throw new SourcePolicyException();
             return doc;
         }
         catch (FileNotFoundException) { if (Directory.EnumerateFileSystemEntries(directory).Any()) throw new SourcePolicyException(); return new(1, Data(host), []); }

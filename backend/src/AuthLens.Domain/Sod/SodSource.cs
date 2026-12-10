@@ -33,7 +33,14 @@ public static class SodSource
         {
             metadata.Collect(raw);
             if (index++ >= CsvImport.MaxRows) throw new DomainValidationException("SoD exceeds the one-million-record safety limit.");
-            var row = headers.ToDictionary(h => h, h => raw.TryGetValue(h, out var v) ? v.Trim() : throw new DomainValidationException("SoD records must contain exactly the documented fields."));
+            var row = headers.ToDictionary(h => h, h =>
+            {
+                if (raw.TryGetValue(h, out var v)) return h == "TTEXT" ? CsvImport.NormalizeTtext(v) : v.Trim();
+                // Safe read fallback for already-stored legacy SQLite records written before v2.1.0 (TYPE/TEXT -> RISK_TYPE/RISK_TEXT).
+                if (h == "RISK_TYPE" && raw.TryGetValue("TYPE", out var legacyType)) return legacyType.Trim();
+                if (h == "RISK_TEXT" && raw.TryGetValue("TEXT", out var legacyText)) return legacyText.Trim();
+                throw new DomainValidationException("SoD records must contain exactly the documented fields.");
+            });
             if (row.Values.Any(v => v.Length > 4096 || v.Contains('\0'))) throw new DomainValidationException("SoD contains invalid or oversized fields.");
             if (CsvSpec.Sod.IdentifierFields.Any(f => row[f].Length > 512)) throw new DomainValidationException("A SoD identifier is too long.");
             if (headers.Where(h => h != "TTEXT").Any(h => row[h].Length == 0)) throw new DomainValidationException("A SoD record is missing a required value.");
@@ -46,7 +53,7 @@ public static class SodSource
             if (canonical.ContainsKey(key)) { duplicates++; continue; }
             canonical[key] = row;
             keyOrder[key] = tuple;
-            var definition = new[] { row["CRITICITY"], row["TYPE"], row["TEXT"], row["ACTVT1"], row["ACTVT2"] };
+            var definition = new[] { row["CRITICITY"], row["RISK_TYPE"], row["RISK_TEXT"], row["ACTVT1"], row["ACTVT2"] };
             if (!risks.TryGetValue(row["RISK"], out var entry))
                 risks[row["RISK"]] = entry = (definition, new SortedDictionary<string, string>(StringComparer.Ordinal), new SortedDictionary<string, string>(StringComparer.Ordinal));
             if (!entry.Definition.SequenceEqual(definition)) throw new DomainValidationException("SoD contains conflicting definitions for the same risk.");
@@ -77,7 +84,7 @@ public static class SodSource
         if (duplicates > 0) warnings.Add($"{duplicates} identical duplicate SoD records were deduplicated.");
         if (missingText > 0) warnings.Add($"{missingText} SoD transaction mappings have no TTEXT description.");
         var unsupported = definitions.Count(d => !(bool)d["supported"]!);
-        if (unsupported > 0) warnings.Add($"{unsupported} SoD risk definitions have unsupported TYPE values and will not be evaluated.");
+        if (unsupported > 0) warnings.Add($"{unsupported} SoD risk definitions have unsupported RISK_TYPE values and will not be evaluated.");
         var overlaps = definitions.Count(d => Codes(d, "ACTVT1").Overlaps(Codes(d, "ACTVT2")));
         if (overlaps > 0) warnings.Add($"{overlaps} SoD risk definitions contain overlapping transaction codes between activity sides; definition overlap needs review.");
         var imported = metadata.Result();

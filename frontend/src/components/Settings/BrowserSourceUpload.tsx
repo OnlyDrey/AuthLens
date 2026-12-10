@@ -1,13 +1,15 @@
 import { useState, type RefObject } from 'react'
 import { Button } from '@/components/Shared/Button'
 import { Upload } from 'lucide-react'
+import type { CSVSource } from '@/api/sources'
 
 /** The shared application-data owner performs upload, validation, activation and cache synchronization. */
 export function BrowserSourceUpload({ source, onUpload, disabled=false, fileInput }: {
-  source:'roles'|'users'|'employees'|'sod'; onUpload:(file:File)=>Promise<void>; disabled?:boolean; fileInput:RefObject<HTMLInputElement>
+  source:CSVSource; onUpload:(file:File)=>Promise<void>; disabled?:boolean; fileInput:RefObject<HTMLInputElement>
 }) {
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
-  const name={roles:'Role Catalogue',users:'User Access',employees:'Employee Directory',sod:'SoD Matrix'}[source]
+  const names:Record<CSVSource,string>={roles:'Role Catalogue',role_suffixes:'Role Suffixes',role_tcodes:'Role Transactions',users:'User Access',employees:'Employee Directory',sod:'SoD Matrix'}
+  const name=names[source]
   return <section className="space-y-2" aria-label={`${name} browser upload`}>
     <Button loading={busy} disabled={disabled} onClick={()=>fileInput.current?.click()}><Upload size={16} aria-hidden="true"/>Browse / Upload file</Button>
     <label className="sr-only"><span>Upload {name} CSV</span><input ref={fileInput} type="file" accept=".csv,text/csv" disabled={disabled||busy} onChange={async event=>{

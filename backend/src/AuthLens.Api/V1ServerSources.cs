@@ -141,6 +141,8 @@ public static partial class V1DataSources
                 var profile = body["profile"] is JsonObject supplied ? source switch
                 {
                     "roles" => Profile(supplied, AuthLens.Domain.Csv.CsvSpec.Roles.Fields),
+                    "role_suffixes" => Profile(supplied, AuthLens.Domain.Csv.CsvSpec.RoleSuffixes.Fields),
+                    "role_tcodes" => Profile(supplied, AuthLens.Domain.Csv.CsvSpec.RoleTcodes.Fields),
                     "users" => Profile(supplied, AuthLens.Domain.Csv.CsvSpec.Users.Fields),
                     "sod" => Profile(supplied, AuthLens.Domain.Csv.CsvSpec.Sod.Fields),
                     _ => null,

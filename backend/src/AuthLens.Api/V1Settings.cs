@@ -11,8 +11,8 @@ namespace AuthLens.Api;
 /// imports, never through a settings save.</summary>
 public sealed class V1Settings(WriteCoordinator writer, IDbContextFactory<AuthLensDb> factory, TimeProvider clock)
 {
-    public static readonly string[] ServerManaged = ["revision", "schema_version", "data_lifecycle", "data_csv_path", "user_csv_path", "employee_csv_path", "sod_csv_path", "employee_snapshot_id"];
-    public static readonly string[] PathFields = ["data_csv_path", "user_csv_path", "employee_csv_path", "sod_csv_path"];
+    public static readonly string[] ServerManaged = ["revision", "schema_version", "data_lifecycle", "data_csv_path", "role_suffix_csv_path", "role_tcode_csv_path", "user_csv_path", "employee_csv_path", "sod_csv_path", "employee_snapshot_id"];
+    public static readonly string[] PathFields = ["data_csv_path", "role_suffix_csv_path", "role_tcode_csv_path", "user_csv_path", "employee_csv_path", "sod_csv_path"];
     public const int DefaultSessionInactivityMinutes = 30;
 
     public static JsonObject DefaultSessionInactivity() => new() { ["enabled"] = true, ["timeout_minutes"] = DefaultSessionInactivityMinutes };
@@ -38,7 +38,17 @@ public sealed class V1Settings(WriteCoordinator writer, IDbContextFactory<AuthLe
 
     private static JsonObject Materialize(SettingsDocument? row)
     {
-        var settings = row is null ? V1Compatibility.DefaultSettingsDocument() : JsonNode.Parse(row.Json)!.AsObject();
+        var defaults = V1Compatibility.DefaultSettingsDocument();
+        var settings = row is null ? defaults : JsonNode.Parse(row.Json)!.AsObject();
+        if (row is not null)
+        {
+            // Backfill newly introduced v2.1.0 settings keys so existing databases and restored backups open cleanly.
+            foreach (var (key, value) in defaults)
+                if (!settings.ContainsKey(key)) settings[key] = value?.DeepClone();
+            if (settings["source_modes"] is JsonObject modes && defaults["source_modes"] is JsonObject defaultModes)
+                foreach (var (key, value) in defaultModes)
+                    if (!modes.ContainsKey(key)) modes[key] = value?.DeepClone();
+        }
         settings["revision"] = row?.Revision ?? 0;
         return settings;
     }

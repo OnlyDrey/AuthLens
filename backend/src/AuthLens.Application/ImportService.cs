@@ -154,8 +154,10 @@ public sealed class ImportService(WriteCoordinator writer, IDbContextFactory<Aut
         if (records.Count == 0) throw new DomainValidationException("The CSV contains no usable records. Previous data is retained.");
         switch (source)
         {
-            case Sources.Roles: CatalogueBuilder.Build(records); break;
-            case Sources.Users: return Sources.ReviewKeys(UserDirectoryBuilder.Build(records, current.Catalogue));
+            case Sources.Roles: CatalogueBuilder.Build(records, current.RoleTcodes); break;
+            case Sources.RoleSuffixes: RoleSuffixCatalog.Build(records); break;
+            case Sources.RoleTcodes: RoleTcodeCatalog.Build(records); break;
+            case Sources.Users: return Sources.ReviewKeys(UserDirectoryBuilder.Build(records, current.Catalogue, current.RoleSuffixes, current.RoleTcodes));
             case Sources.Sod: SodSource.Build(records, warnings.Where(w => !w.StartsWith("Optional field ", StringComparison.Ordinal))); break;
             case Sources.Employees: _ = new Domain.Directory.EmployeeDirectory(records, fileName, hash, ""); break;
             default: throw new DomainValidationException("Unknown import source.");
@@ -187,7 +189,7 @@ public sealed class ImportService(WriteCoordinator writer, IDbContextFactory<Aut
         if (held.Source == Sources.Users)
         {
             var current = await snapshots.GetAsync(cancellation);
-            var keys = Sources.ReviewKeys(UserDirectoryBuilder.Build(await SnapshotService.RecordsAsync(read, held.Id, cancellation), current.Catalogue));
+            var keys = Sources.ReviewKeys(UserDirectoryBuilder.Build(await SnapshotService.RecordsAsync(read, held.Id, cancellation), current.Catalogue, current.RoleSuffixes, current.RoleTcodes));
             removed = Sources.ReviewKeys(current.Users).Where(k => !keys.Contains(k)).Order(StringComparer.Ordinal).ToList();
         }
         var confirmed = await writer.WriteAsync(async (db, ct) =>

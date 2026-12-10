@@ -18,8 +18,12 @@ namespace AuthLens.Api;
 /// sources are skipped. One immutable report covers all sources; its changed records stay private (detail and export routes).</summary>
 public static class V1Refresh
 {
-    private static readonly string[] Order = ["roles", "users", "employees", "sod"];
-    private static readonly Dictionary<string, string> PathField = new() { ["roles"] = "data_csv_path", ["users"] = "user_csv_path", ["employees"] = "employee_csv_path", ["sod"] = "sod_csv_path" };
+    private static readonly string[] Order = ["roles", "role_suffixes", "role_tcodes", "users", "employees", "sod"];
+    private static readonly Dictionary<string, string> PathField = new()
+    {
+        ["roles"] = "data_csv_path", ["role_suffixes"] = "role_suffix_csv_path", ["role_tcodes"] = "role_tcode_csv_path",
+        ["users"] = "user_csv_path", ["employees"] = "employee_csv_path", ["sod"] = "sod_csv_path",
+    };
 
     public static void Map(RouteGroupBuilder api)
     {
@@ -121,10 +125,10 @@ public static class V1Refresh
             if (source == "sod" && path.Length == 0 && !active.ContainsKey("sod") && lifecycle["sources"]?["sod"] is null) continue;
             var enabled = source switch
             {
-                "roles" => true, "users" => (bool?)features["user_role_mapping"] ?? true, "sod" => (bool?)features["sod"] ?? true,
+                "roles" or "role_suffixes" or "role_tcodes" => true, "users" => (bool?)features["user_role_mapping"] ?? true, "sod" => (bool?)features["sod"] ?? true,
                 _ => (bool?)features["employee_directory"] ?? true,
             };
-            var mode = (string?)modes[source] ?? (source is "roles" or "users" ? "dynamic" : "static");
+            var mode = (string?)modes[source] ?? (source is "roles" or "role_suffixes" or "role_tcodes" or "users" ? "dynamic" : "static");
             var result = new JsonObject { ["source"] = source, ["name"] = V1DataSources.Names[source], ["mode"] = mode, ["checked_at"] = stamp };
             results.Add(result);
             var force = forced?.Contains(source) == true;

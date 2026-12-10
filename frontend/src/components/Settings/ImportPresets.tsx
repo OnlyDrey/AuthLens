@@ -23,6 +23,8 @@ const fields = [
   "ROLE_VALID_TO",
   "USER_LOCKED",
   "USER_TYPE",
+  "USER_LOCK_RAW",
+  "COL_FLAG",
 ];
 const labels: Record<string, string> = {
   USERNAME: "Username (required)",
@@ -37,6 +39,8 @@ const labels: Record<string, string> = {
   ROLE_VALID_TO: "Role valid to",
   USER_LOCKED: "Account lock",
   USER_TYPE: "User type",
+  USER_LOCK_RAW: "Raw lock status",
+  COL_FLAG: "Composite inheritance flag (COL_FLAG)",
 };
 
 export function PresetActions({

@@ -4,7 +4,7 @@ Release Access (formerly Release Roles) is a Users page: `#/users/release-access
 
 ## Source and parsing
 
-Release Roles uses ZO assignments from [User–Role Mapping](../data/CSV_SCHEMAS.md#userrole-mapping);
+Release Roles uses ZO assignments from [User–Role Mapping](../data/CSV_SCHEMAS.md#32-sap_user_rolecsv-q02);
 no extra CSV is required. The strict full-name parser accepts
 `ZO:MM:<opaque>:PR_REL_ST_<group>_<strategy>:<opaque>` and the corresponding PO form.
 PR is Purchase Requisition; PO is Purchase Order. Group and strategy are alphanumeric;

@@ -80,7 +80,7 @@ public static class V1Configuration
         foreach (var (key, value) in settings) candidate[key] = value?.DeepClone();
         if (!settings.ContainsKey("session_inactivity") && current["session_inactivity"] is { } existingSession)
             candidate["session_inactivity"] = existingSession.DeepClone();
-        foreach (var key in new[] { "desktop", "data_csv_path", "user_csv_path", "sod_csv_path", "employee_csv_path", "employee_snapshot_id", "data_lifecycle", "revision", "schema_version" })
+        foreach (var key in new[] { "desktop", "data_csv_path", "role_suffix_csv_path", "role_tcode_csv_path", "user_csv_path", "sod_csv_path", "employee_csv_path", "employee_snapshot_id", "data_lifecycle", "revision", "schema_version" })
             candidate[key] = current[key]?.DeepClone();
         if (stagedLogo is not null) candidate["logo_id"] = stagedLogo;
         return (candidate, null);

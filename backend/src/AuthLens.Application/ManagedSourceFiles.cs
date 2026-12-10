@@ -9,7 +9,7 @@ namespace AuthLens.Application;
 /// <summary>Immutable CSV copies referenced by dataset reports. Existing SQLite transactions coordinate their lifetime with backups.</summary>
 public static partial class ManagedSourceFiles
 {
-    [GeneratedRegex("\\Asources/(roles|users|sod|employees)-[a-f0-9]{64}\\.csv\\z")]
+    [GeneratedRegex("\\Asources/(roles|role_suffixes|role_tcodes|users|sod|employees)-[a-f0-9]{64}\\.csv\\z")]
     public static partial Regex EntryPattern();
 
     private static void Plain(string path)
@@ -125,7 +125,15 @@ public static partial class ManagedSourceFiles
         command.CommandText = "SELECT Json FROM Settings WHERE Id=1";
         if (command.ExecuteScalar() is not string json) return;
         var settings = JsonNode.Parse(json)!.AsObject();
-        var fields = new Dictionary<string, string> { [Sources.Roles]="data_csv_path", [Sources.Users]="user_csv_path", [Sources.Sod]="sod_csv_path", [Sources.Employees]="employee_csv_path" };
+        var fields = new Dictionary<string, string>
+        {
+            [Sources.Roles] = "data_csv_path",
+            [Sources.RoleSuffixes] = "role_suffix_csv_path",
+            [Sources.RoleTcodes] = "role_tcode_csv_path",
+            [Sources.Users] = "user_csv_path",
+            [Sources.Sod] = "sod_csv_path",
+            [Sources.Employees] = "employee_csv_path",
+        };
         foreach (var (source, field) in fields)
         {
             var path = "";

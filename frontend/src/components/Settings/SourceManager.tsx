@@ -19,12 +19,12 @@ import {SourceDetailsDialog,SourceHealthSummary,useSourceEvidence} from './Sourc
 import {DirectoryPreview} from './DirectoryPreview'
 import {ServerFileSource} from './ServerFileSource'
 
-const names={roles:'Role Catalogue',users:'User Access',employees:'Employee Directory',sod:'SoD Matrix'}
+const names:Record<CSVSource,string>={roles:'Role Catalogue',role_suffixes:'Role Suffixes',role_tcodes:'Role Transactions',users:'User Access',employees:'Employee Directory',sod:'SoD Matrix'}
 export function SourceManager({source,draft,onMode,onActivated,onClear,onFeatures,inputRef,onCandidate,candidatePath}:{
  source:CSVSource;draft:Configuration;onMode:(mode:'static'|'dynamic')=>void;onActivated:(result:SourceActivation)=>void;
  onClear:()=>Promise<void>;onFeatures:()=>void;onCandidate:(path:string)=>void;candidatePath?:string;inputRef?:Ref<HTMLInputElement>
 }) {
- const savedPath=source==='roles'?draft.data_csv_path:source==='users'?draft.user_csv_path:source==='sod'?draft.sod_csv_path||'':draft.employee_csv_path||''
+ const savedPath=source==='roles'?draft.data_csv_path:source==='role_suffixes'?draft.role_suffix_csv_path||'':source==='role_tcodes'?draft.role_tcode_csv_path||'':source==='users'?draft.user_csv_path:source==='sod'?draft.sod_csv_path||'':draft.employee_csv_path||''
  const [path,setPath]=useState(candidatePath??savedPath),[pending,setPending]=useState(false),[feedback,setFeedback]=useState(''),[error,setError]=useState('')
  const [held,setHeld]=useState<{detail:HeldImport;path:string;mode:'static'|'dynamic';file?:File;hash?:string}|null>(null)
  const [preview,setPreview]=useState(false),[technical,setTechnical]=useState(false),[changes,setChanges]=useState(false),[hint,setHint]=useState('')
@@ -48,7 +48,7 @@ export function SourceManager({source,draft,onMode,onActivated,onClear,onFeature
  useEffect(()=>{setSavedMode(mode)},[draft.revision,source]) // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{setPath(candidatePath??savedPath);lastAttempt.current=candidatePath??savedPath},[candidatePath,savedPath,source])
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
- const profile:ImportProfile|undefined=source==='roles'?draft.import_profiles.find(p=>p.id===draft.active_import):source==='users'?draft.user_import_profiles.find(p=>p.id===draft.active_user_import):source==='sod'?draft.sod_import:undefined
+ const profile:ImportProfile|undefined=source==='roles'?draft.import_profiles.find(p=>p.id===draft.active_import):source==='role_suffixes'?draft.role_suffix_import:source==='role_tcodes'?draft.role_tcode_import:source==='users'?draft.user_import_profiles.find(p=>p.id===draft.active_user_import):source==='sod'?draft.sod_import:undefined
  const activate=async(selected:string,selectedMode=mode,file?:File,confirm=false,validatedHash?:string)=>{
   const chosen=selected.trim();if(!chosen&&!evidence.source?.configured)return
   lastAttempt.current=chosen;setPath(chosen);onCandidate(chosen);setError('');setFeedback('');setPending(true)
@@ -91,7 +91,7 @@ export function SourceManager({source,draft,onMode,onActivated,onClear,onFeature
    {server&&sourceKind==='host'&&<ServerFileSource source={source} revision={draft.revision} profile={profile} disabled={busy} onActivate={(chosen,hash)=>activate(chosen,mode,undefined,false,hash)}/>}
    {browser&&<p className="ui-description">Configured file: <strong>{savedPath.split(/[\\/]/).pop()?.replace(/^[a-f0-9]{32}-/,'')||(evidence.source?.configured?'Configured (location redacted)':'Not configured')}</strong></p>}
    {!server&&<section className="space-y-2" aria-label="File on this computer">{browser&&<p className="ui-description">Or select a local or network path on this computer so Dynamic mode can refresh it.</p>}
-   <SourceFileField label={source==='roles'?'CSV file location':source==='users'?'User CSV file location':source==='sod'?'SoD Matrix CSV location':'Employee Directory CSV location'} value={path} onChange={value=>{setPath(value);onCandidate(value)}} inputRef={inputRef} disabled={busy} browseDisabled={pending} browseLabel="Browse CSV" placeholder="Absolute local or server-visible CSV path" onCommit={force=>{if(force||path.trim()!==lastAttempt.current)void activate(path)}} onBrowse={browse} hideBrowse/>
+   <SourceFileField label={source==='roles'?'Role Catalogue CSV location':source==='role_suffixes'?'Role Suffixes CSV location':source==='role_tcodes'?'Role Transactions CSV location':source==='users'?'User CSV file location':source==='sod'?'SoD Matrix CSV location':'Employee Directory CSV location'} value={path} onChange={value=>{setPath(value);onCandidate(value)}} inputRef={inputRef} disabled={busy} browseDisabled={pending} browseLabel="Browse CSV" placeholder="Absolute local or server-visible CSV path" onCommit={force=>{if(force||path.trim()!==lastAttempt.current)void activate(path)}} onBrowse={browse} hideBrowse/>
    </section>}
    {hint&&<p role="status" className="ui-description">{hint}</p>}
   </section>
