@@ -27,16 +27,35 @@ class WorkflowContracts(unittest.TestCase):
         module('check-workflows').check()
 
     def test_forbidden_triggers_and_permissions_fail_closed(self):
-        original = (ROOT / '.github/workflows/validate.yml').read_text()
+        original = (ROOT / '.github/workflows/validate.yml').read_text(encoding='utf-8')
         for before, after in [('branches: [main]', 'branches: [work]'), ('push:', 'pull_request:'),
                               ('push:\n    branches: [main]', 'workflow_dispatch: {}'), ('contents: read', 'contents: write'),
-                              ("ExcludeTag = @('NativeAcceptance')", "ExcludeTag = @()")]:
+                              ("ExcludeTag = @('NativeAcceptance')", "ExcludeTag = @()"),
+                              ('runs-on: windows-latest', 'runs-on: ubuntu-latest'),
+                              ('npx playwright install chromium', 'npx playwright install --with-deps chromium'),
+                              ('python scripts/check-workflows.py', 'python3 scripts/check-workflows.py'),
+                              ('name: backend-failures', 'name: backend-failures-${{ matrix.os }}'),
+                              ('./backend/scripts/check-powershell.ps1', 'bash backend/scripts/tests/deploy-windows.test.sh')]:
             with self.subTest(after=after), tempfile.TemporaryDirectory() as directory:
                 target = Path(directory) / '.github/workflows'
                 target.mkdir(parents=True)
-                (target / 'validate.yml').write_text(original.replace(before, after))
+                (target / 'validate.yml').write_text(original.replace(before, after, 1), encoding='utf-8')
                 with self.assertRaises(AssertionError):
                     module('check-workflows').check(Path(directory))
+
+    def test_os_matrix_and_linux_step_fail_closed(self):
+        original = (ROOT / '.github/workflows/validate.yml').read_text(encoding='utf-8')
+        with_matrix = original.replace(
+            '  backend:\n    needs: frontend\n    runs-on: windows-latest',
+            '  backend:\n    needs: frontend\n    strategy:\n      matrix:\n        os: [windows-latest]\n    runs-on: windows-latest',
+            1,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / '.github/workflows'
+            target.mkdir(parents=True)
+            (target / 'validate.yml').write_text(with_matrix, encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                module('check-workflows').check(Path(directory))
 
     def test_only_the_main_push_workflow_exists(self):
         # SAP Lens 1's workflows were archived with it outside the repository; only the .NET validation workflow remains.
