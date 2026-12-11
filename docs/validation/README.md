@@ -1,7 +1,7 @@
 # Functional and deployment acceptance
 
 Use [current status](STATUS.md) to distinguish implemented functionality, focused automated verification and remaining native acceptance.
-The [2.0.0 work-package tracker](WORK_PACKAGES.md) lists the remediation packages (WP1 to WP34 and QA items), their test evidence and the Windows backlog. The [2.0.0 VM acceptance runbook](WINDOWS_VM_ACCEPTANCE.md) is the ordered operator procedure for a release candidate on a disposable Windows VM; results go into the [acceptance tracker](ACCEPTANCE_TRACKER.md).
+The [2.0.0 work-package tracker](WORK_PACKAGES.md) lists the remediation packages (WP1 to WP34, v2.1.0 packages WP-210-01 to WP-210-09, and QA items), their test evidence and the Windows backlog. The [2.0.0 VM acceptance runbook](WINDOWS_VM_ACCEPTANCE.md) is the ordered operator procedure for a release candidate on a disposable Windows VM; results go into the [acceptance tracker](ACCEPTANCE_TRACKER.md). For AuthLens 2.1.0 five-extract SAP CSV verification, follow the [v2.1.0 Real SAP Data Acceptance Workflow](REAL_SAP_ACCEPTANCE_V21.md) (currently **Pending — awaiting SAP extracts**).
 
 ## Functional acceptance
 

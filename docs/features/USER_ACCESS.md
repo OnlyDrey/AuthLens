@@ -16,7 +16,7 @@ User Details offers **Back to previous user**. The directory match status reads
 "Directory match" followed by a status badge.
 
 User validity, SAP lock and AD state are independent. Missing/conflicting evidence
-is Unknown, never implicitly Valid/Unlocked/Enabled. The profile shows source
+is Unknown, never implicitly Valid/Unlocked/Enabled. When `sap_user_role.csv` provides raw SAP lock values (`USER_LOCK_RAW`, including `"0"` for unlocked and SAP bitmask values such as `"64"` or `"128"`), User Details keeps the normalized lock status badge unchanged and surfaces the raw SAP lock value as secondary technical metadata via an accessible info tooltip (`SAP raw lock value`) beside the lock status pill and inside the collapsible *User validity and account evidence* table. The profile shows source
 observations without claiming effective access. Previous/Next spans the filtered,
 sorted result set across pages; browser Back preserves investigation context.
 
@@ -47,8 +47,9 @@ User Details uses All Roles, Business Roles and Release Roles content tabs. All
 is the union of supported ZC and ZO assignments, not every technical role.
 Exact assigned identifiers remain copyable; catalogue patterns are not assignments.
 Distinct validity intervals and groups remain distinct. Expired evidence is hidden
-by default; future and unknown intervals are labeled separately. Missing bounds
-never automatically mean active. Account validity/lock does not alter assignment dates.
+by default; future intervals are labeled separately. Under AuthLens 2.1.0 validity semantics, empty `ROLE_VALID_FROM`, empty `ROLE_VALID_TO`, dates earlier than `1900-01-01` (such as `0000-00-00`), and `9999-12-31` represent open-ended bounds and classify as active unless an explicit start is in the future or an explicit end is in the past. Account validity/lock does not alter assignment dates.
+
+User Details also displays the SAP assignment origin (`Direct` vs `Inherited`, derived from `COL_FLAG`: empty = Direct, `X` = Inherited from composite) in the assignments table, provides an **Assignment origin** filter (`All origins`, `Direct`, `Inherited`) with a removable active filter chip, and exports the filtered rows with an `Assignment origin` column in User Details CSV exports. Assignment origin filtering stays scoped to User Details and does not alter global User Directory filtering or SoD conflict detection (which evaluates effective access regardless of `COL_FLAG`).
 
 [Assignment date controls](FILTERS.md#assignment-dates-and-tables) belong above the
 assignment table and do not filter the profile. Missing ends differ from the real

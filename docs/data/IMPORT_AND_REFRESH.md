@@ -2,7 +2,7 @@
 
 ## Sources and compatibility
 
-AuthLens has four independent local CSV sources: Role Catalogue, User–Role Mapping, Employee Directory and the [SoD Matrix](SOD_MATRIX.md). Role catalogue and user assignments default to **Dynamic**, preserving the existing refresh behavior. Employee Directory and the SoD Matrix default to **Static**, retaining snapshots until explicit replacement. Older schema-3 settings receive these additive defaults without losing feature preferences, profiles or paths.
+AuthLens 2.1.0 has **six independent local CSV sources**: five SAP extracts — **Role Catalogue** (`sap_role_catalog.csv`), **Role Suffixes** (`sap_role_suffix.csv`), **Role Transactions** (`sap_role_tcode.csv`), **User–Role Mapping / User Access** (`sap_user_role.csv`), and the **[SoD Matrix](SOD_MATRIX.md)** (`sap_sod_risk_tcode.csv`) — plus the **Employee Directory** (Active Directory CSV). Role Catalogue, Role Suffixes, Role Transactions, and User Access default to **Dynamic**; Employee Directory and the SoD Matrix default to **Static**, retaining snapshots until explicit replacement. Older settings and SQLite databases receive additive defaults without losing feature preferences, profiles, paths, or historical evidence.
 
 Settings → Data Sources offers a source mode selector. Use the existing **Apply settings** action to persist mode changes; no second Save action is needed. Changing a mode does not delete imported records. Existing CSV mappings, delimiter/encoding controls and validation remain authoritative.
 
@@ -31,9 +31,24 @@ Logical records are compared independently of row order. Exact duplicate represe
 
 | Source | Stable grouping key | Important limitation |
 |---|---|---|
-| Catalogue | AGR_NAME, CHILD_AGR, PARENT_AGR, Effective_Role, TCODE | Multiple relationship observations are retained. |
-| User assignments | Normalized USERNAME, exact-role identity, USER_GROUP | Exact intervals cancel first; multiple remaining observations are not arbitrarily paired. |
-| Employees | DistinguishedName, otherwise SamAccountName | Email and display name are never universal record identifiers. |
+| Role Catalogue (`roles`) | `ROLE_BASE`, `CHILD_BASE`, `PARENT_ROLE`, `EFFECTIVE_ROLE` | Structural relationships only (no inline T-codes); multiple relationship observations are retained. |
+| Role Suffixes (`role_suffixes`) | `ROLE_NAME` | Unique per assigned role name; conflicting duplicate `ROLE_NAME` rows fail validation. |
+| Role Transactions (`role_tcodes`) | `EFFECTIVE_ROLE`, `TCODE` | Unique per `(EFFECTIVE_ROLE, TCODE)` pair; conflicting duplicate pairs fail validation. |
+| User assignments (`users`) | Normalized `USERNAME`, exact-role identity, `USER_GROUP` | Exact intervals cancel first; multiple remaining observations (including Direct/Inherited rows) are not arbitrarily paired. |
+| Employees (`employees`) | `DistinguishedName`, otherwise `SamAccountName` | Email and display name are never universal record identifiers. |
+| SoD Matrix (`sod`) | `RISK`, `ACTIVITY_SLOT`, `ACTIVITY`, `TCODE` | Identical duplicate rows are deduplicated with a warning. |
+
+## Multi-source refresh behavior, guarantees and synchronization risks (v2.1.0)
+
+External SAP extract automation delivers five interrelated CSV files (`sap_role_catalog.csv`, `sap_role_suffix.csv`, `sap_role_tcode.csv`, `sap_user_role.csv`, `sap_sod_risk_tcode.csv`) independently of AuthLens. Understanding how `POST /api/refresh` and `RefreshScheduler` handle multi-source updates is essential when scheduling exports:
+
+- **Fixed sequential order and single-flight lock:** Both manual and scheduled refreshes acquire `DataLoadGate.Loading` (returning HTTP `409 Conflict` if another CSV load is already running) and process configured, enabled, `dynamic` sources in deterministic order: `roles` → `role_suffixes` → `role_tcodes` → `users` → `employees` → `sod`.
+- **Content-hash fast path (idempotency):** Before staging an import job, each source is parsed and hashed (`ContentHasher`). When the parsed record hash equals the active dataset's `ContentHash`, the source is reported as `unchanged` (`fast_path: true`) and no new dataset revision is created.
+- **Per-source independent activation (not cross-source atomic):** Each changed source runs its own `ImportService` job and commits its own SQLite transaction. A failure, missing file, validation error, or suspicious-drop hold (`DatasetStatus.Held`) in one source leaves that source's previous validated dataset intact (`previous_preserved: true`) while allowing other valid sources in the same refresh run to activate (`status: "partial"`).
+- **Mid-read change detection:** If an external process modifies a file between validation and activation, AuthLens detects the SHA-256 mismatch (`SourceChangedException`), fails that source with category `source_changed`, and retains the previous validated dataset.
+- **Evidence and decision preservation:** Refresh runs never rewrite historical review decisions, audit logs, or frozen review periods.
+- **Known limitation — staggered arrivals and temporary cross-source skew:** AuthLens does not implement a cross-source batch manifest or barrier. If external SAP automation drops `sap_user_role.csv` while `sap_role_suffix.csv` or `sap_role_tcode.csv` is still being generated, a refresh running mid-delivery can temporarily join newer user assignments against older suffix or transaction mappings, producing transient Data Health Section 9 warnings (`missing_role_suffix`, `effective_roles_without_tcodes`) or temporary SoD deltas until all five files have arrived and a subsequent refresh completes.
+- **Recommended external delivery pattern:** Export all five SAP CSV files to a staging location first, then atomically replace all five target files in the AuthLens source folder within a short window **before** the scheduled AuthLens refresh slot (leaving a clear buffer between export completion and the scheduled refresh trigger).
 
 Exact observations cancel as multisets. Only one remaining old/new record for a stable key is reported as modified. Ambiguous groups and records without usable identifiers remain additions/removals with an explicit identity limitation. Modified records retain field-level before/after values. Original display values remain available; normalization does not rewrite imported identity attributes.
 
