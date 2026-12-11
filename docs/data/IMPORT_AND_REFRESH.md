@@ -143,7 +143,8 @@ session. Outcomes (`category`; the last valid dataset is always kept, `previous_
 | `network_unavailable` | The share or server is unreachable, or its name does not resolve |
 | `malformed_csv`, `encoding`, `headers`, `dates`, `validation` | Invalid CSV format, encoding, missing required columns or mappings, invalid dates, other validation |
 | `empty` | No usable records (empty or header only) |
-| `source_changed` | The file changed while it was read or after validation |
+| `source_in_use` | The CSV is currently locked/in use by another process (for example, a direct-to-final-filename export in progress); previous data is retained |
+| `source_changed` | The file changed while it was read, copied, or after validation |
 
 An unconfigured source shows its setup state (`authorization: none`, `configured: false`) and is counted separately by Global Refresh.
 

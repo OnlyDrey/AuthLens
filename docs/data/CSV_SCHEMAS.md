@@ -1,6 +1,8 @@
 # CSV schemas
 
-AuthLens `2.1.0` imports **five SAP CSV extracts** (`sap_sod_risk_tcode.csv`, `sap_user_role.csv`, `sap_role_catalog.csv`, `sap_role_suffix.csv`, and `sap_role_tcode.csv`) plus the unchanged **Employee Directory** (Active Directory) CSV.
+AuthLens `2.1.0` imports **five SAP CSV extracts** (reference filenames: `sap_sod_risk_tcode.csv`, `sap_user_role.csv`, `sap_role_catalog.csv`, `sap_role_suffix.csv`, and `sap_role_tcode.csv`) plus the unchanged **Employee Directory** (Active Directory) CSV.
+
+> **Configurable filenames and paths:** All six data sources are independently configurable through **Settings → Data & Integrations → Data Sources**. The filenames listed in this document are **recommended reference filenames**, not mandatory naming requirements — any `.csv` filename and authorized local or UNC path matching the source schema is accepted.
 
 All sample values below are synthetic. Real usernames, e-mail addresses, role names and risk texts must never be copied into documentation, tests or fixtures.
 

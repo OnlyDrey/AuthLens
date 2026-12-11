@@ -1,14 +1,14 @@
 # AuthLens 2.1.0 — Real SAP Data Acceptance Workflow
 
-> **Status:** **Pending — awaiting SAP extracts**
+> **Status:** **In Progress — isolated 2.1.0 acceptance environment prepared; awaiting operator source configuration of real SAP extracts**
 > **Target version:** AuthLens `2.1.0` (branch `v2.1.0`, **Development — NOT APPROVED for production**)
-> **Data policy:** This document contains **no real SAP data**, credentials, internal hostnames, or customer identifiers. Execute all steps in an isolated test/acceptance environment against a disposable copy of any 2.0.0 database — never against a live production host (`C:\ProgramData\AuthLens`).
+> **Data policy:** This document contains **no real SAP data**, credentials, internal hostnames, or customer identifiers. Execute all steps in an isolated test/acceptance environment (`C:\AuthLens\server-test\v2.1.0-acceptance\data`) — never against a live production host (`C:\ProgramData\AuthLens`).
 
 ## Purpose
 
-This checklist defines the repeatable acceptance workflow to execute once the five real SAP S/4HANA CSV extracts become available:
+This checklist defines the repeatable acceptance workflow against the five real SAP S/4HANA CSV extracts and the Active Directory CSV. The filenames below are **recommended reference filenames only** — each of the six sources is independently configurable with installation-specific filenames and authorized locations in **Settings → Data & Integrations → Data Sources**:
 
-| # | Source ID | File | Expected Role |
+| # | Source ID | Reference File (not mandatory) | Expected Role |
 |---|---|---|---|
 | Q01 | `sod` | `sap_sod_risk_tcode.csv` | SoD Risk-to-TCode Matrix (`RISK_TYPE`, `RISK_TEXT`) |
 | Q02 | `users` | `sap_user_role.csv` | SAP User-to-Role Assignments (`USER_LOCK_RAW`, `COL_FLAG`) |
@@ -16,6 +16,20 @@ This checklist defines the repeatable acceptance workflow to execute once the fi
 | Q04 | `role_suffixes` | `sap_role_suffix.csv` | Authoritative Assigned Roles & Suffixes (`ROLE_NAME`, `ROLE_SUFFIX`, `PARENT_ROLE`) |
 | Q05 | `role_tcodes` | `sap_role_tcode.csv` | Effective Role to Transaction Mapping (`EFFECTIVE_ROLE`, `TCODE`, `TTEXT`) |
 | AD | `employees` | Active Directory CSV | Unchanged sixth source (Employee Directory) |
+
+## Acceptance Stage Tracker
+
+| Gate / Stage | Status | Notes |
+| --- | --- | --- |
+| Source files available (product owner exports) | **Available (paths pending operator configuration)** | Scheduled direct-to-final-filename SAP exports with installation-specific filenames; second batch available on demand |
+| Six-source configurability & isolated 2.1.0 environment | **Passed (verified)** | All 6 sources verified filename-independent; `Clear source data` (`POST /api/data-sources/{source}/clear`), encoding dropdown (`role_suffixes`/`role_tcodes`), `CopyStableSource`, and `source_in_use` fixes implemented and tested synthetically |
+| Real CSV structural contract validation (WP-B) | **Pending** | Runs read-only once real source paths are configured in the isolated acceptance environment |
+| Real cross-source reconciliation (WP-C) | **Pending** | Independent CSV join reconciliation against AuthLens results |
+| Real data import & functional acceptance (WP-E, items 1–12, 14) | **Pending** | Executed after real sources are configured in isolated environment |
+| Performance & operational readiness (WP-F, item 15) | **Pending** | Measured on real SAP dataset volumes |
+| Operational recurring-refresh acceptance (WP-G, 2nd batch) | **Pending** | Requires second coordinated extraction cycle after initial baseline capture |
+| Real 2.0.0 upgrade acceptance (item 13) | **Deferred** | Deferred by product owner to a dedicated Upgrade Acceptance phase (automated legacy tests remain passing) |
+| Product owner acceptance sign-off | **Pending** | — |
 
 ---
 
@@ -117,7 +131,8 @@ This checklist defines the repeatable acceptance workflow to execute once the fi
 - **Required evidence:** Summary of SoD totals, confirmation of decision persistence across restart, and period comparison screenshot.
 - **Pass/Fail criteria:** Zero API errors (4xx/5xx) across SoD analysis, decision writes, period comparison, and report export.
 
-### 13. Upgrade compatibility with an existing AuthLens 2.0.0 SQLite database/backup
+### 13. Upgrade compatibility with an existing AuthLens 2.0.0 SQLite database/backup — *(Deferred to Dedicated Upgrade Acceptance Phase)*
+- **Status:** **Deferred** by product owner decision; will be executed in a dedicated Upgrade Acceptance phase. Automated synthetic legacy compatibility (`LegacyRestoreTests`, `V1DataMigrationTests`, `SapExtractV21Tests`) remains preserved and verified.
 - **Preconditions:** Obtain an isolated copy of a real or representative AuthLens 2.0.0 encrypted backup or `authlens.sqlite3` database (never modify the live 2.0.0 database).
 - **Verification method:** Restore the 2.0.0 backup into the isolated 2.1.0 acceptance instance, start AuthLens 2.1.0, verify existing legacy records, accounts, functional groups, saved filters, review periods, and decision history remain readable before importing the new 5 SAP CSVs; then import the 5 v2.1.0 SAP CSVs and re-verify historical review continuity.
 - **Expected result:** Clean startup without crashes; legacy stored data opens safely; existing accounts, functional groups, and frozen review periods remain intact after migrating to the 5 v2.1.0 SAP extracts.
