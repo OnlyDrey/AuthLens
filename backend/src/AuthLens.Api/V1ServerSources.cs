@@ -150,7 +150,7 @@ public static partial class V1DataSources
                 if (profile is null) throw new DomainValidationException("The source import profile is invalid.");
                 var directory = Path.Combine(host.DataDirectory, "uploads"); Directory.CreateDirectory(directory);
                 temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".csv");
-                File.Copy(path, temporary, false);
+                CopyStableSource(path, temporary);
                 string hash;
                 using (var input = File.OpenRead(temporary)) hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(input, ct));
                 var (records, report) = Sources.Read(source, temporary, ct, profile);

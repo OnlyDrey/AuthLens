@@ -197,6 +197,28 @@ public static partial class V1DataSources
                 (bool?)body["confirm_anomalies"] ?? false, revision, ct, (string?)body["validated_sha256"]);
         });
 
+        api.MapPost("/data-sources/{source}/clear", async (string source, HttpContext http, V1Settings store, CancellationToken ct) =>
+        {
+            if (!Names.ContainsKey(source)) return Detail(422, "Unknown source.");
+            if (await JsonNode.ParseAsync(http.Request.Body, cancellationToken: ct) is not JsonObject body || body["revision"] is not JsonValue rv || !rv.TryGetValue<int>(out var revision) || revision < 0)
+                return Detail(422, "revision is required.");
+            try
+            {
+                await store.UpdateAsync(revision, s =>
+                {
+                    s[PathField[source]] = "";
+                    if (source == "employees") s["employee_snapshot_id"] = null;
+                    if (s["data_lifecycle"] is JsonObject lifecycle && lifecycle["sources"] is JsonObject sources) sources.Remove(source);
+                }, Actors.Name(http), async (db, token) =>
+                {
+                    foreach (var active in await db.Datasets.Where(d => d.Source == source && d.Status == DatasetStatus.Active).ToListAsync(token))
+                        active.Status = DatasetStatus.Retired;
+                }, ct);
+            }
+            catch (ImportConflictException) { return Detail(409, "Settings changed. Reload before clearing."); }
+            return Results.Ok(new { status = "cleared", source });
+        });
+
         api.MapPost("/server/uploads/{source}/activate", async (string source, HttpContext http, IServiceProvider services, DatabaseOptions database, CancellationToken ct) =>
         {
             if (!Names.ContainsKey(source)) return Detail(422, "Unknown source.");
@@ -442,7 +464,32 @@ public static partial class V1DataSources
         return new((bool?)checks?["enabled"] ?? true, (int?)checks?["max_drop_percent"] ?? 30, (int?)checks?["min_previous_records"] ?? 20);
     }
 
-    internal static async Task<Job> RunImportJobAsync(IServiceProvider services, string source, string importPath, string fileName, CsvProfile profile, CancellationToken ct, JsonObject? settings = null, string? expectedHash = null)
+    /// <summary>Copies a source CSV while guarding against concurrent writes (direct-to-final-filename exports). Captures length and last-write
+    /// timestamp before and after copying; throws <see cref="SourceChangedException"/> if the source mutates while being copied.</summary>
+    internal static void CopyStableSource(string sourcePath, string destinationPath, (long Length, long LastWriteTicks)? expectedSignature = null)
+    {
+        var before = new FileInfo(sourcePath);
+        if (!before.Exists) throw new FileNotFoundException("CSV file not found.", sourcePath);
+        var signature = (before.Length, before.LastWriteTimeUtc.Ticks);
+        if (expectedSignature is { } expected && expected != signature) throw new SourceChangedException();
+        long copied = 0;
+        using (var input = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920))
+        using (var output = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920))
+        {
+            var buffer = new byte[81920];
+            int n;
+            while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                output.Write(buffer, 0, n);
+                copied += n;
+            }
+        }
+        var after = new FileInfo(sourcePath);
+        if (!after.Exists || copied != signature.Length || (after.Length, after.LastWriteTimeUtc.Ticks) != signature)
+            throw new SourceChangedException();
+    }
+
+    internal static async Task<Job> RunImportJobAsync(IServiceProvider services, string source, string importPath, string fileName, CsvProfile profile, CancellationToken ct, JsonObject? settings = null, string? expectedHash = null, (long Length, long LastWriteTicks)? expectedSignature = null)
     {
         var queue = services.GetRequiredService<JobQueue>();
         var gate = services.GetRequiredService<DataLoadGate>();
@@ -451,7 +498,7 @@ public static partial class V1DataSources
         var working = Path.Combine(uploads, $"{Guid.NewGuid():N}.csv");
         try
         {
-            File.Copy(importPath, working);
+            CopyStableSource(importPath, working, expectedSignature);
             if (expectedHash is not null)
             {
                 using var input = File.OpenRead(working);

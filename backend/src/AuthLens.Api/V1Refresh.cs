@@ -144,7 +144,7 @@ public static class V1Refresh
                 path = ServerSourcePolicy.Resolve(services.GetRequiredService<HostSettings>(), path, source);
                 var profile = V1DataSources.ActiveProfile(settings, source) ?? throw new DomainValidationException("The source import profile is invalid. Review its column mapping and format.");
                 // Fast path: the file's records equal the active revision; nothing is staged.
-                var (rows, hash) = await Task.Run(() => Read(source, path, profile, ct), ct);
+                var (rows, hash, signature) = await Task.Run(() => Read(source, path, profile, ct), ct);
                 if (current is not null && current.ContentHash == hash)
                 {
                     var same = RecordDiff.Compare(source, rows, rows, includeChanges: false);
@@ -156,7 +156,7 @@ public static class V1Refresh
                     successful++;
                     continue;
                 }
-                var finished = await V1DataSources.RunImportJobAsync(services, source, path, Path.GetFileName(path), profile, ct, settings);
+                var finished = await V1DataSources.RunImportJobAsync(services, source, path, Path.GetFileName(path), profile, ct, settings, expectedSignature: signature);
                 if (finished.Status == JobStatus.Cancelled) throw new OperationCanceledException("Data load canceled. Previous data and settings were retained.");
                 if (finished.Status != JobStatus.Completed) throw new DomainValidationException(finished.Error ?? "The CSV could not be imported.");
                 var (dataset, evaluation) = await V1DataSources.DatasetOfAsync(db, finished, ct);
@@ -238,8 +238,11 @@ public static class V1Refresh
     }
 
     /// <summary>Reads the file with the active profile and hashes its records exactly as the import job does (same order, same serialization).</summary>
-    private static (List<IReadOnlyDictionary<string, string>> Rows, string Hash) Read(string source, string path, CsvProfile profile, CancellationToken ct)
+    private static (List<IReadOnlyDictionary<string, string>> Rows, string Hash, (long Length, long LastWriteTicks) Signature) Read(string source, string path, CsvProfile profile, CancellationToken ct)
     {
+        var before = new FileInfo(path);
+        if (!before.Exists) throw new FileNotFoundException("CSV file not found.", path);
+        var signature = (before.Length, before.LastWriteTimeUtc.Ticks);
         var (records, _) = Sources.Read(source, path, ct, profile);
         using var hasher = new ContentHasher();
         var rows = new List<IReadOnlyDictionary<string, string>>();
@@ -248,7 +251,9 @@ public static class V1Refresh
             hasher.Add(Sources.Serialize(record));
             rows.Add(record);
         }
-        return (rows, hasher.Finish());
+        var after = new FileInfo(path);
+        if (!after.Exists || (after.Length, after.LastWriteTimeUtc.Ticks) != signature) throw new SourceChangedException();
+        return (rows, hasher.Finish(), signature);
     }
 
     /// <summary>csv_lifecycle.error_result: the category and safe message of a failed source (never the path or record values).</summary>
@@ -264,6 +269,8 @@ public static class V1Refresh
             case EmptySourceException: return ("empty", error.Message);
             case FileNotFoundException or DirectoryNotFoundException: return ("missing", "The configured CSV is missing. Reconnect the share or choose an existing file.");
             case UnauthorizedAccessException: return ("access_denied", "The CSV could not be read. Check file and network-share permissions.");
+            case IOException io when (io.HResult & 0xffff) is 32 or 33:
+                return ("source_in_use", "The CSV is currently in use by another process (for example, an export in progress). Wait for the export to finish and retry; previous data is retained.");
             case IOException io when (io.HResult & 0xffff) is 53 or 64 or 67 or 121 or 1231:
                 return ("network_unavailable", "The network source is unavailable. Check connectivity, the share and the Windows Service identity; previous data is retained.");
             case System.Text.DecoderFallbackException: return ("encoding", "The CSV encoding is invalid. Review the source encoding and import format.");

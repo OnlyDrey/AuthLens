@@ -568,19 +568,8 @@ export function SettingsView({
         revision: current.settings.revision,
       })
     else {
-      const pathKey =
-        source === 'roles'
-          ? 'data_csv_path'
-          : source === 'role_suffixes'
-            ? 'role_suffix_csv_path'
-            : source === 'role_tcodes'
-              ? 'role_tcode_csv_path'
-              : source === 'sod'
-                ? 'sod_csv_path'
-                : 'user_csv_path'
-      await saveConfiguration({
-        ...current.settings,
-        [pathKey]: '',
+      await apiRequest(`/api/data-sources/${source}/clear`, 'POST', {
+        revision: current.settings.revision,
       })
     }
     const saved = await fetchConfiguration()
@@ -1214,10 +1203,9 @@ export function SettingsView({
                                           onChange={(e) => updateProfile({ encoding: e.target.value })}
                                         >
                                           <option value="auto">Auto-detect</option>
-                                          <option value="utf-8-sig">UTF-8 (with BOM)</option>
-                                          <option value="utf-8">UTF-8</option>
+                                          <option value="utf-8-sig">UTF-8</option>
+                                          <option value="utf-16">UTF-16</option>
                                           <option value="cp1252">Windows-1252</option>
-                                          <option value="latin-1">ISO-8859-1</option>
                                         </SettingsSelect>
                                       </Field>
                                     </div>

@@ -91,7 +91,7 @@ export function SourceManager({source,draft,onMode,onActivated,onClear,onFeature
     Source configuration
     <InfoTip label="Source import behavior">Choose where the file comes from, validate it and import it. Invalid or empty files never replace active data. Completed imports take effect immediately and are not undone by Cancel in Settings.</InfoTip>
    </h2>
-   <p className="ui-description">Expected extract: <strong>{extractMeta[source].file}</strong> — {extractMeta[source].summary}</p>
+   <p className="ui-description">Reference extract: <strong>{extractMeta[source].file}</strong> — {extractMeta[source].summary} Any matching <code>.csv</code> filename and authorized path are accepted.</p>
    {source==='roles'&&evidence.source?.loaded&&tcodeEvidence.source&&!tcodeEvidence.source.loaded&&(
     <p role="status" className="text-sm text-[var(--warning)]">Role Transactions (sap_role_tcode.csv) is not loaded yet — Role Catalogue entries will show 0 transactions until it is imported.</p>
    )}

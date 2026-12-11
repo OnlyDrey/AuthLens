@@ -573,4 +573,214 @@ public sealed class SapExtractV21Tests
             try { Directory.Delete(sourceDir, true); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public async Task All_six_sources_support_arbitrary_filenames_distinct_folders_and_clear_and_replace()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "authlens-v21-custom-names-" + Guid.NewGuid().ToString("N"));
+        var folderA = Path.Combine(root, "exports-a");
+        var folderB = Path.Combine(root, "exports-b");
+        Directory.CreateDirectory(folderA);
+        Directory.CreateDirectory(folderB);
+        var host = new HostSettings { DataDirectory = Path.Combine(root, "data"), Mode = HostMode.Desktop, Port = 0, AccessToken = HostSettings.NewToken(), JsonConsoleLogging = false };
+        var app = AuthLensHost.Build(host);
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+            client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, host.AccessToken);
+
+            async Task<(HttpStatusCode Status, JsonNode? Body)> PostJsonAsync(string path, JsonObject payload)
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json") };
+                req.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+                using var response = await client.SendAsync(req);
+                var text = await response.Content.ReadAsStringAsync();
+                return (response.StatusCode, string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text));
+            }
+
+            const string sampleEmployees = """
+Site;Name;SamAccountName;UserPrincipalName;Mail;Department;Title;Enabled;DistinguishedName;ManagerDN;ManagerName;ManagerSamAccountName;ManagerMail;ManagerDepartment;ManagerTitle;ManagerLookupStatus
+SiteA;One User;user01;user01@example.com;user01@example.com;Procurement;Buyer;True;CN=User01,DC=example,DC=com;;;;;;;Missing
+""";
+
+            var files = new (string Source, string Dir, string FileName, string Content, string Mode)[]
+            {
+                ("roles", folderA, "custom_catalog_export_2026.csv", SampleRoleCatalog, "dynamic"),
+                ("role_suffixes", folderB, "prod_suffix_list_v2.csv", SampleRoleSuffix, "dynamic"),
+                ("role_tcodes", folderA, "effective_transactions_en.csv", SampleRoleTcodes, "dynamic"),
+                ("users", folderB, "user_assignments_daily.csv", SampleUsers, "dynamic"),
+                ("sod", folderA, "grc_ruleset_matrix.csv", SampleSod, "static"),
+                ("employees", folderB, "corp_ad_directory.csv", sampleEmployees, "static"),
+            };
+
+            foreach (var (source, dir, name, content, mode) in files)
+            {
+                var path = Path.Combine(dir, name);
+                await File.WriteAllTextAsync(path, content, new UTF8Encoding(false));
+                var rev = (int)JsonNode.Parse(await client.GetStringAsync("/api/configuration"))!["settings"]!["revision"]!;
+                var (status, body) = await PostJsonAsync($"/api/data-sources/{source}/select", new JsonObject { ["path"] = path, ["revision"] = rev, ["mode"] = mode });
+                Assert.True(status == HttpStatusCode.OK, $"{source} ({name}) failed: {body?.ToJsonString()}");
+                Assert.Equal(name, (string)body!["file_name"]!);
+            }
+
+            // All six sources load cleanly regardless of filename or directory.
+            var healthBefore = JsonNode.Parse(await client.GetStringAsync("/api/data-health"))!;
+            var sourcesBefore = healthBefore["sources"]!.AsArray().ToDictionary(s => (string)s!["id"]!, s => s!);
+            foreach (var source in new[] { "roles", "role_suffixes", "role_tcodes", "users", "employees", "sod" })
+                Assert.True((bool)sourcesBefore[source]["available"]!, $"{source} should be available");
+
+            // Clearing a SAP source via POST /api/data-sources/{source}/clear retires its active dataset and clears its path atomically.
+            var revBeforeClear = (int)JsonNode.Parse(await client.GetStringAsync("/api/configuration"))!["settings"]!["revision"]!;
+            var staleClear = await PostJsonAsync("/api/data-sources/role_suffixes/clear", new JsonObject { ["revision"] = revBeforeClear - 1 });
+            Assert.Equal(HttpStatusCode.Conflict, staleClear.Status);
+
+            var cleared = await PostJsonAsync("/api/data-sources/role_suffixes/clear", new JsonObject { ["revision"] = revBeforeClear });
+            Assert.Equal(HttpStatusCode.OK, cleared.Status);
+            var cfgAfterClear = JsonNode.Parse(await client.GetStringAsync("/api/configuration"))!["settings"]!;
+            Assert.Equal("", (string)cfgAfterClear["role_suffix_csv_path"]!);
+            var healthAfterClear = JsonNode.Parse(await client.GetStringAsync("/api/data-health"))!;
+            var suffixAfterClear = healthAfterClear["sources"]!.AsArray().Single(s => (string)s!["id"]! == "role_suffixes")!;
+            Assert.False((bool)suffixAfterClear["available"]!);
+
+            // Re-activating with yet another filename restores full availability.
+            var replacementPath = Path.Combine(folderA, "renamed_suffix_replacement.csv");
+            await File.WriteAllTextAsync(replacementPath, SampleRoleSuffix, new UTF8Encoding(false));
+            var reselect = await PostJsonAsync("/api/data-sources/role_suffixes/select", new JsonObject { ["path"] = replacementPath, ["revision"] = (int)cfgAfterClear["revision"]!, ["mode"] = "dynamic" });
+            Assert.Equal(HttpStatusCode.OK, reselect.Status);
+            Assert.Equal("renamed_suffix_replacement.csv", (string)reselect.Body!["file_name"]!);
+        }
+        finally
+        {
+            await app.DisposeAsync();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task Direct_to_final_filename_refresh_handles_locked_missing_truncated_held_and_mixed_generation_sources()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "authlens-v21-refresh-safety-" + Guid.NewGuid().ToString("N"));
+        var sourceDir = Path.Combine(root, "sources");
+        Directory.CreateDirectory(sourceDir);
+        var host = new HostSettings { DataDirectory = Path.Combine(root, "data"), Mode = HostMode.Desktop, Port = 0, AccessToken = HostSettings.NewToken(), JsonConsoleLogging = false };
+        var app = AuthLensHost.Build(host);
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+            client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, host.AccessToken);
+
+            async Task<(HttpStatusCode Status, JsonNode? Body)> PostJsonAsync(string path, JsonObject payload)
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json") };
+                req.Headers.Add("Origin", client.BaseAddress!.GetLeftPart(UriPartial.Authority));
+                using var response = await client.SendAsync(req);
+                var text = await response.Content.ReadAsStringAsync();
+                return (response.StatusCode, string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text));
+            }
+
+            async Task<string> ActivateAsync(string source, string name, string content)
+            {
+                var path = Path.Combine(sourceDir, name);
+                await File.WriteAllTextAsync(path, content, new UTF8Encoding(false));
+                var rev = (int)JsonNode.Parse(await client.GetStringAsync("/api/configuration"))!["settings"]!["revision"]!;
+                var (status, body) = await PostJsonAsync($"/api/data-sources/{source}/select", new JsonObject { ["path"] = path, ["revision"] = rev, ["mode"] = "dynamic" });
+                Assert.True(status == HttpStatusCode.OK, $"{source} failed: {body?.ToJsonString()}");
+                return path;
+            }
+
+            // Build a 25-user synthetic extract so ImportChecks (min_previous_records=20, max_drop_percent=30) triggers on partial drops.
+            var bigUsersBuilder = new StringBuilder();
+            bigUsersBuilder.AppendLine("USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,ROLE_VALID_FROM,ROLE_VALID_TO,USER_LOCKED,USER_TYPE,USER_LOCK_RAW,COL_FLAG");
+            for (var i = 1; i <= 25; i++)
+                bigUsersBuilder.AppendLine($"SYN_U{i:D2},ZC:MM:S4_EXAMPLE_ROLE___:AAA,GROUP-A,User,{i:D2},u{i:D2}@example.com,2025-01-01,9999-12-31,2026-01-01,9999-12-31,N,A,0,");
+            var bigUsers = bigUsersBuilder.ToString();
+
+            var rolesPath = await ActivateAsync("roles", "r.csv", SampleRoleCatalog);
+            var suffixPath = await ActivateAsync("role_suffixes", "s.csv", SampleRoleSuffix);
+            var tcodePath = await ActivateAsync("role_tcodes", "t.csv", SampleRoleTcodes);
+            var usersPath = await ActivateAsync("users", "u.csv", bigUsers);
+            var sodPath = await ActivateAsync("sod", "m.csv", SampleSod);
+
+            // Scenario 4: Temporarily missing source retains active data with category="missing".
+            File.Delete(tcodePath);
+            var missingRes = await PostJsonAsync("/api/refresh", new JsonObject());
+            Assert.Equal("partial", (string)missingRes.Body!["refresh"]!["status"]!);
+            var missingSrc = missingRes.Body["refresh"]!["sources"]!.AsArray().Single(s => (string)s!["source"]! == "role_tcodes")!;
+            Assert.Equal("missing", (string)missingSrc["category"]!);
+            Assert.True((bool)missingSrc["previous_preserved"]!);
+            await File.WriteAllTextAsync(tcodePath, SampleRoleTcodes, new UTF8Encoding(false));
+
+            // Scenario 5a: Exclusively locked file (write in progress on Windows) reports source_in_use and retains active data.
+            if (OperatingSystem.IsWindows())
+            {
+                using (var exclusiveLock = new FileStream(suffixPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    var lockedRes = await PostJsonAsync("/api/refresh", new JsonObject());
+                    Assert.Equal("partial", (string)lockedRes.Body!["refresh"]!["status"]!);
+                    var lockedSrc = lockedRes.Body["refresh"]!["sources"]!.AsArray().Single(s => (string)s!["source"]! == "role_suffixes")!;
+                    Assert.Equal("source_in_use", (string)lockedSrc["category"]!);
+                    Assert.True((bool)lockedSrc["previous_preserved"]!);
+                }
+            }
+
+            // Scenario 5b: Truncated CSV mid-quote -> malformed_csv, active data preserved.
+            await File.WriteAllTextAsync(tcodePath, "EFFECTIVE_ROLE,TCODE,TTEXT\nZM:MM:S4_EXAMPLE_CHILD:,ME21N,\"Truncated quote", new UTF8Encoding(false));
+            var truncQuoteRes = await PostJsonAsync("/api/refresh", new JsonObject());
+            var truncQuoteSrc = truncQuoteRes.Body!["refresh"]!["sources"]!.AsArray().Single(s => (string)s!["source"]! == "role_tcodes")!;
+            Assert.Equal("malformed_csv", (string)truncQuoteSrc["category"]!);
+            Assert.True((bool)truncQuoteSrc["previous_preserved"]!);
+
+            // Scenario 5c: Truncated CSV mid-row (wrong column count) -> malformed_csv, active data preserved.
+            await File.WriteAllTextAsync(tcodePath, "EFFECTIVE_ROLE,TCODE,TTEXT\nZM:MM:S4_EXAMPLE_CHILD:,ME21N", new UTF8Encoding(false));
+            var truncRowRes = await PostJsonAsync("/api/refresh", new JsonObject());
+            var truncRowSrc = truncRowRes.Body!["refresh"]!["sources"]!.AsArray().Single(s => (string)s!["source"]! == "role_tcodes")!;
+            Assert.Equal("malformed_csv", (string)truncRowSrc["category"]!);
+            Assert.True((bool)truncRowSrc["previous_preserved"]!);
+            await File.WriteAllTextAsync(tcodePath, SampleRoleTcodes, new UTF8Encoding(false));
+
+            // Scenario 5d: CopyStableSource refuses a source whose signature mutated before copy.
+            Assert.Throws<SourceChangedException>(() => V1DataSources.CopyStableSource(tcodePath, Path.Combine(root, "mutated.csv"), (1L, 0L)));
+
+            // Scenario 5e: Valid-looking partial export (>30% drop) is held (needs_confirmation) and NOT activated during refresh.
+            var truncatedHalfUsers = string.Join('\n', bigUsers.Split('\n', StringSplitOptions.RemoveEmptyEntries).Take(6)) + "\n"; // 5 users vs 25 (-80%)
+            await File.WriteAllTextAsync(usersPath, truncatedHalfUsers, new UTF8Encoding(false));
+            var heldRes = await PostJsonAsync("/api/refresh", new JsonObject());
+            Assert.Equal("partial", (string)heldRes.Body!["refresh"]!["status"]!);
+            var heldSrc = heldRes.Body["refresh"]!["sources"]!.AsArray().Single(s => (string)s!["source"]! == "users")!;
+            Assert.Equal("needs_confirmation", (string)heldSrc["category"]!);
+            Assert.True((bool)heldSrc["previous_preserved"]!);
+            var usersAfterHeld = JsonNode.Parse(await client.GetStringAsync("/api/access/users"))!;
+            Assert.Equal(25, (int)usersAfterHeld["total"]!);
+
+            // Scenario 6 & 10: Mixed-generation batch (users updates with a new role before role_suffixes is updated) surfaces missing_role_suffix in Data Health.
+            var mixedUsers = bigUsers + "SYN_U26,ZC:MM:S4_NEW_CYCLE_ROLE:AAA,GROUP-A,New,Cycle,u26@example.com,2025-01-01,9999-12-31,2026-01-01,9999-12-31,N,A,0,\n";
+            await File.WriteAllTextAsync(usersPath, mixedUsers, new UTF8Encoding(false));
+            var mixedRes = await PostJsonAsync("/api/refresh", new JsonObject());
+            Assert.Equal("changed", (string)mixedRes.Body!["refresh"]!["status"]!);
+            var healthMixed = JsonNode.Parse(await client.GetStringAsync("/api/data-health"))!;
+            var missingSuffixFinding = healthMixed["findings"]!.AsArray().Single(f => (string)f!["id"]! == "missing_role_suffix")!;
+            Assert.Equal(1, (int)missingSuffixFinding["count"]!);
+
+            // Scenario 8: Recovery once the lagging role_suffixes extract arrives clears missing_role_suffix back to 0.
+            var updatedSuffix = SampleRoleSuffix + "\nZC,MM,ZC:MM:S4_NEW_CYCLE_ROLE:,AAA,ZC:MM:S4_NEW_CYCLE_ROLE:AAA,,New cycle role\n";
+            await File.WriteAllTextAsync(suffixPath, updatedSuffix, new UTF8Encoding(false));
+            var recoveredRes = await PostJsonAsync("/api/refresh", new JsonObject());
+            Assert.Equal("changed", (string)recoveredRes.Body!["refresh"]!["status"]!);
+            var healthRecovered = JsonNode.Parse(await client.GetStringAsync("/api/data-health"))!;
+            var recoveredFinding = healthRecovered["findings"]!.AsArray().Single(f => (string)f!["id"]! == "missing_role_suffix")!;
+            Assert.Equal(0, (int)recoveredFinding["count"]!);
+
+            // Silence unused variable warnings for paths kept for readability.
+            Assert.True(File.Exists(rolesPath) && File.Exists(sodPath));
+        }
+        finally
+        {
+            await app.DisposeAsync();
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+    }
 }
