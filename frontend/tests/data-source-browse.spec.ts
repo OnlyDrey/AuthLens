@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { cleanup, headers, seedGovernance } from './sod-fixture'
-import { activateSourcePath } from './support'
+import { activateSourcePath, openSettings } from './support'
 
 let directory = ''
 test.beforeEach(async ({ request }) => { directory = await seedGovernance(request, 'static') })
@@ -10,9 +10,7 @@ test.afterEach(async ({ request }) => { await cleanup(request, directory) })
 
 const SOURCES = [['Role Catalogue', 'roles'], ['User Access', 'users'], ['SoD Matrix', 'sod']] as const
 const openSource = async (page: Page, label: string) => {
-  await page.goto('/#session=browser-test-session')
-  await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Data Sources', exact: true }).click()
+  await openSettings(page, 'Data Sources')
   await page.getByRole('tab', { name: label, exact: true }).click()
   return page.getByRole('region', { name: `${label} source management`, exact: true })
 }
@@ -40,10 +38,10 @@ test.describe('by server-visible path', () => {
 
   test('an invalid or empty replacement leaves the configured file and data untouched; a valid one is confirmed by name', async ({ page, request }) => {
     const area = await openSource(page, 'Role Catalogue')
-    const field = area.getByRole('textbox', { name: 'CSV file location' })
+    const field = area.getByRole('textbox', { name: /location$/ })
     const before = await settings(request)
     const bad = path.join(directory, 'bad-replacement.csv'); writeFileSync(bad, 'NOT_A_ROLE_COLUMN\nx\n')
-    const empty = path.join(directory, 'empty-replacement.csv'); writeFileSync(empty, 'AGR_NAME,TEXT,CHILD_AGR,TCODE\n')
+    const empty = path.join(directory, 'empty-replacement.csv'); writeFileSync(empty, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n')
     for (const file of [bad, empty]) {
       await activateSourcePath(area, file)
       await expect(area.getByRole('alert')).toContainText('No source data was replaced')
@@ -53,7 +51,7 @@ test.describe('by server-visible path', () => {
     }
     const after = await settings(request)
     expect([after.data_csv_path, after.data_lifecycle.sources.roles?.snapshot, after.revision]).toEqual([before.data_csv_path, before.data_lifecycle.sources.roles?.snapshot, before.revision])
-    const good = path.join(directory, 'good-replacement.csv'); writeFileSync(good, 'AGR_NAME,TEXT,CHILD_AGR,TCODE\nROLE_NEW,Synthetic ROLE_NEW,ZS:ROLE_NEW,X1\n')
+    const good = path.join(directory, 'good-replacement.csv'); writeFileSync(good, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nFI,ROLE_NEW,Synthetic ROLE_NEW,ZS:ROLE_NEW,Child,ROLE_NEW,ZS:ROLE_NEW\n')
     await activateSourcePath(area, good)
     await expect(area.getByRole('status').filter({ hasText: /Completed · 1 source records from good-replacement\.csv/ })).toBeVisible()
     await expect(field).toHaveValue(good)
@@ -62,12 +60,12 @@ test.describe('by server-visible path', () => {
 })
 
 test.describe('SoD Matrix replacement by server-visible path', () => {
-  const HEADER = 'RISK,CRITICITY,TYPE,TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT\n'
+  const HEADER = 'RISK,CRITICITY,RISK_TYPE,RISK_TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT\n'
 
   test('a failed SoD import keeps the last valid matrix and its inspection', async ({ page, request }) => {
     const area = await openSource(page, 'SoD Matrix')
     const before = await (await request.get('/api/data-sources/sod/inspection', { headers })).json()
-    const bad = path.join(directory, 'sod-bad.csv'); writeFileSync(bad, 'RISK,TYPE\nR1,S\n')
+    const bad = path.join(directory, 'sod-bad.csv'); writeFileSync(bad, 'RISK,RISK_TYPE\nR1,S\n')
     const empty = path.join(directory, 'sod-empty.csv'); writeFileSync(empty, HEADER)
     for (const file of [bad, empty]) {
       await activateSourcePath(area, file)
@@ -90,7 +88,7 @@ test.describe('SoD Matrix replacement by server-visible path', () => {
     const dialog = page.getByRole('dialog', { name: 'SoD Matrix source inspection', exact: true })
     const checks = dialog.getByRole('region', { name: 'Validation results' })
     await expect(checks).toContainText('Warning')
-    await expect(checks).toContainText('1 risks have a TYPE other than S')
+    await expect(checks).toContainText('1 risks have a RISK_TYPE other than S')
     await expect(checks).toContainText('2 mappings have no TTEXT')
     await expect(checks).toContainText('share a transaction code between their two activity sides')
     await expect(dialog.getByText(/validation warnings?/)).toBeVisible() // the preview's own warning list

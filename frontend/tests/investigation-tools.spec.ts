@@ -43,10 +43,15 @@ test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   root = mkdtempSync(path.join(tmpdir(), 'authlens-tools-'))
   const roles = path.join(root, 'catalogue.csv'),
+    tcodes = path.join(root, 'role-tcodes.csv'),
     users = path.join(root, 'users.csv')
   writeFileSync(
     roles,
-    'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nFI,ZC:SHARED:*,Shared viewer,ZS:SHARED,FB03\nMM,ZC:ONLY_A,Materials,ZS:A,ME23N\nMM,ZC:ONLY_A,Materials,ZS:A,FB03\nFI,ZC:EMPTY,,ZS:EMPTY,\n',
+    'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nFI,ZC:SHARED:*,Shared viewer,ZS:SHARED,Single shared,,ZS:SHARED\nMM,ZC:ONLY_A,Materials,ZS:A,Single A,,ZS:A\nFI,ZC:EMPTY,,ZS:EMPTY,,,ZS:EMPTY\n',
+  )
+  writeFileSync(
+    tcodes,
+    'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:SHARED,FB03,Display document\nZS:A,ME23N,Display PO\nZS:A,FB03,Display document\n',
   )
   writeFileSync(
     users,
@@ -56,6 +61,7 @@ test.beforeEach(async ({ request }) => {
     await (await request.get('/api/configuration', { headers })).json()
   ).settings
   settings.data_csv_path = roles
+  settings.role_tcode_csv_path = tcodes
   settings.user_csv_path = users
   expect(
     (

@@ -8,10 +8,15 @@ import { goTo, seedSources, type SeededSources, recordClipboard, copiedText } fr
  * their own intentional horizontal scrolling. */
 const MEDIUM = 'ZC:SYN:LONG_ROLE_IDENTIFIER_FOR_LAYOUT:ENP'
 const LONG = 'ZC:SYN:A_VERY_LONG_ROLE_IDENTIFIER_FOR_LAYOUT_STRESS_TESTING:ABCDEFGHIJKLMNOP:0123456789:QRSTUV'
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-MM,${MEDIUM},Medium identifier role,ZS:MED,MM - Medium,MIGO,Goods movement
-MM,${LONG},Long identifier role,ZS:LONG,MM - Long,ME21N,Create purchase order
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,,ZS:SH
+MM,${MEDIUM},Medium identifier role,ZS:MED,MM - Medium,,ZS:MED
+MM,${LONG},Long identifier role,ZS:LONG,MM - Long,,ZS:LONG
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
+ZS:MED,MIGO,Goods movement
+ZS:LONG,ME21N,Create purchase order
 `
 const users = `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO
 U1,ZC:MM:BUY:ENP,G1,20200101,99991231
@@ -67,7 +72,7 @@ const geometry = (page: Page, names: string[]) => page.evaluate((wanted) => [...
 
 test.describe('role codeblocks with synthetic names', () => {
   let seeded: SeededSources
-  test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, users }) })
+  test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes, users }) })
   test.afterEach(async () => { await seeded.cleanup() })
 
   for (const width of [375, 800, 1280]) {

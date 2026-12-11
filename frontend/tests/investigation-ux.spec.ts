@@ -8,9 +8,12 @@ test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-ui-'))
   const source = path.join(directory, 'roles.csv')
-  writeFileSync(source, 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,ME23N\nFI,ZC:FI:VIEW:*,Accounting,ZS:VIEW,FB03\n')
+  const tcodes = path.join(directory, 'role-tcodes.csv')
+  writeFileSync(source, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,Single Buy,,ZS:BUY\nFI,ZC:FI:VIEW:*,Accounting,ZS:VIEW,Single View,,ZS:VIEW\n')
+  writeFileSync(tcodes, 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:BUY,ME23N,Display PO\nZS:VIEW,FB03,Display doc\n')
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
   settings.data_csv_path = source
+  settings.role_tcode_csv_path = tcodes
   settings.user_csv_path = backendFixture('user-access.csv')
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
@@ -132,8 +135,8 @@ for (const theme of ['dark', 'light']) for (const width of [1280, 800]) {
       await rolePanel.getByRole('region', { name: title, exact: true }).scrollIntoViewIfNeeded()
       await shot(`source-role-${title.replace(/[^a-z]/gi, '-').toLowerCase()}`)
     }
-    await page.getByRole('combobox', { name: 'AGR_NAME (required)', exact: true }).scrollIntoViewIfNeeded()
-    await page.getByRole('combobox', { name: 'AGR_NAME (required)', exact: true }).click()
+    await page.getByRole('combobox', { name: 'ROLE_BASE (required)', exact: true }).scrollIntoViewIfNeeded()
+    await page.getByRole('combobox', { name: 'ROLE_BASE (required)', exact: true }).click()
     await shot('source-role-mapping')
     await page.keyboard.press('Escape')
     await page.getByRole('tab', { name: 'User Access', exact: true }).click()
@@ -220,7 +223,9 @@ for (const theme of ['dark', 'light']) test(`account evidence and keyboard compa
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
   settings.theme = theme
   settings.data_csv_path = path.join(directory, 'three-role-catalogue.csv')
-  writeFileSync(settings.data_csv_path, 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:SHARED,ME23N\nFI,ZC:FI:VIEW:*,Accounting,ZS:SHARED,FB03\nSD,ZC:SD:VIEW:*,Sales,ZS:SHARED,VA03\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,ME21N\n')
+  settings.role_tcode_csv_path = path.join(directory, 'three-role-tcodes.csv')
+  writeFileSync(settings.data_csv_path, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:SHARED,Single Shared,,ZS:SHARED\nFI,ZC:FI:VIEW:*,Accounting,ZS:SHARED,Single Shared,,ZS:SHARED\nSD,ZC:SD:VIEW:*,Sales,ZS:SHARED,Single Shared,,ZS:SHARED\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,Single Buy,,ZS:BUY\n')
+  writeFileSync(settings.role_tcode_csv_path, 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:SHARED,ME23N,Display PO\nZS:SHARED,FB03,Display doc\nZS:SHARED,VA03,Display sales\nZS:BUY,ME21N,Create PO\n')
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
   await page.goto('/#session=browser-test-session')
   const nav = page.getByRole('navigation', { name: 'Main navigation' })

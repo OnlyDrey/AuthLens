@@ -6,25 +6,31 @@ import { headers, postConfiguration, goTo } from './support'
 import { layoutMatrix } from './matrix'
 let directory: string
 const pattern = 'ZC:BC:DEMO:*'
-const catalogue = 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:MATERIAL,CA - Master Data - Materials Display & Reporting,MIGO,Goods movement\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:MATERIAL,CA - Master Data - Materials Display & Reporting,ME23N,Display purchase order\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:BATCH,CA - Master Data - Batch Display,MIGO,Goods movement\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:INFO,SD - Master Data - InfoRecord,VA03,Display sales order\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:UNKNOWN,ZZZ - Source description,ZZ_DEMO,Custom transaction\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:MISSING,,,\n' +
-  'BC,ZC:BC:SECOND:*,Second example,ZD:MATERIAL,MM - Purchasing - Display,ME23N,Display purchase order\n' +
-  'BC,ZC:BC:EXACT,,ZD:EMPTY,,,\n'
+const catalogue = 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n' +
+  'BC,ZC:BC:DEMO:*,Investigation example,ZD:MATERIAL,CA - Master Data - Materials Display & Reporting,,ZD:MATERIAL\n' +
+  'BC,ZC:BC:DEMO:*,Investigation example,ZD:BATCH,CA - Master Data - Batch Display,,ZD:BATCH\n' +
+  'BC,ZC:BC:DEMO:*,Investigation example,ZD:INFO,SD - Master Data - InfoRecord,,ZD:INFO\n' +
+  'BC,ZC:BC:DEMO:*,Investigation example,ZD:UNKNOWN,ZZZ - Source description,,ZD:UNKNOWN\n' +
+  'BC,ZC:BC:DEMO:*,Investigation example,ZD:MISSING,,,ZD:MISSING\n' +
+  'BC,ZC:BC:SECOND:*,Second example,ZD:MATERIAL,MM - Purchasing - Display,,ZD:MATERIAL\n' +
+  'BC,ZC:BC:EXACT,,ZD:EMPTY,,,ZD:EMPTY\n'
+const roleTcodes = 'EFFECTIVE_ROLE,TCODE,TTEXT\n' +
+  'ZD:MATERIAL,MIGO,Goods movement\n' +
+  'ZD:MATERIAL,ME23N,Display purchase order\n' +
+  'ZD:BATCH,MIGO,Goods movement\n' +
+  'ZD:INFO,VA03,Display sales order\n' +
+  'ZD:UNKNOWN,ZZ_DEMO,Custom transaction\n'
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-consolidated-'))
-  const roles = path.join(directory, 'roles.csv'), users = path.join(directory, 'users.csv')
+  const roles = path.join(directory, 'roles.csv'), tcodes = path.join(directory, 'role-tcodes.csv'), users = path.join(directory, 'users.csv')
   writeFileSync(roles, catalogue)
+  writeFileSync(tcodes, roleTcodes)
   writeFileSync(users, 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO,USER_LOCKED,USER_VALID_FROM,USER_VALID_TO\n' +
     ['ZC:BC:DEMO:ENP', 'ZC:BC:EXACT', 'ZC:BC:ABSENT', 'ZO:MM:M:PR_REL_ST_SH_N6:ALL', 'ZD:HIDDEN', 'ZZ:HIDDEN'].map(role => `DEMO_REVIEW,${role},DEMO_GROUP,20000101,99991231,X,20000101,99991231\n`).join('') +
     'DEMO_OPEN,ZC:BC:EXACT,DEMO_GROUP,20000101,99991231,0,20000101,99991231\nDEMO_UNKNOWN,ZC:BC:EXACT,DEMO_GROUP,20000101,99991231,,20000101,99991231\n')
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
-  settings.data_csv_path = roles; settings.user_csv_path = users
+  settings.data_csv_path = roles; settings.role_tcode_csv_path = tcodes; settings.user_csv_path = users
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async ({ request }) => { await request.post('/api/configuration/reset', { headers }); rmSync(directory, { recursive: true, force: true }) })

@@ -3,9 +3,12 @@ import { expectReviewerProfile, setReviewerName } from './reviewer-profile'
 import { goTo, headers, openFilters, pickMulti, seedSources, type SeededSources } from './support'
 import { cleanup, createPeriod, names, openSod, seedGovernance } from './sod-fixture'
 
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,,ZS:SH
+FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,,ZS:SH
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
 `
 const users = `USERNAME,FIRST_NAME,LAST_NAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO
 UA1,Ann,One,ZC:MM:BUY:ENP,G1,20200101,99991231
@@ -18,7 +21,7 @@ const overflow = (page: Page) => page.evaluate(() => document.documentElement.sc
 
 test.describe('access views', () => {
   let seeded: SeededSources
-  test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, users }) })
+  test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes, users }) })
   test.afterEach(async () => { await seeded.cleanup() })
 
   test('SAP user group is a multi-select: OR within the filter, removable chips and one Clear action in the sidebar', async ({ page }) => {
@@ -248,7 +251,7 @@ test.describe('SoD views', () => {
 })
 
 test('the filter sidebar header keeps Clear and Close compact and aligned', async ({ page, request }) => {
-  const seeded = await seedSources(request, { roles, users })
+  const seeded = await seedSources(request, { roles, role_tcodes, users })
   try {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/#session=browser-test-session'); await goTo(page, 'Role Lookup')

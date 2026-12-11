@@ -7,15 +7,16 @@ import { headers, expandFilterSection, goTo, postConfiguration } from './support
 // WP30 (DASH-001 to DASH-015): one dashboard with a global and a filtered mode. BUG-014: its filters use the shared FilterLayout (integrated
 // left sidebar on wide screens, the shared drawer on narrow ones) like User Access. Synthetic data only.
 let directory: string
-const roles = 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:A,Demo purchasing,ZS:A,MIGO\nFI,ZC:FI:B,Demo finance,ZS:B,ME21N\nSD,ZC:SD:C,Demo sales,ZS:C,VA03\n'
+const roles = 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:A,Demo purchasing,ZS:A,Child A,ZC:MM:A,ZS:A\nFI,ZC:FI:B,Demo finance,ZS:B,Child B,ZC:FI:B,ZS:B\nSD,ZC:SD:C,Demo sales,ZS:C,Child C,ZC:SD:C,ZS:C\n'
+const roleTcodes = 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:A,MIGO,Goods Movement\nZS:B,ME21N,Create PO\nZS:C,VA03,Display Sales\n'
 const users = 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\nDEMO_ONE,ZC:MM:A,G1,20200101,99991231\nDEMO_ONE,ZC:FI:B,G1,20200101,99991231\nDEMO_TWO,ZC:MM:A,G2,20200101,99991231\nDEMO_THREE,ZC:SD:C,G2,20200101,99991231\n'
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-dashboard-filters-'))
-  const rolePath = path.join(directory, 'roles.csv'), userPath = path.join(directory, 'users.csv')
-  writeFileSync(rolePath, roles); writeFileSync(userPath, users)
+  const rolePath = path.join(directory, 'roles.csv'), tcodePath = path.join(directory, 'role_tcodes.csv'), userPath = path.join(directory, 'users.csv')
+  writeFileSync(rolePath, roles); writeFileSync(tcodePath, roleTcodes); writeFileSync(userPath, users)
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
-  settings.data_csv_path = rolePath; settings.user_csv_path = userPath
+  settings.data_csv_path = rolePath; settings.role_tcode_csv_path = tcodePath; settings.user_csv_path = userPath
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async ({ request }) => {
@@ -91,9 +92,10 @@ for (const scheme of ['light', 'dark'] as const) test(`desktop: the left sidebar
   await page.getByRole('button', { name: /^SAP users/ }).click()
   await expect(page.getByRole('link', { name: 'DEMO_TWO', exact: true })).toBeVisible()      // drill-down carries the population
   await expect(page.getByRole('link', { name: 'DEMO_THREE', exact: true })).toHaveCount(0)
-  await goTo(page, 'Dashboard')                                                              // BUG-08: main navigation opens the page fresh
+  await goTo(page, 'Dashboard')                                                              // BUG-08 / RC-BUG-15: main navigation opens Dashboard fresh with filters closed by default
   await expect(usersValue(page)).toHaveText('3')
-  await expect(sidebar(page)).toBeVisible()                                                  // the dashboard remembers its own open/closed choice
+  await expect(sidebar(page)).toBeHidden()
+  await toggle(page).click(); await expect(sidebar(page)).toBeVisible()
   await choose(sidebar(page), page, 'SAP user group', /^G2 \(2\)$/)
   await expect(usersValue(page)).toHaveText('2')
   await page.getByRole('button', { name: 'Reset filters', exact: true }).click()             // toolbar Reset

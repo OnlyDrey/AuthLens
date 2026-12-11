@@ -20,11 +20,12 @@ async function openUser(page:Page){await goTo(page,'Users');await page.getByRole
 async function review(page:Page){await goTo(page,'Users');await mode(page,'Account Review');const row=page.getByRole('row').filter({has:page.getByRole('link',{name:userA,exact:true})});await row.getByRole('button',{name:'Needs review',exact:true}).click();return page.getByRole('dialog',{name:`Review account · ${userA}`,exact:true})}
 test.beforeEach(async({request})=>{
  await request.post('/api/configuration/reset',{headers});root=mkdtempSync(path.join(tmpdir(),'authlens-round2-'));const suffix=randomUUID().slice(0,8).toUpperCase();userA=`SYN_A_${suffix}`;userB=`SYN_B_${suffix}`
- roles=path.join(root,'roles.csv');users=path.join(root,'users.csv');const directory=path.join(root,'directory.csv')
- writeFileSync(roles,'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nBC,ZC:SYN:A,Synthetic Alpha,ZS:SYN:A,MIGO\nBC,ZC:SYN:A,Synthetic Alpha,ZS:SYN:A,ME23N\nMM,ZC:SYN:B,Synthetic Beta,ZS:SYN:B,MIGO\n')
+ roles=path.join(root,'roles.csv');const tcodes=path.join(root,'role-tcodes.csv');users=path.join(root,'users.csv');const directory=path.join(root,'directory.csv')
+ writeFileSync(roles,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nBC,ZC:SYN:A,Synthetic Alpha,ZS:SYN:A,Single A,,ZS:SYN:A\nMM,ZC:SYN:B,Synthetic Beta,ZS:SYN:B,Single B,,ZS:SYN:B\n')
+ writeFileSync(tcodes,'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:SYN:A,MIGO,Goods movement\nZS:SYN:A,ME23N,Display PO\nZS:SYN:B,MIGO,Goods movement\n')
  writeFileSync(users,'USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,USER_LOCKED,ROLE_VALID_FROM,ROLE_VALID_TO\n'+[['ZC:SYN:A','20000101','99991231'],['ZC:SYN:B','20000101','99991231'],['ZC:SYN:B','20010101','20020101'],['ZC:SYN:UNKNOWN','20000101','99991231']].map(([role,start,end])=>`${userA},${role},SYN_GROUP,Ålpha,Synthetic,alpha@example.test,20000101,99991231,0,${start},${end}\n`).join('')+`${userB},ZC:SYN:B,SYN_GROUP,Beta,Synthetic,beta@example.test,20000101,99991231,0,20000101,99991231\n`)
  writeFileSync(directory,columns+'\n;Synthetic Alpha;ad_synthetic;;alpha@example.test;Synthetic department;Analyst;False;CN=Synthetic,DC=example,DC=test;;;;;;;Missing\n')
- const config=await settings(request);config.data_csv_path=roles;config.user_csv_path=users;config.features.employee_directory=true
+ const config=await settings(request);config.data_csv_path=roles;config.role_tcode_csv_path=tcodes;config.user_csv_path=users;config.features.employee_directory=true
  expect((await postConfiguration(request, config)).ok()).toBeTruthy()
  const revision=(await settings(request)).revision,preview=await request.post('/api/employees/preview',{headers,data:{path:directory,revision}});expect(preview.ok()).toBeTruthy()
  expect((await request.post('/api/employees/import',{headers,data:{path:directory,revision,digest:(await preview.json()).digest}})).ok()).toBeTruthy()

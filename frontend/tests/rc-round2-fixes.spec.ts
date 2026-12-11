@@ -51,18 +51,31 @@ async function seedRound2Dataset(request: APIRequestContext): Promise<{ dir: str
   const dir = mkdtempSync(path.join(tmpdir(), 'authlens-rc-round2-'))
   const today = new Date()
   const rolesFile = path.join(dir, 'roles.csv')
+  const tcodesFile = path.join(dir, 'role-tcodes.csv')
   const usersFile = path.join(dir, 'users.csv')
 
   writeFileSync(
     rolesFile,
     [
-      'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE',
-      'FI,ZC:FI:BIZ_1,Finance Business One,ZS:1,FB01',
-      'FI,ZC:FI:BIZ_2,Finance Business Two,ZS:2,FB03',
-      'MM,ZO:MM:M:PR_REL_ST_G1_N1:ALL,PR Release G1,ZS:3,ME54N',
-      'MM,ZO:MM:M:PO_REL_ST_G2_N2:ALL,PO Release G2,ZS:4,ME29N',
-      'BASIS,ZT:CUSTOM:OTHER_1,Custom Other One,ZS:5,SU53',
-      'BASIS,ZT:CUSTOM:OTHER_2,Custom Other Two,ZS:6,SM37',
+      'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE',
+      'FI,ZC:FI:BIZ_1,Finance Business One,ZS:1,Single 1,,ZS:1',
+      'FI,ZC:FI:BIZ_2,Finance Business Two,ZS:2,Single 2,,ZS:2',
+      'MM,ZO:MM:M:PR_REL_ST_G1_N1:ALL,PR Release G1,ZS:3,Single 3,,ZS:3',
+      'MM,ZO:MM:M:PO_REL_ST_G2_N2:ALL,PO Release G2,ZS:4,Single 4,,ZS:4',
+      'BASIS,ZT:CUSTOM:OTHER_1,Custom Other One,ZS:5,Single 5,,ZS:5',
+      'BASIS,ZT:CUSTOM:OTHER_2,Custom Other Two,ZS:6,Single 6,,ZS:6',
+    ].join('\n'),
+  )
+  writeFileSync(
+    tcodesFile,
+    [
+      'EFFECTIVE_ROLE,TCODE,TTEXT',
+      'ZS:1,FB01,Post document',
+      'ZS:2,FB03,Display document',
+      'ZS:3,ME54N,Release PR',
+      'ZS:4,ME29N,Release PO',
+      'ZS:5,SU53,Display auth check',
+      'ZS:6,SM37,Background jobs',
     ].join('\n'),
   )
 
@@ -88,6 +101,7 @@ async function seedRound2Dataset(request: APIRequestContext): Promise<{ dir: str
 
   const current = (await (await request.get('/api/configuration', { headers })).json()).settings
   current.data_csv_path = rolesFile
+  current.role_tcode_csv_path = tcodesFile
   current.user_csv_path = usersFile
   current.features = { ...(current.features ?? {}), user_role_mapping: true }
   const saved = await postConfiguration(request, current)

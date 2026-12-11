@@ -8,7 +8,7 @@ import { openSettings, selectSettingsSection } from './support'
 // Synthetic SoD reference workbooks (tests/fixtures/sod-reference): Risks and Activities sheets with exact IDs, generated once and versioned.
 const fixture = (name: string) => readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'sod-reference', name))
 
-const HEAD = 'RISK,CRITICITY,TYPE,TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT'
+const HEAD = 'RISK,CRITICITY,RISK_TYPE,RISK_TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT'
 const rowsFor = (extra: (risk: string, activity: string) => string[] = () => []) => {
   const lines: string[] = []
   for (const [risk, a, b, first, second] of [['R1', 'A', 'B', 'X1', 'X2'], ['R2', 'A', 'C', 'X1', 'X3']]) for (const [slot, activity, code] of [['ACTVT1', a, first], ['ACTVT2', b, second]]) lines.push([risk, 'H', 'S', `Synthetic ${risk}`, a, b, slot, activity, code, 'Synthetic', ...extra(risk, activity)].join(','))

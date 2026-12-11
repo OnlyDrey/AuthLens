@@ -162,15 +162,15 @@ test('automatic selection and optional mapping preview preserve manual overrides
   const dir = mkdtempSync(path.join(tmpdir(), 'authlens-auto-columns-'))
   const first = path.join(dir, 'first.csv'),
     second = path.join(dir, 'second.csv')
-  writeFileSync(first, 'AGR_NAME,Role,TCODE\nDEMO_AUTO,DEMO_MANUAL,DEMO_T\n')
-  writeFileSync(second, 'Alternate,TCODE\nDEMO_OTHER,DEMO_T\n')
+  writeFileSync(first, 'ROLE_BASE,Role,ROLE_TEXT\nDEMO_AUTO,DEMO_MANUAL,Demo role\n')
+  writeFileSync(second, 'Alternate,ROLE_TEXT\nDEMO_OTHER,Demo other\n')
   try {
     await page.goto('/#session=browser-test-session')
     await activateCSV(page,'roles',first)
     await page.getByText('Advanced import format and column mapping',{exact:true}).click()
     await expect(page.locator('.preview-metrics > div').filter({has:page.getByText('Catalogue roles',{exact:true})}).locator('dd')).toHaveText('1')
     expect((await (await request.get('/health')).json()).cached_roles).toBe(1)
-    const role = page.getByLabel('AGR_NAME (required)', { exact: true })
+    const role = page.getByLabel('ROLE_BASE (required)', { exact: true })
     await role.click()
     await page.getByRole('option', { name: 'Role', exact: true }).click()
     await page
@@ -212,7 +212,7 @@ test('automatic selection and optional mapping preview preserve manual overrides
     expect(
       saved.settings.import_profiles.find(
         (p: { id: string }) => p.id === saved.settings.active_import
-      ).mapping.AGR_NAME
+      ).mapping.ROLE_BASE
     ).toBe('Role')
     // Clearing a path during inspection must not leave Apply disabled indefinitely.
     await page

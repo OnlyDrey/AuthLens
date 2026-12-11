@@ -6,20 +6,25 @@ import { headers, goTo, openFilters, closeFilters, postConfiguration } from './s
 import { layoutMatrix } from './matrix'
 let directory: string
 const roles =
-  'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:A,Demo purchasing,ZS:A,MIGO\nFI,ZC:FI:B,Demo finance,ZS:B,ME21N\nSD,ZC:SD:C,Demo sales,ZS:C,VA03\n'
+  'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:A,Demo purchasing,ZS:A,Single A,,ZS:A\nFI,ZC:FI:B,Demo finance,ZS:B,Single B,,ZS:B\nSD,ZC:SD:C,Demo sales,ZS:C,Single C,,ZS:C\n'
+const roleTcodes =
+  'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:A,MIGO,Goods movement\nZS:B,ME21N,Create PO\nZS:C,VA03,Display sales\n'
 const users =
   'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\nDEMO_ONE,ZC:MM:A,G1,20200101,99991231\nDEMO_ONE,ZC:FI:B,G1,20200101,99991231\nDEMO_TWO,ZC:MM:A,G2,20200101,99991231\nDEMO_THREE,ZC:SD:C,G2,20200101,99991231\n'
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-dashboard-'))
   const rolePath = path.join(directory, 'roles.csv'),
+    tcodePath = path.join(directory, 'role-tcodes.csv'),
     userPath = path.join(directory, 'users.csv')
   writeFileSync(rolePath, roles)
+  writeFileSync(tcodePath, roleTcodes)
   writeFileSync(userPath, users)
   const settings = (
     await (await request.get('/api/configuration', { headers })).json()
   ).settings
   settings.data_csv_path = rolePath
+  settings.role_tcode_csv_path = tcodePath
   settings.user_csv_path = userPath
   expect(
     (

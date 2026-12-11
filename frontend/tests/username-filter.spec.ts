@@ -2,10 +2,15 @@ import { expect, test, type Page } from '@playwright/test'
 import { goTo, openFilters, seedSources, type SeededSources } from './support'
 
 const NAMES = ['CROYNESTAD', 'RFORLAND', 'KEGELAND', 'MASLAND', 'VTVEITEN', 'EGLENDRANGE', 'IHELLE', 'ABERGMANN', 'RLUNDE', 'OARNTSEN', 'TSKIFJELD', 'KJØRGENSEN', 'RBRINGSVAERD', 'JHALSTVEDT', 'EKAALSTAD', 'TOYE', 'TSTIGE', 'AKOCH', 'GHARALDSEN', 'IOVREBO', 'SFROYSTAD', 'JLOVIK', 'KSULEN', 'IRISVOLL']
-const roles = 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:A,Role A,ZS:A,MIGO\n'
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:A,Role A,ZS:A,,,ZS:A
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:A,MIGO,
+`
 const users = 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\n' + NAMES.map(n => `${n},ZC:MM:A,G1,20200101,99991231`).join('\n') + '\n'
 let sources: SeededSources
-test.beforeEach(async ({ request }) => { sources = await seedSources(request, { roles, users }) })
+test.beforeEach(async ({ request }) => { sources = await seedSources(request, { roles, role_tcodes, users }) })
 test.afterEach(async () => { await sources.cleanup() })
 
 async function open(page: Page) {

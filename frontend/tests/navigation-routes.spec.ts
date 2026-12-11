@@ -2,14 +2,17 @@ import { test, expect } from '@playwright/test'
 import { goTo, mainNavigation, seedSources, type SeededSources } from './support'
 
 /** NAV-1 to NAV-3: canonical routes, legacy redirects with their query, default landing pages and the Users and Reviews structure. */
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,,ZS:SH
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
 `
 const users = `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO
 SYN_ROUTE,ZC:MM:BUY:ENP,G1,20200101,99991231
 `
 let seeded: SeededSources
-test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, users }) })
+test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes, users }) })
 test.afterEach(async () => { await seeded.cleanup() })
 
 const pageTitle = (page: import('@playwright/test').Page, name: string) => page.getByRole('heading', { name, exact: true }).first()

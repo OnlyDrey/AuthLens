@@ -6,10 +6,11 @@ import { headers, postConfiguration, selectSettingsSection, goTo } from './suppo
 let root:string
 test.beforeEach(async({request})=>{
  await request.post('/api/configuration/reset',{headers});root=mkdtempSync(path.join(tmpdir(),'authlens-search-ui-'))
- const roles=path.join(root,'roles.csv'),users=path.join(root,'users.csv')
- writeFileSync(roles,'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:SYN:BUY,Purchasing,ZS:SYN:BUY,ME23N\nMM,ZC:SYN:BUY,Purchasing,ZS:SYN:BUY,MIGO\nFI,ZC:SYN:FI,Finance,ZS:SYN:FI,FB03\n')
+ const roles=path.join(root,'roles.csv'),tcodes=path.join(root,'role-tcodes.csv'),users=path.join(root,'users.csv')
+ writeFileSync(roles,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:SYN:BUY,Purchasing,ZS:SYN:BUY,Single Buy,,ZS:SYN:BUY\nFI,ZC:SYN:FI,Finance,ZS:SYN:FI,Single FI,,ZS:SYN:FI\n')
+ writeFileSync(tcodes,'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:SYN:BUY,ME23N,Display PO\nZS:SYN:BUY,MIGO,Goods movement\nZS:SYN:FI,FB03,Display doc\n')
  writeFileSync(users,'USERNAME,ROLE_NAME,EMAIL,ROLE_VALID_FROM,ROLE_VALID_TO\nSYN_BUY,ZC:SYN:BUY,synthetic@example.test,20000101,99991231\nSYN_FI,ZC:SYN:FI,other@example.test,20000101,99991231\n')
- const settings=(await(await request.get('/api/configuration',{headers})).json()).settings;settings.data_csv_path=roles;settings.user_csv_path=users
+ const settings=(await(await request.get('/api/configuration',{headers})).json()).settings;settings.data_csv_path=roles;settings.role_tcode_csv_path=tcodes;settings.user_csv_path=users
  expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async({request})=>{await request.post('/api/configuration/reset',{headers});rmSync(root,{recursive:true,force:true})})

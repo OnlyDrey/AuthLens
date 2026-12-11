@@ -3,9 +3,14 @@ import { goTo, headers, openSettings, seedSources, postConfiguration } from './s
 
 const english = 'MM - A deliberately long composite role description that must stay on one line inside the role card and end in an ellipsis instead of wrapping or pushing the action buttons away from the edge of the card'
 const french = "MM - Gestion des achats : description volontairement très longue d'un rôle composite, avec des accents (é, è, ê, à, ç, œ) et des caractères spéciaux — elle doit rester sur une seule ligne et se terminer par des points de suspension"
-const roles = 'AGR_NAME,TEXT,CHILD_AGR,TCODE\n' + [['ZC:R8:LONG', english, 'ZS:R8:LONG', 'ME21N'], ['ZC:R8:FR', `"${french}"`, 'ZS:R8:FR', 'ME23N'], ['ZC:R8:SHORT', 'MM - Short description', 'ZS:R8:SHORT', 'ME22N']].map((row) => row.join(',')).join('\n') + '\n'
+const roles = 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n' + [
+  ['MM', 'ZC:R8:LONG', english, 'ZS:R8:LONG', 'Single long', '', 'ZS:R8:LONG'],
+  ['MM', 'ZC:R8:FR', `"${french}"`, 'ZS:R8:FR', 'Single fr', '', 'ZS:R8:FR'],
+  ['MM', 'ZC:R8:SHORT', 'MM - Short description', 'ZS:R8:SHORT', 'Single short', '', 'ZS:R8:SHORT'],
+].map((row) => row.join(',')).join('\n') + '\n'
+const role_tcodes = 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:R8:LONG,ME21N,Create PO\nZS:R8:FR,ME23N,Display PO\nZS:R8:SHORT,ME22N,Change PO\n'
 let cleanup: () => Promise<void> = async () => undefined
-test.beforeEach(async ({ request }) => { cleanup = (await seedSources(request, { roles })).cleanup })
+test.beforeEach(async ({ request }) => { cleanup = (await seedSources(request, { roles, role_tcodes })).cleanup })
 test.afterEach(async () => { await cleanup() })
 test.setTimeout(120_000)
 

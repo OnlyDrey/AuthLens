@@ -8,11 +8,12 @@ const areas=['MM','FI','SD','BC','PP','QM','PM']
 test.beforeEach(async({request})=>{
  await request.post('/api/configuration/reset',{headers})
  directory=mkdtempSync(path.join(tmpdir(),'authlens-consistency-'))
- const roles=path.join(directory,'roles.csv'),users=path.join(directory,'users.csv')
- writeFileSync(roles,'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE\n'+areas.map((area,index)=>`${area},ZC:SYN:${area},Synthetic ${area},ZS:SYN:${area},Synthetic component ${area},SYN${index}\n`).join(''))
+ const roles=path.join(directory,'roles.csv'),tcodes=path.join(directory,'role-tcodes.csv'),users=path.join(directory,'users.csv')
+ writeFileSync(roles,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n'+areas.map((area)=>`${area},ZC:SYN:${area},Synthetic ${area},ZS:SYN:${area},Synthetic component ${area},,ZS:SYN:${area}\n`).join(''))
+ writeFileSync(tcodes,'EFFECTIVE_ROLE,TCODE,TTEXT\n'+areas.map((area,index)=>`ZS:SYN:${area},SYN${index},Synthetic tcode ${index}\n`).join(''))
  writeFileSync(users,'USERNAME,ROLE_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,ROLE_VALID_FROM,ROLE_VALID_TO,USER_LOCKED\nSYN_VIEW,ZC:SYN:MM,synthetic@example.test,20000101,99991231,20000101,99991231,0\n')
  const settings=(await(await request.get('/api/configuration',{headers})).json()).settings
- settings.data_csv_path=roles;settings.user_csv_path=users
+ settings.data_csv_path=roles;settings.role_tcode_csv_path=tcodes;settings.user_csv_path=users
  expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async({request})=>{await request.post('/api/configuration/reset',{headers});rmSync(directory,{recursive:true,force:true})})

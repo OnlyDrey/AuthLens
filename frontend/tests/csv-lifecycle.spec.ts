@@ -52,7 +52,7 @@ test.beforeEach(async ({ request }) => {
   writeFileSync(sod, sodMatrix) // reset preserves lifecycle history; establish the optional source explicitly
   writeFileSync(
     roles,
-    'FUNCTION_KEY,AGR_NAME,TEXT,TCODE\nMM,ZC:DEMO,Example role,MIGO\n',
+    'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:DEMO,Example role,ZS:DEMO,Demo child,ZC:DEMO,ZS:DEMO\n',
   )
   writeFileSync(
     users,
@@ -188,7 +188,7 @@ test('unchanged and skipped sources are neutral, while partial errors preserve s
     banner.getByRole('button', { name: 'View Changes' }),
   ).toHaveCount(0)
   writeFileSync(directory, directoryCsv(1)) // static source must remain at 31.
-  writeFileSync(roles, 'AGR_NAME,TEXT,TCODE\nZC:DEMO,Changed role,ME21N\n')
+  writeFileSync(roles, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:DEMO,Changed role,ZS:DEMO,Demo child,ZC:DEMO,ZS:DEMO\n')
   rmSync(users)
   await refresh(page)
   banner = page.getByLabel('Refresh result', { exact: true })

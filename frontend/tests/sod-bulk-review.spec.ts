@@ -9,8 +9,9 @@ import { recordClipboard, copiedText, goTo } from './support'
 
 /** Suffix CDK, EMS, ES2, ENO, ESH and ENP are all catalogue roles of the same two families, so a pattern-level filter would mix them. */
 const SUFFIXES = ['CDK', 'EMS', 'ES2', 'ENO', 'ESH', 'ENP']
-const catalogue = 'AGR_NAME,TEXT,CHILD_AGR,TCODE\n' + SUFFIXES.flatMap((suffix) => [[`ZC:MM:BUY:${suffix}`, 'X1'], [`ZC:MM:SEL:${suffix}`, 'X2']]).map(([role, code]) => `${role},Synthetic ${role},ZS:${role},${code}`).join('\n') + '\n'
-const header = 'RISK,CRITICITY,TYPE,TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT\n'
+const catalogue = 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n' + SUFFIXES.flatMap((suffix) => [`ZC:MM:BUY:${suffix}`, `ZC:MM:SEL:${suffix}`]).map((role) => `MM,${role},Synthetic ${role},ZS:${role},Synthetic child ${role},${role},ZS:${role}`).join('\n') + '\n'
+const roleTcodes = 'EFFECTIVE_ROLE,TCODE,TTEXT\n' + SUFFIXES.flatMap((suffix) => [[`ZS:ZC:MM:BUY:${suffix}`, 'X1'], [`ZS:ZC:MM:SEL:${suffix}`, 'X2']]).map(([eff, code]) => `${eff},${code},Synthetic ${code}`).join('\n') + '\n'
+const header = 'RISK,CRITICITY,RISK_TYPE,RISK_TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT\n'
 const matrix = header + 'R1,H,S,Synthetic R1,A,B,ACTVT1,A,X1,Synthetic\nR1,H,S,Synthetic R1,A,B,ACTVT2,B,X2,Synthetic\n'
 
 let directory: string, tag = 0, user: Record<string, string> = {}, files: string[] = []
@@ -28,7 +29,7 @@ test.beforeEach(async ({ request }) => {
   user = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map((key) => [key, `BULK_${key.toUpperCase()}${unique}`]))
   directory = mkdtempSync(path.join(tmpdir(), 'sod-bulk-ui-'))
   files = []
-  for (const [source, content] of Object.entries({ roles: catalogue, users: 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\n' + assignments() + '\n', sod: matrix })) {
+  for (const [source, content] of Object.entries({ roles: catalogue, role_tcodes: roleTcodes, users: 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\n' + assignments() + '\n', sod: matrix })) {
     const file = path.join(directory, `${source}.csv`)
     writeFileSync(file, content)
     files.push(file)

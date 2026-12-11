@@ -2,12 +2,16 @@ import { test, expect } from '@playwright/test'
 import { seedGovernance } from './sod-fixture'
 import { headers, openSettings, seedSources, type SeededSources, postConfiguration, goTo } from './support'
 
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-FI,ZC:FI:VIEW:ENP,Finance view,ZS:EX2,FI - Exclusive two,FB03,Display document
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,,ZS:SH
+FI,ZC:FI:VIEW:ENP,Finance view,ZS:EX2,FI - Exclusive two,,ZS:EX2
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
+ZS:EX2,FB03,Display document
 `
 let seeded: SeededSources
-test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles }) })
+test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes }) })
 test.afterEach(async () => { await seeded.cleanup() })
 
 test('role card actions: Compare (Scale) left of Add to access package (Plus), no cart icon', async ({ page }) => {

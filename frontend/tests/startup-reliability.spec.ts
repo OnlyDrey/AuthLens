@@ -1,9 +1,12 @@
 import { test, expect, type Page } from '@playwright/test'
 import { goTo, seedSources, type SeededSources } from './support'
 
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,,ZS:SH
+FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,,ZS:SH
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
 `
 const users = `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO
 U1,ZC:MM:BUY:ENP,G1,20200101,99991231
@@ -36,7 +39,7 @@ const model = async (page: Page, server: Server) => {
 const rolesRow = (page: Page) => page.getByRole('region', { name: 'Dashboard', exact: true }).locator('[data-metric="roles"]')
 
 test('a load that finishes with the same revision still refreshes views read while it ran', async ({ page, request }) => {
-  seeded = await seedSources(request, { roles, users })
+  seeded = await seedSources(request, { roles, role_tcodes, users })
   const server: Server = { loading: true, instance: 'A', emptyDashboard: true }
   await model(page, server)
   await page.setViewportSize({ width: 1280, height: 900 })
@@ -49,7 +52,7 @@ test('a load that finishes with the same revision still refreshes views read whi
 })
 
 test('a long-lived tab re-reads dataset views after the backend process restarts', async ({ page, request }) => {
-  seeded = await seedSources(request, { roles, users })
+  seeded = await seedSources(request, { roles, role_tcodes, users })
   const server: Server = { loading: false, instance: 'A', emptyDashboard: false }
   await model(page, server)
   await page.setViewportSize({ width: 1280, height: 900 })
@@ -60,7 +63,7 @@ test('a long-lived tab re-reads dataset views after the backend process restarts
 })
 
 test('Settings source status and the Dashboard agree after startup, and a genuinely missing source is reported as such', async ({ page, request }) => {
-  seeded = await seedSources(request, { roles }) // no User Access file: genuinely missing
+  seeded = await seedSources(request, { roles, role_tcodes }) // no User Access file: genuinely missing
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/#session=browser-test-session')
   const dashboard = page.getByRole('region', { name: 'Dashboard', exact: true })
@@ -75,7 +78,7 @@ test('Settings source status and the Dashboard agree after startup, and a genuin
 })
 
 test('refresh after startup keeps working and views stay ready', async ({ page, request }) => {
-  seeded = await seedSources(request, { roles, users })
+  seeded = await seedSources(request, { roles, role_tcodes, users })
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/#session=browser-test-session')
   await expect(rolesRow(page)).toContainText('2')

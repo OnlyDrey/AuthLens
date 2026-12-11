@@ -12,7 +12,9 @@ test.beforeEach(async ({ request }) => {
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-data-aware-'))
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
   settings.data_csv_path = path.join(directory, 'catalogue.csv')
-  writeFileSync(settings.data_csv_path, 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,ME23N\n')
+  settings.role_tcode_csv_path = path.join(directory, 'role-tcodes.csv')
+  writeFileSync(settings.data_csv_path, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,Single Buy,,ZS:BUY\n')
+  writeFileSync(settings.role_tcode_csv_path, 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:BUY,ME23N,Display PO\n')
   userSource = backendFixture('user-access.csv')
   settings.user_csv_path = userSource
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()

@@ -100,10 +100,13 @@ for (const theme of ['light', 'dark'] as const) {
 test('filter availability is keyboard accessible, persists and preserves explicit color and role data', { tag: '@a11y' }, async ({ page, request }) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'authlens-ui-filter-'))
   const file = path.join(directory, 'role-catalogue.csv')
-  writeFileSync(file, 'FUNCTION_KEY,AGR_NAME,TCODE\nFI,Z_UI_FINANCE,FB03\nMM,Z_UI_BUYER,ME23N\nLOCAL_FIN,Z_UI_LOCAL,FB03\n')
+  const tcodeFile = path.join(directory, 'role-tcodes.csv')
+  writeFileSync(file, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nFI,Z_UI_FINANCE,Finance role,,, ,Z_UI_FINANCE\nMM,Z_UI_BUYER,Buyer role,,, ,Z_UI_BUYER\nLOCAL_FIN,Z_UI_LOCAL,Local role,,, ,Z_UI_LOCAL\n'.replace(/, ,/g, ',,'))
+  writeFileSync(tcodeFile, 'EFFECTIVE_ROLE,TCODE,TTEXT\nZ_UI_FINANCE,FB03,Display doc\nZ_UI_BUYER,ME23N,Display PO\nZ_UI_LOCAL,FB03,Display doc\n')
   try {
     const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
     settings.data_csv_path = file
+    settings.role_tcode_csv_path = tcodeFile
     settings.module_overrides.FI = { color: '#123456', enabled: true }
     expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
     const before = await (await request.get('/api/roles', { headers })).json()

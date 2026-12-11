@@ -12,17 +12,27 @@ const RELEASE_ROLE = 'ZO:MM:M:PR_REL_ST_E2_N1:ALL'
 const OTHER_ROLE = 'Z_OTHER_SUPPORT_UTILITY_ROLE'
 
 const ROLES_CSV = [
-  'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE',
-  `FI,${LONG_ROLE_ENK},FI - Accounts Payable Invoice Processing Clerk ENK,ZS:FI:AP1,FB60`,
-  `FI,${LONG_ROLE_ENP},FI - Accounts Payable Invoice Backup Specialist ENP,ZS:FI:AP2,FB60`,
-  `FI,${LONG_ROLE_ENS},FI - Automatic Payment Run Execution Controller ENS,ZS:FI:PAY,F110`,
-  `MM,${RELEASE_ROLE},MM - Purchase Requisition Release Strategy E2 N1,ZS:MM:REL,ME54N`,
-  `BC,${OTHER_ROLE},BC - Basis Support Utility Role,ZS:BC:SUP,SU53`,
+  'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE',
+  `FI,${LONG_ROLE_ENK},FI - Accounts Payable Invoice Processing Clerk ENK,ZS:FI:AP1,AP1,${LONG_ROLE_ENK},ZS:FI:AP1`,
+  `FI,${LONG_ROLE_ENP},FI - Accounts Payable Invoice Backup Specialist ENP,ZS:FI:AP2,AP2,${LONG_ROLE_ENP},ZS:FI:AP2`,
+  `FI,${LONG_ROLE_ENS},FI - Automatic Payment Run Execution Controller ENS,ZS:FI:PAY,PAY,${LONG_ROLE_ENS},ZS:FI:PAY`,
+  `MM,${RELEASE_ROLE},MM - Purchase Requisition Release Strategy E2 N1,ZS:MM:REL,REL,${RELEASE_ROLE},ZS:MM:REL`,
+  `BC,${OTHER_ROLE},BC - Basis Support Utility Role,ZS:BC:SUP,SUP,${OTHER_ROLE},ZS:BC:SUP`,
   // Add 105 extra FI roles so Role Lookup spans multiple pages (>100) for R5-10 verification
   ...Array.from({ length: 105 }, (_, i) => {
     const idx = String(i + 1).padStart(3, '0')
-    return `FI,ZC:FI:BULK_CATALOGUE_ROLE_${idx}:ENK,FI - Bulk Catalogue Role ${idx},ZS:FI:B${idx},FB03`
+    return `FI,ZC:FI:BULK_CATALOGUE_ROLE_${idx}:ENK,FI - Bulk Catalogue Role ${idx},ZS:FI:B${idx},Bulk ${idx},ZC:FI:BULK_CATALOGUE_ROLE_${idx}:ENK,ZS:FI:B${idx}`
   }),
+].join('\n') + '\n'
+
+const ROLE_TCODES_CSV = [
+  'EFFECTIVE_ROLE,TCODE,TTEXT',
+  'ZS:FI:AP1,FB60,Enter Vendor Invoice',
+  'ZS:FI:AP2,FB60,Enter Vendor Invoice',
+  'ZS:FI:PAY,F110,Parameters for Automatic Payment',
+  'ZS:MM:REL,ME54N,Release Purchase Requisition',
+  'ZS:BC:SUP,SU53,Evaluate Authorization Check',
+  ...Array.from({ length: 105 }, (_, i) => `ZS:FI:B${String(i + 1).padStart(3, '0')},FB03,Display Document`),
 ].join('\n') + '\n'
 
 const USERS_CSV = [
@@ -37,7 +47,7 @@ const USERS_CSV = [
 ].join('\n') + '\n'
 
 const SOD_CSV = [
-  'RISK;CRITICITY;TYPE;TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT',
+  'RISK;CRITICITY;RISK_TYPE;RISK_TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT',
   'R_AP_PAY;High;S;Enter Vendor Invoice and Execute Automatic Payment Run;ACT_AP_INV;ACT_PAY_RUN;ACTVT1;ACT_AP_INV;FB60;Enter Vendor Invoice',
   'R_AP_PAY;High;S;Enter Vendor Invoice and Execute Automatic Payment Run;ACT_AP_INV;ACT_PAY_RUN;ACTVT2;ACT_PAY_RUN;F110;Parameters for Automatic Payment',
 ].join('\n') + '\n'
@@ -59,7 +69,7 @@ async function setTheme(page: Page, theme: 'light' | 'dark') {
 }
 
 async function seedFullSod(request: APIRequestContext): Promise<SeededSources> {
-  const seeded = await seedSources(request, { roles: ROLES_CSV, users: USERS_CSV })
+  const seeded = await seedSources(request, { roles: ROLES_CSV, role_tcodes: ROLE_TCODES_CSV, users: USERS_CSV })
   const sodFile = path.join(seeded.directory, 'sod.csv')
   writeFileSync(sodFile, SOD_CSV)
   const current = (await (await request.get('/api/configuration', { headers })).json()).settings

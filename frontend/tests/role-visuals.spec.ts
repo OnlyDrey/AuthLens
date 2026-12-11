@@ -59,10 +59,15 @@ for (const theme of ['dark', 'light'] as const) {
   }, testInfo) => {
     const directory = mkdtempSync(path.join(tmpdir(), 'authlens-identifiers-'))
     const file = path.join(directory, 'role-catalogue.csv')
+    const tcodeFile = path.join(directory, 'role-tcodes.csv')
     const identifier = 'DEMO_' + 'LONG_IDENTIFIER_'.repeat(24)
     writeFileSync(
       file,
-      `AGR_NAME;TEXT;CHILD_AGR;CHILD_AGR_TEXT;TCODE\n${identifier};Synthetic long role;DEMO_CHILD;Synthetic child;DEMO_TRANSACTION\n`
+      `FUNCTION_KEY;ROLE_BASE;ROLE_TEXT;CHILD_BASE;CHILD_TEXT;PARENT_ROLE;EFFECTIVE_ROLE\nMM;${identifier};Synthetic long role;DEMO_CHILD;Synthetic child;;DEMO_CHILD\n`
+    )
+    writeFileSync(
+      tcodeFile,
+      `EFFECTIVE_ROLE;TCODE;TTEXT\nDEMO_CHILD;DEMO_TRANSACTION;Demo transaction\n`
     )
     try {
       // Exercise role visuals independently from the import/settings wizard,
@@ -72,7 +77,7 @@ for (const theme of ['dark', 'light'] as const) {
       ).settings
       expect(
         (
-          await postConfiguration(request, { ...settings, data_csv_path: file, theme })
+          await postConfiguration(request, { ...settings, data_csv_path: file, role_tcode_csv_path: tcodeFile, theme })
         ).ok()
       ).toBeTruthy()
       await recordClipboard(page)

@@ -79,21 +79,26 @@ test('system identity, private logo storage, persisted theme and portable backup
 test('custom column mapping preserves relationships and transactions',async ({page,request})=>{
   const directory=mkdtempSync(path.join(tmpdir(),'authlens-mapping-'))
   const file=path.join(directory,'role-catalogue.csv')
-  writeFileSync(file,'Module;Role;Child;Parent;Effective;Transaction\nFI;DEMO_ROOT;DEMO_CHILD;DEMO_PARENT;DEMO_EFFECTIVE;DEMO_TRANSACTION\n')
+  const tcodeFile=path.join(directory,'role-tcodes.csv')
+  writeFileSync(file,'Module;Role;Child;Parent;Effective\nFI;DEMO_ROOT;DEMO_CHILD;DEMO_PARENT;DEMO_EFFECTIVE\n')
+  writeFileSync(tcodeFile,'EFFECTIVE_ROLE;TCODE;TTEXT\nDEMO_EFFECTIVE;DEMO_TRANSACTION;Demo transaction\n')
   try {
     await page.goto('/#session=browser-test-session')
     await page.getByLabel('CSV file location',{exact:true}).fill(file)
     await page.getByLabel('CSV file location',{exact:true}).press('Enter')
-    await expect(page.getByRole('region',{name:'Role Catalogue source management',exact:true}).getByRole('alert')).toContainText('AGR_NAME')
+    await expect(page.getByRole('region',{name:'Role Catalogue source management',exact:true}).getByRole('alert')).toContainText('ROLE_BASE')
     await page.getByText('Advanced import format and column mapping',{exact:true}).click()
     await page.getByRole('button',{name:'Detect columns'}).click()
-    await page.getByRole('combobox',{name:'AGR_NAME (required)',exact:true}).click()
+    await page.getByRole('combobox',{name:'ROLE_BASE (required)',exact:true}).click()
     await page.getByRole('option',{name:'Role',exact:true}).click()
-    for(const [field,source] of [['CHILD_AGR','Child'],['PARENT_AGR','Parent'],['Effective_Role','Effective'],['TCODE','Transaction']]) { await page.getByRole('combobox',{name:field,exact:true}).click(); await page.getByRole('option',{name:source,exact:true}).click() }
+    for(const [field,source] of [['CHILD_BASE','Child'],['PARENT_ROLE','Parent'],['EFFECTIVE_ROLE','Effective']]) { await page.getByRole('combobox',{name:field,exact:true}).click(); await page.getByRole('option',{name:source,exact:true}).click() }
     await page.getByRole('button',{name:'Preview import',exact:true}).click()
     await expect(page.locator('.preview-metrics > div').filter({has:page.getByText('Catalogue roles',{exact:true})}).locator('dd')).toHaveText('1')
     await page.getByRole('button',{name:'Refresh source',exact:true}).click()
     await expect(page.getByRole('status').filter({hasText:'Completed ·'})).toBeVisible()
+    const currentSettings=(await (await request.get('/api/configuration',{headers})).json()).settings
+    currentSettings.role_tcode_csv_path=tcodeFile
+    expect((await postConfiguration(request, currentSettings)).ok()).toBeTruthy()
     await page.getByRole('button',{name:'Back to AuthLens',exact:true}).click()
     await expect(page.getByRole('region',{name:'AuthLens settings',exact:true})).toBeHidden()
     const detail=await (await request.get('/api/roles/DEMO_ROOT',{headers})).json()
@@ -105,12 +110,15 @@ test('custom column mapping preserves relationships and transactions',async ({pa
 test('registry customization preserves custom mappings, CSV modules and transactions',async ({page,request})=>{
   const directory=mkdtempSync(path.join(tmpdir(),'authlens-registry-'))
   const file=path.join(directory,'role-catalogue.csv')
-  writeFileSync(file,'Module;Role;Child;Parent;Effective;Transaction\nFI;DEMO_ROOT;DEMO_CHILD;DEMO_PARENT;DEMO_EFFECTIVE;DEMO_TRANSACTION\n')
+  const tcodeFile=path.join(directory,'role-tcodes.csv')
+  writeFileSync(file,'Module;Role;Child;Parent;Effective\nFI;DEMO_ROOT;DEMO_CHILD;DEMO_PARENT;DEMO_EFFECTIVE\n')
+  writeFileSync(tcodeFile,'EFFECTIVE_ROLE;TCODE;TTEXT\nDEMO_EFFECTIVE;DEMO_TRANSACTION;Demo transaction\n')
   try {
     // Seed explicit CSV module evidence; module preferences never classify names.
     const settings=(await (await request.get('/api/configuration',{headers})).json()).settings
     settings.data_csv_path=file
-    settings.import_profiles.find((p:{id:string})=>p.id===settings.active_import).mapping={FUNCTION_KEY:'Module',AGR_NAME:'Role',CHILD_AGR:'Child',PARENT_AGR:'Parent',Effective_Role:'Effective',TCODE:'Transaction'}
+    settings.role_tcode_csv_path=tcodeFile
+    settings.import_profiles.find((p:{id:string})=>p.id===settings.active_import).mapping={FUNCTION_KEY:'Module',ROLE_BASE:'Role',CHILD_BASE:'Child',PARENT_ROLE:'Parent',EFFECTIVE_ROLE:'Effective'}
     expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
     await page.goto('/#session=browser-test-session')
     await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Role Lookup',exact:true}).click()
@@ -146,7 +154,7 @@ test('registry customization preserves custom mappings, CSV modules and transact
 test('large catalogs render bounded pages and retain cross-page comparisons',async({page,request})=>{
   const directory=mkdtempSync(path.join(tmpdir(),'authlens-pages-'))
   const file=path.join(directory,'role-catalogue.csv')
-  writeFileSync(file,'AGR_NAME,TEXT,TCODE\n'+Array.from({length:205},(_,i)=>`DEMO_PAGE_${String(i).padStart(3,'0')},Synthetic page role ${String(i).padStart(3,'0')},DEMO_T`).join('\n')+'\n')
+  writeFileSync(file,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n'+Array.from({length:205},(_,i)=>`FI,DEMO_PAGE_${String(i).padStart(3,'0')},Synthetic page role ${String(i).padStart(3,'0')},ZS:P${i},Child ${i},DEMO_PAGE_${String(i).padStart(3,'0')},ZS:P${i}`).join('\n')+'\n')
   try {
     expect((await request.post('/api/settings',{headers,data:{data_csv_path:file}})).ok()).toBeTruthy()
     await page.goto('/#session=browser-test-session')

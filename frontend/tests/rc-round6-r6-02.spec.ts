@@ -6,11 +6,19 @@ import { goTo, headers, postConfiguration, seedSources, sessionUrl, type SeededS
 const EVIDENCE_DIR = process.env.RC_ROUND6_EVIDENCE_DIR || ''
 
 const ROLES_CSV = [
-  'FUNCTION_KEY;AGR_NAME;TEXT;CHILD_AGR;CHILD_AGR_TEXT;TCODE;TTEXT',
-  'FI;ZC:FI:AP_INVOICE:ENK;Accounts Payable Invoice Clerk;ZS:FI:AP1;AP Invoice;FB60;Enter Incoming Invoices',
-  'FI;ZC:FI:PAY_RUN:ENS;Payment Run Controller;ZS:FI:PAY1;Payment Run;F110;Parameters for Automatic Payment',
-  'MM;ZC:MM:PO_CREATE:ENK;Purchase Order Creator;ZS:MM:PO1;PO Create;ME21N;Create Purchase Order',
-  'MM;ZC:MM:GR_POST:ENK;Goods Receipt Clerk;ZS:MM:GR1;GR Post;MIGO;Goods Movement',
+  'FUNCTION_KEY;ROLE_BASE;ROLE_TEXT;CHILD_BASE;CHILD_TEXT;PARENT_ROLE;EFFECTIVE_ROLE',
+  'FI;ZC:FI:AP_INVOICE:ENK;Accounts Payable Invoice Clerk;ZS:FI:AP1;AP Invoice;ZC:FI:AP_INVOICE:ENK;ZS:FI:AP1',
+  'FI;ZC:FI:PAY_RUN:ENS;Payment Run Controller;ZS:FI:PAY1;Payment Run;ZC:FI:PAY_RUN:ENS;ZS:FI:PAY1',
+  'MM;ZC:MM:PO_CREATE:ENK;Purchase Order Creator;ZS:MM:PO1;PO Create;ZC:MM:PO_CREATE:ENK;ZS:MM:PO1',
+  'MM;ZC:MM:GR_POST:ENK;Goods Receipt Clerk;ZS:MM:GR1;GR Post;ZC:MM:GR_POST:ENK;ZS:MM:GR1',
+].join('\n') + '\n'
+
+const ROLE_TCODES_CSV = [
+  'EFFECTIVE_ROLE;TCODE;TTEXT',
+  'ZS:FI:AP1;FB60;Enter Incoming Invoices',
+  'ZS:FI:PAY1;F110;Parameters for Automatic Payment',
+  'ZS:MM:PO1;ME21N;Create Purchase Order',
+  'ZS:MM:GR1;MIGO;Goods Movement',
 ].join('\n') + '\n'
 
 const USERS_CSV = [
@@ -24,7 +32,7 @@ const USERS_CSV = [
 ].join('\n') + '\n'
 
 const SOD_CSV = [
-  'RISK;CRITICITY;TYPE;TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT',
+  'RISK;CRITICITY;RISK_TYPE;RISK_TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT',
   'R001;High;S;Enter Vendor Invoice and Execute Automatic Payment Run;ACT_AP_INV;ACT_PAY_RUN;ACTVT1;ACT_AP_INV;FB60;Enter Incoming Invoices',
   'R001;High;S;Enter Vendor Invoice and Execute Automatic Payment Run;ACT_AP_INV;ACT_PAY_RUN;ACTVT2;ACT_PAY_RUN;F110;Parameters for Automatic Payment',
   'R002;Medium;S;Create Purchase Order and Post Goods Receipt;ACT_PO_CR;ACT_GR_PS;ACTVT1;ACT_PO_CR;ME21N;Create Purchase Order',
@@ -51,7 +59,7 @@ async function setTheme(page: Page, theme: 'light' | 'dark') {
 }
 
 async function seedSod(request: APIRequestContext): Promise<SeededSources> {
-  const seeded = await seedSources(request, { roles: ROLES_CSV, users: USERS_CSV })
+  const seeded = await seedSources(request, { roles: ROLES_CSV, role_tcodes: ROLE_TCODES_CSV, users: USERS_CSV })
   const sodFile = path.join(seeded.directory, 'sod.csv')
   writeFileSync(sodFile, SOD_CSV)
   const current = (await (await request.get('/api/configuration', { headers })).json()).settings

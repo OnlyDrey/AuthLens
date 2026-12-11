@@ -9,13 +9,14 @@ const longGroup='International Procurement and Operational Risk Coordination for
 test.beforeEach(async({request})=>{
   await request.post('/api/configuration/reset',{headers})
   directory=mkdtempSync(path.join(tmpdir(),'authlens-directory-scope-'))
-  const roles=path.join(directory,'roles.csv'),users=path.join(directory,'users.csv')
-  writeFileSync(roles,'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:A,Alpha,ZS:A,T01\nFI,ZC:FI:B,Beta,ZS:B,T02\nMM,ZC:MM:BUY:*,Purchasing,ZS:BUY,T04\n')
+  const roles=path.join(directory,'roles.csv'),tcodes=path.join(directory,'role-tcodes.csv'),users=path.join(directory,'users.csv')
+  writeFileSync(roles,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:A,Alpha,ZS:A,Single A,,ZS:A\nFI,ZC:FI:B,Beta,ZS:B,Single B,,ZS:B\nMM,ZC:MM:BUY:*,Purchasing,ZS:BUY,Single Buy,,ZS:BUY\n')
+  writeFileSync(tcodes,'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:A,T01,T01 text\nZS:B,T02,T02 text\nZS:BUY,T04,T04 text\n')
   writeFileSync(users,'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\n'+[
     ['SYN_ALICE','ZC:MM:A'],['SYN_ALICE','ZC:FI:B'],['SYN_ALICE','ZC:SD:EXTRA'],['SYN_BOB','ZC:MM:A'],['SYN_BOB','ZC:SD:EXTRA'],['SYN_CAROL','ZC:MM:BUY:ENP'],['SYN_CAROL','ZC:SD:EXTRA'],
   ].map(([user,role])=>`${user},${role},G1,20200101,99991231`).join('\n')+'\n')
   const settings=(await(await request.get('/api/configuration',{headers})).json()).settings
-  settings.data_csv_path=roles;settings.user_csv_path=users
+  settings.data_csv_path=roles;settings.role_tcode_csv_path=tcodes;settings.user_csv_path=users
   expect((await postConfiguration(request,settings)).ok()).toBeTruthy()
 })
 test.afterEach(async({request})=>{await request.post('/api/configuration/reset',{headers});rmSync(directory,{recursive:true,force:true})})

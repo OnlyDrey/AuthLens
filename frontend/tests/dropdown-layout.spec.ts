@@ -3,10 +3,11 @@ import { goTo, openFilters, seedSources, type SeededSources } from './support'
 
 const LONG = 'ZO:MM:M:PR_REL_ST_G001_PURCHASE_RELEASE_STRATEGY_PLANT_0100_LONG_NAME:ALL'
 const DESCRIPTION = 'Purchase requisition release strategy for plant 0100 including the approval of capital goods above the delegated limit, framework agreements and the related audit reporting duties of the cost centre owner.'
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,${LONG},"${DESCRIPTION}",ZS:A,MIGO\nMM,ZC:MM:SHORT,Short one,ZS:B,ME21N\nFI,ZC:FI:OTHER,Finance clerk,ZS:C,FB01\n`
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,${LONG},"${DESCRIPTION}",ZS:A,Single A,,ZS:A\nMM,ZC:MM:SHORT,Short one,ZS:B,Single B,,ZS:B\nFI,ZC:FI:OTHER,Finance clerk,ZS:C,Single C,,ZS:C\n`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT\nZS:A,MIGO,Goods movement\nZS:B,ME21N,Create PO\nZS:C,FB01,Post document\n`
 const users = `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\nDEMO_ONE,${LONG},G1,20200101,99991231\nDEMO_TWO,ZC:MM:SHORT,G1,20200101,99991231\nDEMO_THREE,ZC:FI:OTHER,G2,20200101,99991231\n`
 let sources: SeededSources
-test.beforeEach(async ({ request }) => { sources = await seedSources(request, { roles, users }) })
+test.beforeEach(async ({ request }) => { sources = await seedSources(request, { roles, role_tcodes, users }) })
 test.afterEach(async () => { await sources.cleanup() })
 
 async function open(page: Page) {

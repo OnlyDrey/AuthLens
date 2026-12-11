@@ -291,7 +291,8 @@ test('RC-BUG-08 & RC-BUG-09: Users & Security tabs, readable audit operations, l
 
 test('RC-BUG-10: startup opens Dashboard by default for single-source setup and preserves explicit deep links', async ({ page, request }) => {
   const seeded = await seedSources(request, {
-    roles: 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nFI,ZC:FI:TEST,Finance Test,ZS:FI:1,FB03\n',
+    roles: 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nFI,ZC:FI:TEST,Finance Test,ZS:FI:1,Child 1,ZC:FI:TEST,ZS:FI:1\n',
+    role_tcodes: 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:FI:1,FB03,Display Document\n',
   })
   try {
     // Only Role Catalogue is loaded; optional sources are empty/disabled -> startup must land on Dashboard, not Settings

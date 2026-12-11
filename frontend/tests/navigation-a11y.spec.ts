@@ -4,9 +4,13 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { headers, postConfiguration, goTo, openFilters, closeFilters, expandFilterSection } from './support'
 let directory: string
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:A,Alpha purchasing,ZS:A1,MM - Purchasing,MIGO,Goods movement
-FI,ZC:FI:B,Beta finance,ZS:B,FI - Finance,FB01,Post document
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:A,Alpha purchasing,ZS:A1,MM - Purchasing,,ZS:A1
+FI,ZC:FI:B,Beta finance,ZS:B,FI - Finance,,ZS:B
+`
+const roleTcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:A1,MIGO,Goods movement
+ZS:B,FB01,Post document
 `
 const users = `USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,ROLE_VALID_FROM,ROLE_VALID_TO
 DEMO_ONE,ZC:MM:A,G1,Ada,One,20200101,99991231
@@ -17,10 +21,10 @@ test.beforeEach(async ({ request, context }) => {
   await context.addInitScript(() => { try { sessionStorage.setItem('sap-lens-session', 'browser-test-session') } catch { /* optional */ } })
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-nav-'))
-  const roleFile = path.join(directory, 'roles.csv'), userFile = path.join(directory, 'users.csv')
-  writeFileSync(roleFile, roles); writeFileSync(userFile, users)
+  const roleFile = path.join(directory, 'roles.csv'), tcodeFile = path.join(directory, 'role-tcodes.csv'), userFile = path.join(directory, 'users.csv')
+  writeFileSync(roleFile, roles); writeFileSync(tcodeFile, roleTcodes); writeFileSync(userFile, users)
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
-  settings.data_csv_path = roleFile; settings.user_csv_path = userFile
+  settings.data_csv_path = roleFile; settings.role_tcode_csv_path = tcodeFile; settings.user_csv_path = userFile
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async ({ request }) => {

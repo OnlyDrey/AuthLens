@@ -5,7 +5,7 @@ import {cellButton,cleanup,enableSod,headers,names,openSod,seedGovernance} from 
 import { layoutMatrix } from './matrix'
 let directory:string
 test.afterEach(async({request})=>{await cleanup(request,directory)})
-const matrix=(second:string)=>`RISK,CRITICITY,TYPE,TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT\nR1,H,S,Synthetic R1,A,B,ACTVT1,A,X1,Create\nR1,H,S,Synthetic R1,A,B,ACTVT2,B,${second},Approve\nR2,H,S,Synthetic R2,A,C,ACTVT1,A,X1,Create\nR2,H,S,Synthetic R2,A,C,ACTVT2,C,X3,Approve\n`
+const matrix=(second:string)=>`RISK,CRITICITY,RISK_TYPE,RISK_TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT\nR1,H,S,Synthetic R1,A,B,ACTVT1,A,X1,Create\nR1,H,S,Synthetic R1,A,B,ACTVT2,B,${second},Approve\nR2,H,S,Synthetic R2,A,C,ACTVT1,A,X1,Create\nR2,H,S,Synthetic R2,A,C,ACTVT2,C,X3,Approve\n`
 
 test('SoD-only refresh updates open findings without changing the SAP revision and the catalogue export lists risks',async({page,request})=>{
  directory=await seedGovernance(request,'dynamic')

@@ -8,8 +8,9 @@ const business = 'ZC:MM:BUY:ENP', release = 'ZO:MM:M:PR_REL_ST_SH_N6:ALL'
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-export-'))
-  const catalogue = path.join(directory, 'catalogue.csv'), users = path.join(directory, 'users.csv')
-  writeFileSync(catalogue, 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE\nMM,ZC:MM:BUY:EN*,Purchasing,ZD:BUY,Purchasing evidence,ME21N\nFI,ZC:FI:VIEW:*,Display,ZD:VIEW,Accounting evidence,ME21N\nMM,ZO:MM:M:PR_REL_ST_SH_N6:ALL,Release,ZD:REL,Release evidence,ME21N\n')
+  const catalogue = path.join(directory, 'catalogue.csv'), roleTcodes = path.join(directory, 'role_tcodes.csv'), users = path.join(directory, 'users.csv')
+  writeFileSync(catalogue, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:EN*,Purchasing,ZD:BUY,Purchasing evidence,ZC:MM:BUY:EN*,ZD:BUY\nFI,ZC:FI:VIEW:*,Display,ZD:VIEW,Accounting evidence,ZC:FI:VIEW:*,ZD:VIEW\nMM,ZO:MM:M:PR_REL_ST_SH_N6:ALL,Release,ZD:REL,Release evidence,ZO:MM:M:PR_REL_ST_SH_N6:ALL,ZD:REL\n')
+  writeFileSync(roleTcodes, 'EFFECTIVE_ROLE,TCODE,TTEXT\nZD:BUY,ME21N,Create PO\nZD:VIEW,ME21N,Create PO\nZD:REL,ME21N,Create PO\n')
   const row = (username: string, role: string, group = 'GROUP_A', from = '20000101', to = '99991231', locked = '') => `${username},${role},${group},"Éva, ""Demo""",Example,${from},${to},${locked},20000101,99991231\n`
   writeFileSync(users, 'USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,ROLE_VALID_FROM,ROLE_VALID_TO,USER_LOCKED,USER_VALID_FROM,USER_VALID_TO\n' +
     row('DEMO_EXPORT', business) + row('DEMO_EXPORT', 'ZC:FI:VIEW:ENO', '=1+1') + row('DEMO_EXPORT', release) + row('DEMO_EXPORT', business, 'GROUP_B', '20010101') +
@@ -21,7 +22,7 @@ test.beforeEach(async ({ request }) => {
     row('DEMO_EXPIRED', business).replace(',20000101,99991231\n', ',19900101,19991231\n') +
     row('DEMO_UNKNOWN', business).replace(',20000101,99991231\n', ',,\n'))
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
-  settings.data_csv_path = catalogue; settings.user_csv_path = users
+  settings.data_csv_path = catalogue; settings.role_tcode_csv_path = roleTcodes; settings.user_csv_path = users
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async ({ request }) => { await request.post('/api/configuration/reset', { headers }); rmSync(directory, { recursive: true, force: true }) })
@@ -99,7 +100,8 @@ for (const theme of ['light', 'dark']) for (const width of [800, 1280]) test(`se
   const unknown = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'DEMO_EXPORT', exact: true }) })
   await expect(unknown.locator('.lock-status')).toHaveText('Unknown')
   await expect(unknown.locator('.evidence-success svg')).toHaveClass(/lucide-circle-check/)
-  for (const [username, icon] of [['DEMO_FUTURE', 'circle-x'], ['DEMO_EXPIRED', 'circle-x'], ['DEMO_UNKNOWN', 'circle-help']]) {
+  // v2.1.0 open-ended validity semantics: empty USER_VALID_FROM / USER_VALID_TO bounds represent an unrestricted active period.
+  for (const [username, icon] of [['DEMO_FUTURE', 'circle-x'], ['DEMO_EXPIRED', 'circle-x'], ['DEMO_UNKNOWN', 'circle-check']]) {
     const row = page.getByRole('row').filter({ has: page.getByRole('link', { name: username, exact: true }) })
     await expect(row.locator(`td[aria-label="Account validity"] .evidence-badge svg.lucide-${icon}`)).toBeVisible()
   }

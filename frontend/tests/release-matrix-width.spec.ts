@@ -4,8 +4,11 @@ import { goTo, headers, seedSources, type SeededSources } from './support'
 /** MW-1 Release Access Matrix width: every matrix uses the whole content width beside the filter sidebar (all of it when the sidebar is
  *  closed), fills it when its columns are few and scrolls only inside its own container when they exceed it, with Compare SAP user groups on
  *  or off and after column visibility changes. Geometry is asserted, not screenshots. */
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MIGO
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,,,ZS:SH
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,
 `
 const few = `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO
 U1,ZO:MM:M:PR_REL_ST_E2_N1:ALL,G1,20200101,99991231
@@ -81,7 +84,7 @@ for (const [name, users] of [['few', few], ['many', many]] as const)
     // 40 strategy columns exceed every width; the four columns of the few matrix fit from 800 px, at 375 px only once a column is hidden
     const wide = name === 'many' ? true : width >= 800 ? false : undefined
     test(`MW-1 release matrix uses the available content width: ${name} strategies ${width} ${theme}`, { tag: '@visual' }, async ({ page, request }) => {
-      seeded = await seedSources(request, { roles, users })
+      seeded = await seedSources(request, { roles, role_tcodes, users })
       expect((await request.post('/api/configuration/theme', { headers, data: { theme } })).ok()).toBeTruthy()
       await page.setViewportSize({ width, height: 900 })
       await page.goto('/#session=browser-test-session'); await goTo(page, 'Release Access')

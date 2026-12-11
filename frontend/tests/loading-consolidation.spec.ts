@@ -6,20 +6,25 @@ import { headers, goTo, setDescending, sortDirection, openFilters, postConfigura
 import { layoutMatrix } from './matrix'
 let directory: string, roles: string, users: string
 const roleCSV =
-  'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:DEMO:A,Demo purchasing,ZS:A,MIGO\n'
+  'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:DEMO:A,Demo purchasing,ZS:A,Single A,,ZS:A\n'
+const roleTcodeCSV =
+  'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:A,MIGO,Goods movement\n'
 const userCSV =
   'USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,ROLE_VALID_FROM,ROLE_VALID_TO\nDEMO_ONE,ZC:DEMO:A,G1,Demo,One,one@example.test,20200101,99991231,20200101,99991231\n'
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-loading-'))
   roles = path.join(directory, 'roles.csv')
+  const tcodes = path.join(directory, 'role-tcodes.csv')
   users = path.join(directory, 'users.csv')
   writeFileSync(roles, roleCSV)
+  writeFileSync(tcodes, roleTcodeCSV)
   writeFileSync(users, userCSV)
   const settings = (
     await (await request.get('/api/configuration', { headers })).json()
   ).settings
   settings.data_csv_path = roles
+  settings.role_tcode_csv_path = tcodes
   settings.user_csv_path = users
   expect(
     (

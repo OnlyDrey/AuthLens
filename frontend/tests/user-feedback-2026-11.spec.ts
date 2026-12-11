@@ -6,7 +6,8 @@ import { goTo, seedSources } from './support'
 // Functional Group navigation, BUG-06 content-sized group cells, BUG-07 review progress on the profile, BUG-08 filter reset at page
 // boundaries, BUG-10 whole-word wrapping. Synthetic data only.
 const start = async (page: Page, link: string) => { await page.goto('/#session=browser-test-session'); await goTo(page, link) }
-const ROLES = 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT\nMM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement\n'
+const ROLES = 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,ZC:MM:BUY:ENP,ZS:SH\n'
+const ROLE_TCODES = 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:SH,MIGO,Goods movement\n'
 const USERS = 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\nU1,ZC:MM:BUY:ENP,G1,20200101,99991231\nU2,ZC:MM:BUY:ENP,G2,20200101,99991231\n'
 
 test.describe('with SoD governance data', () => {
@@ -54,9 +55,9 @@ test.describe('with SoD governance data', () => {
 })
 
 test('BUG-02: Release role details offers a review action per reviewable user that opens the shared panel with the role in focus', async ({ page, request }) => {
-  const roles = 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT\nMM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement\n'
+  const roles = ROLES
   const users = 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\nU1,ZO:MM:M:PR_REL_ST_E2_N1:ALL,G1,20200101,99991231\nU2,ZO:MM:M:PR_REL_ST_E2_N1:ALL,G2,20200101,99991231\n'
-  const seeded = await seedSources(request, { roles, users })
+  const seeded = await seedSources(request, { roles, role_tcodes: ROLE_TCODES, users })
   try {
     await enableSod(request)
     // Only U1 is reviewable in this context; U2 must show no review action.
@@ -79,7 +80,7 @@ test('BUG-02: Release role details offers a review action per reviewable user th
 })
 
 test('BUG-03 and BUG-06: Functional Groups open their member list by id, and group cells size to their content', async ({ page, request }) => {
-  const seeded = await seedSources(request, { roles: ROLES, users: USERS })
+  const seeded = await seedSources(request, { roles: ROLES, role_tcodes: ROLE_TCODES, users: USERS })
   try {
   const groups = [{ id: 'g-tek', name: 'Teknologi', status: 'active' }, { id: 'g-el', name: 'Elektro / Automasjon', status: 'active' }, { id: 'g-inn', name: 'Operative Innkjøpere', status: 'active' }]
   await page.route('**/api/access/users?*', async route => {
@@ -114,7 +115,7 @@ test('BUG-03 and BUG-06: Functional Groups open their member list by id, and gro
 })
 
 test('BUG-08: main navigation resets temporary search; panels, back navigation and saved filters are unaffected', async ({ page, request }) => {
-  const seeded = await seedSources(request, { roles: ROLES, users: USERS })
+  const seeded = await seedSources(request, { roles: ROLES, role_tcodes: ROLE_TCODES, users: USERS })
   try {
   await page.setViewportSize({ width: 1600, height: 1000 })
   await start(page, 'Role Lookup')

@@ -7,20 +7,25 @@ import { headers, postConfiguration, goTo } from './support'
 import { layoutMatrix } from './matrix'
 let directory: string
 const roles =
-  'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT\nMM,ZC:MM:A,Alpha purchasing,ZS:A1,MM - Purchasing,MIGO,Goods movement\nMM,ZC:MM:A,Alpha purchasing,ZS:A2,MM - Purchasing,ME21N,Create purchase order\nFI,ZC:FI:B,Beta finance,ZS:B,FI - Finance,MIGO,Goods movement\nSD,ZC:SD:C,Gamma sales,ZS:C,SD - Sales,VA03,Display sales\n'
+  'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:A,Alpha purchasing,ZS:A1,MM - Purchasing,,ZS:A1\nMM,ZC:MM:A,Alpha purchasing,ZS:A2,MM - Purchasing,,ZS:A2\nFI,ZC:FI:B,Beta finance,ZS:B,FI - Finance,,ZS:B\nSD,ZC:SD:C,Gamma sales,ZS:C,SD - Sales,,ZS:C\n'
+const roleTcodes =
+  'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:A1,MIGO,Goods movement\nZS:A2,ME21N,Create purchase order\nZS:B,MIGO,Goods movement\nZS:C,VA03,Display sales\n'
 const users =
   'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO,USER_VALID_FROM,USER_VALID_TO\nDEMO_ONE,ZC:MM:A,G1,20200101,99991231,20200101,99991231\nDEMO_ONE,ZC:FI:B,G1,20240101,20260101,20200101,99991231\nDEMO_ONE,ZO:MM:M:PR_REL_ST_G1_N1:ALL,G1,20240101,99991231,20200101,99991231\nDEMO_TWO,ZO:MM:M:PR_REL_ST_G1_N1:ALL,G2,20250101,20251231,20200101,99991231\nDEMO_TWO,ZO:MM:M:PO_REL_ST_G2_N2:ALL,G2,,,20200101,99991231\nDEMO_THREE,ZO:UNKNOWN,G2,20300101,99991231,20200101,99991231\n'
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-filter-'))
   const rolePath = path.join(directory, 'roles.csv'),
+    tcodePath = path.join(directory, 'role-tcodes.csv'),
     userPath = path.join(directory, 'users.csv')
   writeFileSync(rolePath, roles)
+  writeFileSync(tcodePath, roleTcodes)
   writeFileSync(userPath, users)
   const settings = (
     await (await request.get('/api/configuration', { headers })).json()
   ).settings
   settings.data_csv_path = rolePath
+  settings.role_tcode_csv_path = tcodePath
   settings.user_csv_path = userPath
   expect(
     (
@@ -420,19 +425,26 @@ test('catalogue detail navigation crosses page boundaries and returns to its ori
   request,
 }) => {
   const file = path.join(directory, 'large-roles.csv')
+  const tcodeFile = path.join(directory, 'large-tcodes.csv')
   writeFileSync(
     file,
-    'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\n' +
+    'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n' +
       Array.from(
         { length: 125 },
         (_, i) =>
-          `MM,ZC:MM:PAGE:${String(i).padStart(3, '0')},Demo role ${String(i).padStart(3, '0')},ZS:${i},MIGO`,
+          `MM,ZC:MM:PAGE:${String(i).padStart(3, '0')},Demo role ${String(i).padStart(3, '0')},ZS:${i},Single ${i},,ZS:${i}`,
       ).join('\n'),
+  )
+  writeFileSync(
+    tcodeFile,
+    'EFFECTIVE_ROLE,TCODE,TTEXT\n' +
+      Array.from({ length: 125 }, (_, i) => `ZS:${i},MIGO,Goods movement`).join('\n'),
   )
   const settings = (
     await (await request.get('/api/configuration', { headers })).json()
   ).settings
   settings.data_csv_path = file
+  settings.role_tcode_csv_path = tcodeFile
   expect(
     (
       await postConfiguration(request, settings)

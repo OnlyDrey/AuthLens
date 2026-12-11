@@ -5,12 +5,14 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { headers, expandFilterSection, setDescending, sortDirection, pickMulti, postConfiguration, goTo } from './support'
 let directory: string
-const catalogue = 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT\nMM,ZC:MM:BUY:*,Purchasing,ZS:BUY,MM - Purchasing - Display,MIGO,Goods movement\nMM,ZC:MM:BUY:*,Purchasing,ZS:BUY,MM - Purchasing - Display,ME21N,Create purchase order\nSD,ZC:SD:VIEW:*,Sales,ZS:VIEW,SD - Sales - Display,VA03,Display sales order\nSD,ZC:SD:VIEW:*,Sales,ZS:VIEW,SD - Sales - Display,ME21N,Create purchase order\nFI,ZC:FI:EMPTY,No mappings,ZS:EMPTY,Missing exported mappings,,\n'
+const catalogue = 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:*,Purchasing,ZS:BUY,MM - Purchasing - Display,,ZS:BUY\nSD,ZC:SD:VIEW:*,Sales,ZS:VIEW,SD - Sales - Display,,ZS:VIEW\nFI,ZC:FI:EMPTY,No mappings,ZS:EMPTY,Missing exported mappings,,ZS:EMPTY\n'
+const roleTcodes = 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:BUY,MIGO,Goods movement\nZS:BUY,ME21N,Create purchase order\nZS:VIEW,VA03,Display sales order\nZS:VIEW,ME21N,Create purchase order\n'
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-polish-'))
-  const roles = path.join(directory, 'roles.csv'), users = path.join(directory, 'users.csv')
+  const roles = path.join(directory, 'roles.csv'), tcodes = path.join(directory, 'role-tcodes.csv'), users = path.join(directory, 'users.csv')
   writeFileSync(roles, catalogue)
+  writeFileSync(tcodes, roleTcodes)
   writeFileSync(users, 'USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,USER_VALID_FROM,USER_VALID_TO,ROLE_VALID_FROM,ROLE_VALID_TO,USER_LOCKED\n' +
     'DEMO_ALPHA,ZC:MM:BUY:ENP,G1,Demo,Alpha,20200101,99991231,20200101,99991231,0\n' +
     'DEMO_ALPHA,ZC:SD:VIEW:ENP,G1,Demo,Alpha,20200101,99991231,20200101,99991231,0\n' +
@@ -19,7 +21,7 @@ test.beforeEach(async ({ request }) => {
     'DEMO_BETA,ZC:SD:VIEW:ENS,G1,Demo,Beta,20200101,99991231,20200101,99991231,X\n' +
     'DEMO_OTHER,ZC:SD:VIEW:ENO,G2,Demo,Other,20200101,99991231,20200101,99991231,\n')
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
-  settings.data_csv_path = roles; settings.user_csv_path = users
+  settings.data_csv_path = roles; settings.role_tcode_csv_path = tcodes; settings.user_csv_path = users
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async ({ request }) => { await request.post('/api/configuration/reset', { headers }); rmSync(directory, { recursive: true, force: true }) })

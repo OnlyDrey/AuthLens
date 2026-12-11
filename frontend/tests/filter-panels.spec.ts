@@ -3,11 +3,14 @@ import { goTo, headers, pickMulti, seedSources, type SeededSources } from './sup
 
 /** FLT-01 filter group order, FLT-02 collapsible sections and FLT-03 filter discovery, on the shared FilterLayout. */
 const NL = String.fromCharCode(10)
-const roles = ['FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE', 'MM,ZC:MM:A,Alpha,ZS:A,T01', 'FI,ZC:FI:B,Beta,ZS:B,T02', ''].join(NL)
+const roles = ['FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE',
+  'MM,ZC:MM:A,Alpha,ZS:A,Single A,,ZS:A',
+  'FI,ZC:FI:B,Beta,ZS:B,Single B,,ZS:B', ''].join(NL)
+const role_tcodes = ['EFFECTIVE_ROLE,TCODE,TTEXT', 'ZS:A,T01,T01 text', 'ZS:B,T02,T02 text', ''].join(NL)
 const users = ['USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO', 'FP01,ZC:MM:A,G1,20200101,99991231', 'FP02,ZC:FI:B,G2,20200101,99991231',
   'FP03,ZO:MM:M:PR_REL_ST_E2_N1:ALL,G1,20200101,99991231', 'FP04,ZC:MM:A,G2,20200101,20210101', ''].join(NL)
 let seeded: SeededSources
-test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, users }) })
+test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes, users }) })
 test.afterEach(async () => { await seeded.cleanup() })
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Filters', exact: true })

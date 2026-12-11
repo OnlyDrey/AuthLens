@@ -4,14 +4,17 @@ export { headers }
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-const roles = 'AGR_NAME,TEXT,CHILD_AGR,TCODE\n' + [['ROLE_A1', 'X1'], ['ROLE_A2', 'X1'], ['ROLE_B', 'X2'], ['ROLE_C', 'X3'], ['ROLE_AB', 'X1'], ['ROLE_AB', 'X2']].map(([role, code]) => `${role},Synthetic ${role},ZS:${role},${code}`).join('\n') + '\n'
+const roleRows = [['ROLE_A1'], ['ROLE_A2'], ['ROLE_B'], ['ROLE_C'], ['ROLE_AB']] as const
+const roles = 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n' + roleRows.map(([role]) => `FI,${role},Synthetic ${role},ZS:${role},Synthetic child ${role},${role},ZS:${role}`).join('\n') + '\n'
+const roleSuffixes = 'ROLE_PREFIX,FUNCTION_KEY,ROLE_BASE,ROLE_SUFFIX,ROLE_NAME,PARENT_ROLE,ROLE_TEXT\n' + roleRows.map(([role]) => `ZC,FI,${role},,${role},,Synthetic ${role}`).join('\n') + '\n'
+const roleTcodes = 'EFFECTIVE_ROLE,TCODE,TTEXT\n' + [['ZS:ROLE_A1', 'X1'], ['ZS:ROLE_A2', 'X1'], ['ZS:ROLE_B', 'X2'], ['ZS:ROLE_C', 'X3'], ['ZS:ROLE_AB', 'X1'], ['ZS:ROLE_AB', 'X2']].map(([eff, code]) => `${eff},${code},Synthetic ${code}`).join('\n') + '\n'
 /** Review history survives configuration reset by design, so each test gets unique user names. */
 export const names = { a: 'SYN_A', b: 'SYN_B', c: 'SYN_C' }
 let sequence = 0
 const users = () => 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\n' + [
   [names.a, 'ROLE_A1', 'FIN'], [names.a, 'ROLE_A2', 'FIN'], [names.a, 'ROLE_B', 'FIN'], [names.a, 'ROLE_C', 'FIN'], [names.b, 'ROLE_AB', 'P2P'], [names.c, 'ROLE_A1', 'P2P'],
 ].map(([user, role, group]) => `${user},${role},${group},20000101,99991231`).join('\n') + '\n'
-const header = 'RISK,CRITICITY,TYPE,TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT\n'
+const header = 'RISK,CRITICITY,RISK_TYPE,RISK_TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT\n'
 const risk = (id: string, a: string, b: string, first: string, second: string) => `${id},H,S,Synthetic ${id},${a},${b},ACTVT1,${a},${first},Synthetic\n${id},H,S,Synthetic ${id},${a},${b},ACTVT2,${b},${second},Synthetic\n`
 export const matrix = header + risk('R1', 'A', 'B', 'X1', 'X2') + risk('R2', 'A', 'C', 'X1', 'X3')
 
@@ -30,8 +33,15 @@ export async function seedGovernance(request: APIRequestContext, sodMode: 'stati
   const tag = `${process.pid}${++sequence}`
   Object.assign(names, { a: `SYN_A${tag}`, b: `SYN_B${tag}`, c: `SYN_C${tag}` })
   const directory = mkdtempSync(path.join(tmpdir(), 'sod-governance-ui-'))
-  const stress = longRole ? { roles: roles + `${longRoleName},Long,ZS:LONG,X1\n${longRoleName},Long,ZS:LONG,X2\n`, users: users() + `${names.c},${longRoleName},P2P,20000101,99991231\n` } : { roles, users: users() }
-  for (const [source, content] of Object.entries({ roles: stress.roles, users: stress.users, sod: sodMatrix })) {
+  const stress = longRole
+    ? {
+        roles: roles + `FI,${longRoleName},Long,ZS:LONG,Long child,${longRoleName},ZS:LONG\n`,
+        role_suffixes: roleSuffixes + `ZC,FI,${longRoleName},,${longRoleName},,Long\n`,
+        role_tcodes: roleTcodes + `ZS:LONG,X1,Synthetic X1\nZS:LONG,X2,Synthetic X2\n`,
+        users: users() + `${names.c},${longRoleName},P2P,20000101,99991231\n`,
+      }
+    : { roles, role_suffixes: roleSuffixes, role_tcodes: roleTcodes, users: users() }
+  for (const [source, content] of Object.entries({ roles: stress.roles, role_suffixes: stress.role_suffixes, role_tcodes: stress.role_tcodes, users: stress.users, sod: sodMatrix })) {
     const filename = path.join(directory, `${source}.csv`)
     writeFileSync(filename, content)
     const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
