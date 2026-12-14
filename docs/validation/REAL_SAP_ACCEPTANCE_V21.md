@@ -1,6 +1,6 @@
 # AuthLens 2.1.0 — Real SAP Data Acceptance Workflow
 
-> **Status:** **In Progress — Batch 1 real SAP acceptance, 1:1 reconciliation, performance profiling, and copy-based refresh failure injection PASSED; awaiting 2nd coordinated extraction batch (WP-G recurring refresh) & product owner sign-off**
+> **Status:** **Passed with documented limitations — Batch 1 closed (ZO & `COL_FLAG` confirmed), Coordinated SAP Refresh + Atomic Activation implemented and verified (`CR-01`–`CR-28`), and Batch 2 Release acceptance + failure injection + performance profiling completed; real changed-data Batch 2 delta & live in-place Release Playwright check pending operator stop of elevated PID 3700**
 > **Target version:** AuthLens `2.1.0` (branch `v2.1.0`, **Development — NOT APPROVED for production**)
 > **Data policy:** This document contains **no real SAP data**, credentials, internal hostnames, or customer identifiers. Execute all steps in an isolated test/acceptance environment (`C:\AuthLens\server-test\v2.1.0-acceptance\data`) — never against a live production host (`C:\ProgramData\AuthLens`).
 
@@ -27,9 +27,9 @@ This checklist defines the repeatable acceptance workflow against the five real 
 | Real cross-source reconciliation (WP-C) | **Passed (100% 1:1 match)** | Independent Python CSV reconciliation matched AuthLens 2.1.0 API metrics with zero delta across users (264), assignments (9,157; 5,535 active / 3,622 expired / 0 future), active roles (618), active TCodes (5,352), role suffixes (9,157/9,157 = 100%), effective-role TCodes (285/300 = 95%, 15 without TCodes), and SoD conflicts (237 users, 14/14 risks, 676 risk findings, 949 activity findings). Product owner confirmed `ZO` roles (0/413 in Q05, empty `PARENT_ROLE` in Q04) and empty `COL_FLAG` (100% Direct / 0% Inherited in Q02) are intentional for the supplied SAP export model |
 | Real data import & functional acceptance (WP-E, items 1–12, 14) | **Passed on Batch 1 (items 1–12 verified against confirmed export scope; item 14 copy-based verified)** | Live isolated `accounts`-mode server verified all 6 imports, Data Health §9 (`missing_role_suffix = 0`, `effective_roles_without_tcodes = 15`), Role Lookup/Detail, Access Package, User Directory/Details (`USER_LOCK_RAW = 128` on locked accounts), Compare Users, CSV exports, SoD Overview/Matrices/Explorer, SoD decision write with 6 sources active (`c47c674` fix #1), Period Compare with 42 real multi-assignment pairs (`c47c674` fix #2), and SoD Report preview. Item 5 (`ZO` roles) & item 9 (`COL_FLAG`) accepted for the supplied dataset while preserving full synthetic coverage for non-composite `PARENT_ROLE` mappings and `Inherited` (`COL_FLAG = X`) assignments |
 | Performance & operational readiness (WP-F, item 15) | **Passed (Batch 1)** | Total 6-source initial import `10.8 s`, SQLite `13.79 MB` (+ `6.01 MB` WAL), restart ready `2.31 s`, cold snapshot build `2.37 s`, unchanged Global Refresh `0.81 s`, interactive API queries `18–269 ms`, peak working set `~472 MB` |
-| Operational recurring-refresh acceptance (WP-G) | **Partial — Copy-based failure injection Passed; 2nd real extraction batch Pending** | Disposable-copy scenarios `G1`–`G6` passed (`unchanged`, `missing`, exclusive lock `source_in_use`, truncated mid-row `malformed_csv`, 50% partial drop `needs_confirmation`, and recovery with review decision preserved). Real 2nd coordinated SAP extraction batch pending product owner trigger |
+| Operational recurring-refresh acceptance (WP-G / WP-H) | **Passed with documented limitations** | Batch 2 in `C:\temp\AuthLens` (`09:14:53`–`09:14:56`, 3 s spread) was verified against a cloned Batch 1 backup DB on Release `AuthLens.Api.exe`: unchanged fast-path verified (`1,486 ms` incl. `500 ms` stability window, `skew = 3s`, `generation_consistency = inferred_within_window`; `2,204 ms` / `mixed_static_dynamic` with Static SoD); real-data disposable-copy failure injection (`H4-1`–`H4-6`) verified coordinated hold on missing/locked/malformed/50%-truncated files while another SAP source had valid changes, 45m timestamp-skew warning, atomic activation (`2,008 ms`, concurrent Dashboard `490 ms`), recovery (`2,035 ms`), and preservation of SoD `Keep` decision & Period 1 (`676` findings). Because real Batch 2 content was identical to Batch 1, real-data changed-record delta activation remains covered synthetically (`CR-01`–`CR-28`) and on disposable copies (`H4-5`/`H4-6`), not yet on a naturally changed real SAP batch |
 | Real 2.0.0 upgrade acceptance (item 13) | **Deferred** | Deferred by product owner to a dedicated Upgrade Acceptance phase (automated legacy tests remain passing) |
-| Product owner acceptance sign-off | **Pending** | Pending 2nd extraction batch + confirmation of `ZO` T-code scope, `COL_FLAG` scope, and optional multi-source refresh hardening preference |
+| Product owner acceptance sign-off | **Pending** | Pending review of Batch 2 handover, operator-authorized in-place Release Playwright check (after stopping elevated PID 3700), and authorization to proceed to Full Local Regression |
 
 ## Batch 1 Real Acceptance Evidence (Aggregate Only — 2026-12-14)
 
@@ -92,6 +92,40 @@ All measurements below were collected on an isolated ephemeral `AuthLens.Api.exe
 - **Isolated Batch 1 baseline backup:** Preserved via SQLite online backup API (`PRAGMA integrity_check: ok`) in `C:\AuthLens\server-test\v2.1.0-acceptance-batch1-backup` before Batch 2 testing.
 - **Confirmed `ZO` export scope (closed):** The product owner confirmed that `ZO` release and other non-composite roles (`413` distinct assigned roles in Batch 1) intentionally carry no TCode mappings in Q05 and empty `PARENT_ROLE` values in Q04. Absence of TCode mappings does not imply absence of SAP authorization; `ZO` roles remain fully visible across assignments, reviews, and exports, and AuthLens preserves `PARENT_ROLE` / standalone non-composite TCode resolution (covered synthetically) for installations that supply them.
 - **Confirmed `COL_FLAG` behavior (closed):** The product owner confirmed that empty `COL_FLAG` (`100% Direct`, `0% Inherited` across `9,157` rows) is intentional in the supplied Q02 extract. Direct/Inherited badges, User Details origin filters, origin CSV exports, and synthetic inherited-assignment regression tests remain intact for installations that populate `COL_FLAG`.
+
+## Batch 2 Real Acceptance, Coordinated Refresh & Performance Comparison (Aggregate Only — 2026-12-14)
+
+Executed against an isolated **Release** build of `AuthLens.Api.exe` (`2.1.0`) running over a disposable clone of the WAL-consistent Batch 1 backup (`C:\AuthLens\server-test\v2.1.0-acceptance-batch1-backup`), reading `C:\temp\AuthLens` read-only (`WP-H3`) and testing coordinated failure injection on disposable copies (`WP-H4`). Zero real identifiers are recorded.
+
+### Batch 2 Source Discovery & Delta vs Batch 1 (`WP-H1` & `WP-H2`)
+
+- **Observed Batch 2 files (`C:\temp\AuthLens`):** Five SAP files written in a 3-second coordinated cycle (`2026-12-14 09:14:53`–`09:14:56` local / `08:14:53Z`–`08:14:56Z`), plus `ad_users.csv` (`05:00:49`).
+- **Content comparison vs Batch 1 backup:** SHA-256 content hashes of all 6 files matched Batch 1 (`0` added, `0` removed, `0` modified records) while modification timestamps were newer than the original `08:37`–`09:07` imports. Independent Python reconciliation reproduced all Batch 1 aggregate metrics with `0` delta (`98` composites / `11` modules, `300` effective roles / `285` with TCodes, `264` users, `9,157` assignments / `5,535` active / `3,622` expired, `618` active roles, `5,352` active TCodes, `1,768` AD rows / `257` matched, `14` SoD risks, `237` users with conflicts / `676` risk findings / `949` activity findings).
+- **Honest scope note:** Real Batch 2 verified the **coordinated unchanged fast path**, timestamp-skew calculation (`3 s` spread, `skew_status = ok`, `generation_consistency = inferred_within_window`), and `mixed_static_dynamic` reporting. Real-data changed-record activation was verified via disposable-copy modification (`H4-5`/`H4-6`) and full synthetic coverage (`CoordinatedRefreshTests`, `CR-01`–`CR-28`); a naturally changed real SAP extraction delta remains marked **pending** if required before RC sign-off.
+
+### Real-Data Coordinated Failure Injection (`WP-H4`, Disposable Copies Only)
+
+| Scenario | Simulated Condition (with valid changed `roles` candidate) | Result | Duration |
+| --- | --- | --- | ---: |
+| `H4-1` | Missing `role_tcodes` | `coordinated_sap.status = held`, `roles` held, `cached_roles = 98` (zero partial activation) | 1,551 ms |
+| `H4-2` | Exclusively locked `role_suffixes` (`CreateFileW` `dwShareMode=0`) | `category = source_in_use`, `attempts = 3`, `coordinated_sap.status = held`, `cached_roles = 98` | 4,496 ms |
+| `H4-3` | Malformed mid-row `users` | `category = malformed_csv`, `attempts = 1` (deterministic), `coordinated_sap.status = held`, `cached_roles = 98` | 1,297 ms |
+| `H4-4` | 50% truncated valid-looking `users` | `category = needs_confirmation`, `coordinated_sap.status = held`, `cached_roles = 98` | 2,702 ms |
+| `H4-5` | Valid recovery with 45-minute `users` timestamp skew | `status = activated`, `skew_status = warning` (`2,700 s`), `cached_roles = 99`, concurrent Dashboard `490 ms` | 2,008 ms |
+| `H4-6` | Restore aligned Batch 2 `roles` + verify historical state | `status = activated`, `skew_status = ok`, `cached_roles = 98`, SoD `Keep` decision & Period 1 (`676` findings) intact | 2,035 ms |
+
+### Release Performance Comparison (`WP-I`: Batch 1 Baseline vs Batch 2 Coordinated Refresh)
+
+| Operation | Batch 1 Baseline | Batch 2 Coordinated (Release) | Notes |
+| --- | ---: | ---: | --- |
+| Server startup (populated DB) | 2,307 ms | 2,395 ms | Equivalent |
+| Cold / Warm Dashboard | 2,370 ms / 1,614 ms | 1,682 ms / 763 ms | Faster on populated clone |
+| Data Health / Role Lookup / User Directory | 252 ms / 30 ms / 81 ms | 69 ms / 17 ms / 56 ms | Within baseline |
+| SoD Risk Matrix / Activity Matrix | 174 ms / 158 ms | 181 ms / 118 ms | Within baseline |
+| Unchanged Global Refresh (5 Dynamic SAP) | 808 ms | 1,486 ms | +678 ms total (`500 ms` intentional shared stability window + `~178 ms` protected copy overhead) |
+| Coordinated changed SAP activation (1 changed + 4 unchanged, real scale) | N/A | 2,008–2,035 ms | Includes `500 ms` stability window + staging + cross-source validation + atomic SQLite commit; concurrent Dashboard `490 ms` |
+| Post-refresh RSS / SQLite DB (unchanged Batch 2) | 305 MB / 13.79 MB + 6.01 MB WAL | 299.2 MB / 18.24 MB + 0.08 MB WAL | Zero DB/WAL bloat on unchanged refresh |
+| Multi-cycle failure-injection stress RSS / DB (`H4-1`–`H4-6`) | N/A | 1,131 MB peak / 62.7 MB + 33.3 MB WAL | Reflects 6 back-to-back real-scale copy re-imports + staged/discarded cycles prior to retention/checkpoint |
 
 ---
 
