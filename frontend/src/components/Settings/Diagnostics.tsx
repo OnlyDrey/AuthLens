@@ -3,7 +3,7 @@ import { SourceBadge } from '@/components/Shared/SourceBadge'
 import { EnabledBadge } from '@/components/Shared/StatusBadges'
 import { StatusBadge } from '@/components/Shared/Presentation'
 import { StatusCard } from '@/components/Shared/InvestigationPatterns'
-import { RefreshHistory } from '@/components/Shared/RefreshReport'
+import { RefreshHistory, type CoordinatedSapRefresh } from '@/components/Shared/RefreshReport'
 import { Button } from '@/components/Shared/Button'
 import { DirectoryDiagnostics } from './EmployeeDirectory'
 import { formatTimestamp } from '@/lib/dateFormat'
@@ -57,6 +57,7 @@ interface Snapshot {
   last_failed_load?: string | null
   storage_available?: boolean
   platform: string
+  coordinated_refresh?: CoordinatedSapRefresh
 }
 const availabilityLabel = (value: string) =>
   (
@@ -72,6 +73,10 @@ const availabilityLabel = (value: string) =>
       validation: 'Validation failed on last attempt',
       headers: 'Header validation failed on last attempt',
       encoding: 'Encoding validation failed on last attempt',
+      source_in_use: 'File in use on last attempt',
+      source_changed: 'File changed during read on last attempt',
+      timestamp_skew: 'Held due to timestamp skew',
+      coordinated_hold: 'Held by coordinated SAP refresh',
       snapshot: 'Durable snapshot unavailable',
       failed: 'Read failed on last attempt',
     }) as Record<string, string>
@@ -147,7 +152,46 @@ export function Diagnostics({
           </Button>
         </div>
         <div className="diagnostic-health-grid"><StatusCard label="Source health" value={query.isError?'Unavailable':!query.data?'Checking…':query.data.sources.some(source=>source.enabled!==false&&source.error)?'Warnings':query.data.sources.some(source=>source.enabled!==false&&source.loaded)?'Ready':'Not configured'} tone={query.isError?'error':query.data?.sources.some(source=>source.enabled!==false&&source.error)?'warning':query.data?.sources.some(source=>source.enabled!==false&&source.loaded)?'success':'neutral'}/><StatusCard label="Local service" value={query.isError?'Unavailable':query.data?.backend_status?availabilityLabel(query.data.backend_status):'Checking…'} tone={query.isError?'error':query.data?.backend_status==='loading'?'info':query.data?'success':'neutral'}/><StatusCard label="Last successful refresh" value={formatTimestamp(query.data?.last_successful_refresh,'No successful refresh yet')}/><StatusCard label="Application storage" value={query.data?.storage_available?'Available':'Not created'} tone={query.data?.storage_available?'success':'neutral'}/></div>
-        <p className="ui-description">Imports activate validated datasets; Global Refresh checks Dynamic sources. A successful import does not imply a successful Global Refresh. Static sources retain their snapshots.</p>
+        <p className="ui-description">Imports activate validated datasets; Global Refresh checks Dynamic SAP sources as a coordinated batch and refreshes Active Directory independently. Static sources retain their snapshots.</p>
+        {query.data?.coordinated_refresh && (() => {
+          const coord = query.data.coordinated_refresh
+          const coordTone = coord.status === 'failed' ? 'error'
+            : coord.status === 'held' || coord.skew_status === 'warning' || coord.skew_status === 'blocked' ? 'warning'
+            : coord.status === 'activated' || coord.status === 'unchanged' ? 'success'
+            : 'neutral'
+          const coordLabel = coord.status === 'activated' ? 'Activated atomically'
+            : coord.status === 'unchanged' ? 'Up to date'
+            : coord.status === 'held' ? 'Held — previous dataset retained'
+            : coord.status === 'failed' ? 'Failed — previous dataset retained'
+            : coord.status === 'unverified_individual_change' ? 'Individual SAP source change'
+            : 'Not run yet'
+          const consistencyLabel = coord.generation_consistency === 'inferred_within_window' ? 'Inferred within skew window'
+            : coord.generation_consistency === 'warning_timestamp_skew' ? 'Timestamp skew warning'
+            : coord.generation_consistency === 'mixed_static_dynamic' ? 'Mixed Static & Dynamic'
+            : coord.generation_consistency === 'held_previous_retained' ? 'Held — previous active retained'
+            : 'Unknown (unverified)'
+          const skewText = coord.timestamp_skew_seconds != null ? `${Math.round(coord.timestamp_skew_seconds)}s (${coord.skew_status || 'ok'})` : 'Not applicable'
+          return (
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface2)] p-3 space-y-2" aria-label="Coordinated SAP refresh status">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-sm">Coordinated SAP refresh</strong>
+                <StatusBadge tone={coordTone}>{coordLabel}</StatusBadge>
+              </div>
+              <dl className="settings-status-list">
+                <dt>Last successful coordinated SAP refresh</dt>
+                <dd>{formatTimestamp(coord.last_successful_at, 'Not run yet')}</dd>
+                <dt>Extraction-generation consistency</dt>
+                <dd>{consistencyLabel}</dd>
+                <dt>Dynamic SAP timestamp skew</dt>
+                <dd>{skewText}</dd>
+                <dt>Employee Directory (AD, independent)</dt>
+                <dd>{coord.employees_independent?.status ? `${coord.employees_independent.status} (${coord.employees_independent.mode || 'static'})` : 'Independent'}</dd>
+              </dl>
+              {coord.skew_message && <p role="status" className="text-xs text-[var(--warning)]">{coord.skew_message}</p>}
+              {coord.limitation_note && <p className="text-xs text-[var(--muted)]">{coord.limitation_note}</p>}
+            </div>
+          )
+        })()}
 
         <details className="settings-advanced">
           <summary>Health details and refresh history</summary>

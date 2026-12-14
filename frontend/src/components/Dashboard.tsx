@@ -127,6 +127,16 @@ interface DashboardResponse {
   population_usernames?: string[] | null
   coverage_total?: number
   last_successful_refresh?: string | null
+  coordinated_refresh?: {
+    status?: string | null
+    last_attempted_at?: string | null
+    last_successful_at?: string | null
+    previous_preserved?: boolean
+    generation_consistency?: string | null
+    skew_status?: string | null
+    timestamp_skew_seconds?: number | null
+    skew_message?: string | null
+  } | null
   source_warning?: string | null
   notice: string
 }
@@ -463,12 +473,25 @@ export function Dashboard() {
         : source.id === 'users' ? `${count(source.records, source.records === 1 ? 'user' : 'users')} · ${count(source.assignments ?? 0, 'assignment records')}`
         : source.id === 'sod' ? count(source.records, 'matrix records') : count(source.records, 'directory records')
     }
+    const coord = d.coordinated_refresh
+    const coordBadge = !coord?.status || coord.status === 'not_run' || coord.status === 'skipped' ? null
+      : coord.status === 'held' ? { tone: 'warning' as const, label: 'Coordinated SAP held — previous retained' }
+      : coord.status === 'failed' ? { tone: 'error' as const, label: 'Coordinated SAP failed — previous retained' }
+      : coord.skew_status === 'warning' ? { tone: 'warning' as const, label: 'SAP timestamp skew warning' }
+      : coord.status === 'unverified_individual_change' ? { tone: 'neutral' as const, label: 'Individual SAP change' }
+      : { tone: 'success' as const, label: 'Coordinated SAP active' }
     return (
       <section key="sources" aria-label="Data Sources & Configuration" className="dashboard-section dashboard-card dashboard-sources-section">
         <SectionHeader title="Data Sources & Configuration" icon={<SlidersHorizontal size={18}/>}>
-          <span className="text-xs text-[var(--muted)]">Last successful refresh: {formatTimestamp(d.last_successful_refresh)}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {coordBadge && <StatusBadge tone={coordBadge.tone}>{coordBadge.label}</StatusBadge>}
+            <span className="text-xs text-[var(--muted)]">Last successful refresh: {formatTimestamp(d.last_successful_refresh)}</span>
+          </div>
         </SectionHeader>
         {d.source_warning && <p role="status" className="text-sm text-[var(--warning)]">{d.source_warning}</p>}
+        {coord?.skew_message && (coord.skew_status === 'warning' || coord.skew_status === 'blocked') && (
+          <p role="status" className="text-xs text-[var(--warning)]">{coord.skew_message}</p>
+        )}
         {sourceEvidence.isError ? <p role="alert" className="text-sm">Source status could not be checked.</p> : !sourceEvidence.data ? <p role="status" className="ui-description">Checking source status…</p> : (
           <ul className="dashboard-sources" aria-label="Data sources">
             {relevant.map(source => {

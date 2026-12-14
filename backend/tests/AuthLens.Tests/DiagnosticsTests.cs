@@ -47,8 +47,9 @@ public sealed class DiagnosticsTests : IAsyncLifetime
         {
             var report = JsonNode.Parse(await _client.GetStringAsync(path))!;
             var want = expected[name]!;
-            // .NET adds "runtime" (python_version is null) and v2.1.0 adds role_suffixes and role_tcodes; every v1 key is present and no private key leaks into the export.
-            Assert.Equal(Set(want["top"]!), Keys(report).Where(k => k != "runtime").ToHashSet());
+            // .NET adds "runtime" (python_version is null) and v2.1.0 adds role_suffixes, role_tcodes, and path-free coordinated_refresh; every v1 key is present and no private key leaks into the export.
+            Assert.Equal(Set(want["top"]!), Keys(report).Where(k => k is not ("runtime" or "coordinated_refresh")).ToHashSet());
+            Assert.NotNull(report["coordinated_refresh"]);
             Assert.Equal(["roles", "role_suffixes", "role_tcodes", "users", "sod", "employees"], report["sources"]!.AsArray().Select(s => (string)s!["id"]!));
             foreach (var source in report["sources"]!.AsArray())
             {

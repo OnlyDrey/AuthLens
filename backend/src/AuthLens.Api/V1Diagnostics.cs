@@ -123,6 +123,7 @@ public static class V1Diagnostics
             source["error"] = (string?)attempt["status"] == "failed" ? attempt["message"]?.DeepClone() : null;
         }
         result["sources"] = sources;
+        result["coordinated_refresh"] = V1Refresh.CoordinatedSummary(settings, active);
 
         // csv_lifecycle.history: the retained refresh reports, newest first; identifiers only in the private view.
         var history = new JsonArray();

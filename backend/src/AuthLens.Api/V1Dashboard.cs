@@ -169,6 +169,17 @@ public static class V1Dashboard
                 role_distribution = roleDistribution,
                 assignment_distribution = assignmentDistribution,
                 last_successful_refresh = administrator ? IsoTimestamp.Repair((string?)lifecycle?["last_successful_refresh"]) : null,
+                coordinated_refresh = administrator && lifecycle?["coordinated_sap"] is System.Text.Json.Nodes.JsonObject cs ? new
+                {
+                    status = (string?)cs["status"],
+                    last_attempted_at = IsoTimestamp.Repair((string?)cs["last_attempted_at"]),
+                    last_successful_at = IsoTimestamp.Repair((string?)cs["last_successful_at"]),
+                    previous_preserved = (bool?)cs["previous_preserved"] ?? false,
+                    generation_consistency = (string?)cs["generation_consistency"],
+                    skew_status = (string?)cs["skew_status"],
+                    timestamp_skew_seconds = (double?)cs["timestamp_skew_seconds"],
+                    skew_message = (string?)cs["skew_message"],
+                } : null,
                 source_warning = (string?)null,
                 coverage_total = canReview ? coverageTotal : (int?)null,
                 sources = administrator
