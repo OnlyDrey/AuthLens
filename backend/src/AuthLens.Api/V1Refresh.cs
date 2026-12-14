@@ -280,6 +280,7 @@ public static class V1Refresh
                 if (text.Contains("no usable records")) return ("empty", "The CSV contains no usable records (empty or header only). Previous data is retained; use Clear source data to remove it intentionally.");
                 if (text.Contains("changed while being read")) return ("source_changed", "The CSV changed during validation. Wait for the external export to finish, then retry.");
                 if (text.Contains("row width") || text.Contains("malformed")) return ("malformed_csv", "CSV records do not match the expected structure. Review quoting, delimiters and row widths.");
+                if (error.Message.StartsWith("A SoD record is missing required column value(s):", StringComparison.Ordinal)) return ("headers", error.Message);
                 if (new[] { "header", "mapped", "column" }.Any(text.Contains)) return ("headers", "Required headers or column mappings are invalid. Review this source’s CSV import format.");
                 if (text.Contains("utf") || text.Contains("encoding")) return ("encoding", "The CSV encoding is invalid. Review the source encoding and import format.");
                 if (text.Contains("date") || text.Contains("validity")) return ("dates", "Assignment or account dates are invalid. Review date formats and reversed validity intervals.");

@@ -43,7 +43,8 @@ public static class SodSource
             });
             if (row.Values.Any(v => v.Length > 4096 || v.Contains('\0'))) throw new DomainValidationException("SoD contains invalid or oversized fields.");
             if (CsvSpec.Sod.IdentifierFields.Any(f => row[f].Length > 512)) throw new DomainValidationException("A SoD identifier is too long.");
-            if (headers.Where(h => h != "TTEXT").Any(h => row[h].Length == 0)) throw new DomainValidationException("A SoD record is missing a required value.");
+            var missingRequired = headers.Where(h => h != "TTEXT" && row[h].Length == 0).ToList();
+            if (missingRequired.Count > 0) throw new DomainValidationException($"A SoD record is missing required column value(s): {string.Join(", ", missingRequired)}.");
             var slot = row["ACTIVITY_SLOT"];
             if (slot is not ("ACTVT1" or "ACTVT2") || row["ACTIVITY"] != row[slot])
                 throw new DomainValidationException("SoD ACTIVITY_SLOT must be ACTVT1 or ACTVT2 and reference the matching ACTIVITY.");

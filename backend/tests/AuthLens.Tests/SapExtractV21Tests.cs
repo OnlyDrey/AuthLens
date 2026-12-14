@@ -783,4 +783,24 @@ SiteA;One User;user01;user01@example.com;user01@example.com;Procurement;Buyer;Tr
             try { Directory.Delete(root, true); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public void Sod_missing_required_column_values_report_exact_column_names_without_row_data()
+    {
+        var row = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["RISK"] = "SYN_R99", ["RISK_TYPE"] = "", ["RISK_TEXT"] = " ", ["CRITICITY"] = "H",
+            ["ACTVT1"] = "ACT_A", ["ACTVT2"] = "ACT_B", ["ACTIVITY_SLOT"] = "ACTVT1", ["ACTIVITY"] = "ACT_A",
+            ["TCODE"] = "ME21N", ["TTEXT"] = "Create PO",
+        };
+        var error = Assert.Throws<DomainValidationException>(() => SodSource.Build([row]));
+        Assert.Contains("RISK_TYPE", error.Message, StringComparison.Ordinal);
+        Assert.Contains("RISK_TEXT", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("SYN_R99", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("ME21N", error.Message, StringComparison.Ordinal);
+
+        var (category, message) = V1Refresh.Category(error);
+        Assert.Equal("headers", category);
+        Assert.Equal(error.Message, message);
+    }
 }

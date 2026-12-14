@@ -218,12 +218,12 @@ test('RC-BUG-06 & RC-BUG-07: Data Sources Browse host alignment and Source Healt
     const descBox = (await row.locator('xpath=following-sibling::small[1]').boundingBox())!
     expect(descBox.y).toBeGreaterThanOrEqual(inputBox.y + inputBox.height - 1)
 
-    // RC-BUG-07: Source Health 2x2 grid, full-width Employee Directory CSV title, Enabled + Loaded status row below
+    // RC-BUG-07 (updated for 6 v2.1.0 sources): Source Health 3x2 grid on wide desktop, full-width Employee Directory CSV title, Enabled + Loaded status row below
     await page.getByRole('tab', { name: 'Health & Diagnostics', exact: true }).click()
     const sourceGrid = page.locator('.diagnostic-source-grid')
     await expect(sourceGrid).toBeVisible()
     const gridCols = await sourceGrid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length)
-    expect(gridCols).toBe(2)
+    expect(gridCols).toBe(3)
 
     const roleCard = sourceGrid.locator('.source-health-card').filter({ hasText: 'Role Catalogue CSV' })
     await expect(roleCard).toBeVisible()
