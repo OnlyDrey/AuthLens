@@ -1,6 +1,6 @@
 # AuthLens 2.1.0 — Real SAP Data Acceptance Workflow
 
-> **Status:** **In Progress — isolated 2.1.0 acceptance environment prepared; awaiting operator source configuration of real SAP extracts**
+> **Status:** **In Progress — Batch 1 real SAP acceptance, 1:1 reconciliation, performance profiling, and copy-based refresh failure injection PASSED; awaiting 2nd coordinated extraction batch (WP-G recurring refresh) & product owner sign-off**
 > **Target version:** AuthLens `2.1.0` (branch `v2.1.0`, **Development — NOT APPROVED for production**)
 > **Data policy:** This document contains **no real SAP data**, credentials, internal hostnames, or customer identifiers. Execute all steps in an isolated test/acceptance environment (`C:\AuthLens\server-test\v2.1.0-acceptance\data`) — never against a live production host (`C:\ProgramData\AuthLens`).
 
@@ -21,15 +21,74 @@ This checklist defines the repeatable acceptance workflow against the five real 
 
 | Gate / Stage | Status | Notes |
 | --- | --- | --- |
-| Source files available (product owner exports) | **Available (paths pending operator configuration)** | Scheduled direct-to-final-filename SAP exports with installation-specific filenames; second batch available on demand |
-| Six-source configurability & isolated 2.1.0 environment | **Passed (verified)** | All 6 sources verified filename-independent; `Clear source data` (`POST /api/data-sources/{source}/clear`), encoding dropdown (`role_suffixes`/`role_tcodes`), `CopyStableSource`, and `source_in_use` fixes implemented and tested synthetically |
-| Real CSV structural contract validation (WP-B) | **Pending** | Runs read-only once real source paths are configured in the isolated acceptance environment |
-| Real cross-source reconciliation (WP-C) | **Pending** | Independent CSV join reconciliation against AuthLens results |
-| Real data import & functional acceptance (WP-E, items 1–12, 14) | **Pending** | Executed after real sources are configured in isolated environment |
-| Performance & operational readiness (WP-F, item 15) | **Pending** | Measured on real SAP dataset volumes |
-| Operational recurring-refresh acceptance (WP-G, 2nd batch) | **Pending** | Requires second coordinated extraction cycle after initial baseline capture |
+| Source files available (product owner exports) | **Passed (Batch 1 verified; Batch 2 on demand)** | Scheduled direct-to-final-filename SAP exports plus Active Directory CSV validated read-only; initial Q01 (`TYPE`/`TEXT` empty) and Q03 (`FUCNTION_KEY` typo) export defects resolved by product owner in Batch 1 |
+| Six-source configurability & isolated 2.1.0 environment | **Passed (verified)** | All 6 sources verified filename-independent; `Clear source data` (`POST /api/data-sources/{source}/clear`), encoding dropdown (`role_suffixes`/`role_tcodes`), `CopyStableSource`, `source_in_use`, balanced 3×2 six-source UI grids, Host File Picker source title, and schema-only SoD missing-column diagnostics implemented |
+| Real CSV structural contract validation (WP-B) | **Passed (Batch 1, 6/6 sources)** | All 6 CSVs parsed cleanly with 0 bad row widths, 0 duplicate PKs, valid encodings/delimiters, and exact v2.1.0 headers (`sod`: 552 rows / 14 risks; `users`: 9,157 rows / 264 users; `roles`: 1,812 rows / 98 composite bases / 300 effective roles across 11 modules; `role_suffixes`: 4,419 roles; `role_tcodes`: 6,789 mappings; `employees`: 1,768 records) |
+| Real cross-source reconciliation (WP-C) | **Passed (100% 1:1 match)** | Independent Python CSV reconciliation matched AuthLens 2.1.0 API metrics with zero delta across users (264), assignments (9,157; 5,535 active / 3,622 expired / 0 future), active roles (618), active TCodes (5,352), role suffixes (9,157/9,157 = 100%), effective-role TCodes (285/300 = 95%, 15 without TCodes), and SoD conflicts (237 users, 14/14 risks, 676 risk findings, 949 activity findings). Pending product owner confirmation on SAP query scope for `ZO` roles (0/413 in Q05) and empty `COL_FLAG` (0 inherited rows in Q02) |
+| Real data import & functional acceptance (WP-E, items 1–12, 14) | **Passed on Batch 1 (items 1–4, 6–8, 10–12 verified; items 5, 9 partial pending SAP scope confirmation; item 14 copy-based verified)** | Live isolated `accounts`-mode server verified all 6 imports, Data Health §9 (`missing_role_suffix = 0`, `effective_roles_without_tcodes = 15`), Role Lookup/Detail, Access Package, User Directory/Details (`USER_LOCK_RAW = 128` on locked accounts), Compare Users, CSV exports, SoD Overview/Matrices/Explorer, SoD decision write with 6 sources active (`c47c674` fix #1), Period Compare with 42 real multi-assignment pairs (`c47c674` fix #2), and SoD Report preview |
+| Performance & operational readiness (WP-F, item 15) | **Passed (Batch 1)** | Total 6-source initial import `10.8 s`, SQLite `13.79 MB` (+ `6.01 MB` WAL), restart ready `2.31 s`, cold snapshot build `2.37 s`, unchanged Global Refresh `0.81 s`, interactive API queries `18–269 ms`, peak working set `~472 MB` |
+| Operational recurring-refresh acceptance (WP-G) | **Partial — Copy-based failure injection Passed; 2nd real extraction batch Pending** | Disposable-copy scenarios `G1`–`G6` passed (`unchanged`, `missing`, exclusive lock `source_in_use`, truncated mid-row `malformed_csv`, 50% partial drop `needs_confirmation`, and recovery with review decision preserved). Real 2nd coordinated SAP extraction batch pending product owner trigger |
 | Real 2.0.0 upgrade acceptance (item 13) | **Deferred** | Deferred by product owner to a dedicated Upgrade Acceptance phase (automated legacy tests remain passing) |
-| Product owner acceptance sign-off | **Pending** | — |
+| Product owner acceptance sign-off | **Pending** | Pending 2nd extraction batch + confirmation of `ZO` T-code scope, `COL_FLAG` scope, and optional multi-source refresh hardening preference |
+
+## Batch 1 Real Acceptance Evidence (Aggregate Only — 2026-12-14)
+
+All measurements below were collected on an isolated ephemeral `AuthLens.Api.exe` (`2.1.0`, `--auth accounts`, read-only source access, disposable `%TEMP%` data directory deleted upon completion). Zero real SAP usernames, role names, employee details, or risk texts are recorded.
+
+### Structural & Reconciliation Summary (WP-B & WP-C vs WP-E)
+
+| Metric | Independent CSV Join (WP-C) | AuthLens 2.1.0 API (WP-E) | Delta |
+| --- | ---: | ---: | ---: |
+| Composite roles (`ROLE_BASE`) | 98 | 98 (11 functional areas, 0 unclassified) | 0 |
+| Catalogue effective roles (`EFFECTIVE_ROLE`) | 300 | 300 (`285` with TCodes = 95.0%, `15` without) | 0 |
+| SAP users (total / with ≥1 active assignment) | 264 / 264 | 264 / 264 | 0 |
+| Assignment rows (total / active / expired / future) | 9,157 / 5,535 / 3,622 / 0 | 9,157 / 5,535 / 3,622 / 0 | 0 |
+| Distinct active assigned roles / active TCodes | 618 / 5,352 | 618 / 5,352 | 0 |
+| Role Suffixes assignment coverage (`missing_role_suffix`) | 9,157 / 9,157 (100%) | 9,157 / 9,157 (`missing_role_suffix = 0`) | 0 |
+| Employee Directory records / SAP matches | 1,768 | 1,768 (`257/264` = 97.3% matched, `7` missing, `0` ambiguous) | 0 |
+| SoD definitions (total / supported `S`) | 14 / 14 | 14 / 14 | 0 |
+| SoD users with conflicts / triggered risks | 237 / 14 | 237 / 14 | 0 |
+| SoD distinct `(user, risk)` / `(user, activity)` findings | 676 / 949 | 676 / 949 | 0 |
+
+### Measured Performance Baseline (WP-F, Batch 1)
+
+| Operation | Volume / Context | Measured Duration |
+| --- | --- | ---: |
+| Fresh server startup (`--auth accounts`) | Empty SQLite DB | 2,370 ms |
+| Initial import — Role Catalogue (`roles`) | 1,812 rows | 1,338 ms |
+| Initial import — Role Suffixes (`role_suffixes`) | 4,419 rows | 2,134 ms |
+| Initial import — Role Transactions (`role_tcodes`) | 6,789 rows | 2,828 ms |
+| Initial import — User Roles (`users`) | 9,157 rows | 3,511 ms |
+| Initial import — Employee Directory (`employees`) | 1,768 rows | 668 ms |
+| Initial import — SoD Matrix (`sod`) | 552 rows | 275 ms |
+| Total 6-source initial import | 24,497 source rows combined | 10,754 ms |
+| SQLite database footprint after import | `authlens.sqlite3` + WAL | 13.79 MB + 6.01 MB WAL |
+| Restart readiness + cold snapshot build | Post-restart `/api/dashboard` | 2,307 ms + 2,370 ms |
+| Warm `/api/dashboard` / `/api/data-health` | Full 6-source snapshot | 1,614 ms / 252 ms |
+| Role Lookup / Role Detail / Access Package preview | 98 composites, 41 suffixes | 30 ms / 35 ms / 47 ms |
+| User Directory (page 250) / User Detail / Compare Users | 264 users | 81 ms / 28 ms / 56 ms |
+| CSV exports (`users` / `roles`) | 884 KB / 11.5 KB | 108 ms / 26 ms |
+| SoD Risk Matrix / Activity Matrix / Access Explorer | 237 users, 676 risk / 949 activity findings | 174 ms / 158 ms / 269 ms |
+| SoD decision write (`c47c674` fix #1) | 6 active sources | 266 ms (HTTP 200) |
+| SoD period creation (×2) + compare (`c47c674` fix #2) | 42 real multi-assignment user-role pairs | 1,389 ms / 1,157 ms / 2,177 ms (HTTP 200) |
+| SoD formal report preview | Period 1 | 2,746 ms (HTTP 200) |
+| Unchanged Global Refresh (`fast_path`) | 5 Dynamic checked, 1 Static skipped | 808 ms |
+| Process working set (RSS) | Initial / Post-import / Post-restart | 284 MB / 472 MB / 305 MB |
+
+### Copy-Based Refresh Failure Injection (WP-G, Disposable Copies Only)
+
+| Scenario | Simulated Condition | Refresh Result & Preservation |
+| --- | --- | --- |
+| `G1` | Unchanged batch | `status = unchanged`, `unchanged = 5` (`616 ms`) |
+| `G2` | Missing `role_tcodes` file | `status = partial`, `category = missing`, `previous_preserved = true`, active TCodes stayed `5,352` |
+| `G3` | Exclusively locked `role_suffixes` file (`CreateFileW` `dwShareMode=0`) | `status = partial`, `category = source_in_use`, `previous_preserved = true` |
+| `G4` | Truncated mid-row `users` CSV | `status = partial`, `category = malformed_csv`, `previous_preserved = true`, active users `264` / assignments `9,157` |
+| `G5` | Valid-looking 50% truncated `users` CSV | `status = partial`, `category = needs_confirmation`, `previous_preserved = true`, active users `264` / assignments `9,157` |
+| `G6` | Restored valid `users` file | `status = unchanged`, `unchanged = 5` (`398 ms`), recorded SoD `Keep` decision preserved |
+
+### Batch 1 Snapshot Baseline Prefixes (for Batch 2 Delta Verification)
+
+`roles = f00a2a0a5444`, `role_suffixes = 4e119a27993d`, `role_tcodes = 1aa8acc89d0d`, `users = 3ba9c605bea7`, `employees = 634c9ac0a557`, `sod = f8e8decf1e5b`.
 
 ---
 
