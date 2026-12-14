@@ -109,4 +109,19 @@ test.describe('AuthLens 2.1.0 five-extract SAP workflow, USER_LOCK_RAW metadata,
       await expect(page.getByRole('tab', { name: label, exact: true })).toBeVisible()
     }
   })
+
+  test('Health & Diagnostics surfaces coordinated SAP refresh status and 3x2 six-source desktop grid', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await openSettings(page, 'Health & Diagnostics')
+    const coordCard = page.getByLabel('Coordinated SAP refresh status')
+    await expect(coordCard).toBeVisible()
+    await expect(coordCard).toContainText('Coordinated SAP refresh')
+    await expect(coordCard).toContainText('Extraction-generation consistency')
+    await expect(coordCard).toContainText('Employee Directory (AD, independent)')
+
+    const gridCols = await page.locator('.diagnostic-source-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(/\s+/).length)
+    expect(gridCols).toBe(3)
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
+    expect(overflow).toBe(false)
+  })
 })
