@@ -62,18 +62,26 @@ public sealed class V1Settings(WriteCoordinator writer, IDbContextFactory<AuthLe
     public Task<JsonObject> UpdateAsync(int? expectedRevision, Action<JsonObject> mutate, string actor, Func<AuthLensDb, CancellationToken, Task>? alsoInTransaction, CancellationToken cancellation) =>
         writer.WriteAsync(async (db, ct) =>
         {
-            var row = await db.Settings.FirstOrDefaultAsync(ct);
-            var current = Materialize(row);
-            if (expectedRevision is { } expected && (int)current["revision"]! != expected)
-                throw new ImportConflictException("Settings changed. Reload this page before saving again.");
-            mutate(current);
+            var current = await ApplyInTransactionAsync(db, expectedRevision, mutate, actor, ct);
             if (alsoInTransaction is not null) await alsoInTransaction(db, ct);
-            var revision = (row?.Revision ?? 0) + 1;
-            current["revision"] = revision;
-            if (row is null) db.Settings.Add(row = new SettingsDocument { Json = "{}" });
-            (row.Revision, row.Json, row.UpdatedUtc, row.UpdatedBy) = (revision, current.ToJsonString(), clock.GetUtcNow().UtcDateTime, actor);
             return current;
         }, cancellation);
+
+    /// <summary>Applies <paramref name="mutate"/> inside an already-open write transaction so coordinated dataset activation and lifecycle metadata
+    /// commit or roll back atomically together.</summary>
+    public async Task<JsonObject> ApplyInTransactionAsync(AuthLensDb db, int? expectedRevision, Action<JsonObject> mutate, string actor, CancellationToken ct)
+    {
+        var row = await db.Settings.FirstOrDefaultAsync(ct);
+        var current = Materialize(row);
+        if (expectedRevision is { } expected && (int)current["revision"]! != expected)
+            throw new ImportConflictException("Settings changed. Reload this page before saving again.");
+        mutate(current);
+        var revision = (row?.Revision ?? 0) + 1;
+        current["revision"] = revision;
+        if (row is null) db.Settings.Add(row = new SettingsDocument { Json = "{}" });
+        (row.Revision, row.Json, row.UpdatedUtc, row.UpdatedBy) = (revision, current.ToJsonString(), clock.GetUtcNow().UtcDateTime, actor);
+        return current;
+    }
 
     /// <summary>Validation of a settings save from the UI (v1 AppConfig is a strict model): no unknown fields, the same JSON kinds as the v1 defaults,
     /// and no attempt to change server-managed fields such as source paths. Returns the error or null.</summary>

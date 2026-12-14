@@ -13,9 +13,12 @@ public static class Sources
 {
     public const string Roles = "roles", RoleSuffixes = "role_suffixes", RoleTcodes = "role_tcodes", Users = "users", Sod = "sod", Employees = "employees";
     public static readonly string[] All = [Roles, RoleSuffixes, RoleTcodes, Users, Sod, Employees];
+    /// <summary>The five interdependent SAP CSV extracts refreshed and activated as one coordinated group. Employee Directory (AD) stays independent.</summary>
+    public static readonly string[] SapGroup = [Roles, RoleSuffixes, RoleTcodes, Users, Sod];
     public static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
     public static bool IsKnown(string source) => All.Contains(source, StringComparer.Ordinal);
+    public static bool IsSapSource(string source) => SapGroup.Contains(source, StringComparer.Ordinal);
 
     /// <summary>Streams the canonical records of a CSV. SoD keeps only the core headers plus mapped optional metadata.</summary>
     public static (IEnumerable<IReadOnlyDictionary<string, string>> Records, ImportReport Report) Read(string source, string path, CancellationToken cancellation, CsvProfile? profile = null)

@@ -17,6 +17,23 @@ public sealed class ImportConflictException(string message) : Exception(message)
 
 public sealed record ImportResult(long DatasetId, string Status, string ContentHash, int Records, bool Suspicious, IReadOnlyList<string> Anomalies, DiffCounts Diff, int Invalidated);
 
+/// <summary>A staged, validated candidate revision ready for atomic single-source or coordinated SAP activation. Never active until committed.</summary>
+public sealed record StagedCandidate(
+    string Source,
+    long DatasetId,
+    long? EvaluatedAgainst,
+    string? PreviousContentHash,
+    string ContentHash,
+    int RecordCount,
+    bool Suspicious,
+    IReadOnlyList<IReadOnlyDictionary<string, string>> Records,
+    IReadOnlyList<string> Warnings,
+    string ReportJson,
+    string EvaluationJson,
+    IReadOnlyList<string> Anomalies,
+    DiffCounts Diff,
+    DateTime? SourceModifiedUtc);
+
 public sealed record JobOutcome(string? ResultJson, Func<AuthLensDb, CancellationToken, Task>? Atomic);
 
 public sealed class JobContext(Job job, string owner, JobQueue queue, CancellationToken cancellation)
@@ -202,6 +219,201 @@ public sealed class ImportService(WriteCoordinator writer, IDbContextFactory<Aut
         await NotifyCommittedAsync(committed ?? [], logger);
         PruneManagedCopies();
         return confirmed;
+    }
+
+    /// <summary>Stages one CSV file into a Staged (or Held) dataset without activating it. Used by coordinated SAP refresh and independent AD refresh.</summary>
+    public async Task<StagedCandidate> StageCandidateAsync(
+        string source,
+        string stagedFilePath,
+        string fileName,
+        AuthLens.Domain.Csv.CsvProfile? profile,
+        ImportCheckSettings? checks,
+        DateTime? sourceModifiedUtc,
+        CancellationToken ct)
+    {
+        if (!Sources.IsKnown(source)) throw new DomainValidationException("Unknown import source.");
+        var (records, report) = Sources.Read(source, stagedFilePath, ct, profile);
+        using var enumerator = records.GetEnumerator();
+        if (!enumerator.MoveNext())
+            throw new DomainValidationException("The CSV contains no usable records. Previous data is retained; use Clear source data to remove it intentionally.");
+
+        var dataset = await writer.WriteAsync(async (db, c) =>
+        {
+            var revision = (await db.Datasets.Where(d => d.Source == source).MaxAsync(d => (int?)d.Revision, c) ?? 0) + 1;
+            var created = new Dataset { Source = source, Revision = revision, Status = DatasetStatus.Staged, FileName = fileName, CreatedUtc = clock.GetUtcNow().UtcDateTime };
+            db.Datasets.Add(created);
+            return created;
+        }, ct);
+
+        try
+        {
+            using var hasher = new ContentHasher();
+            var staged = new List<IReadOnlyDictionary<string, string>>();
+            var batch = new List<DatasetRecord>(BatchSize);
+            async Task FlushAsync()
+            {
+                if (batch.Count == 0) return;
+                var rows = batch.ToList();
+                batch.Clear();
+                await writer.WriteAsync((db, _) => { db.DatasetRecords.AddRange(rows); return Task.CompletedTask; }, ct);
+            }
+            do
+            {
+                ct.ThrowIfCancellationRequested();
+                var record = enumerator.Current;
+                var json = Sources.Serialize(record);
+                hasher.Add(json);
+                batch.Add(new DatasetRecord { DatasetId = dataset.Id, Ordinal = staged.Count, Payload = json });
+                staged.Add(record);
+                if (batch.Count == BatchSize) await FlushAsync();
+            }
+            while (enumerator.MoveNext());
+            await FlushAsync();
+            var contentHash = hasher.Finish();
+
+            // Single-source domain validation first (catches schema/identifier/date/SoD errors immediately before holding or activating).
+            var current = await snapshots.GetAsync(ct);
+            ValidateModel(source, staged, report.Warnings, current, fileName, contentHash);
+
+            await using var read = await factory.CreateDbContextAsync(ct);
+            var active = await read.Datasets.AsNoTracking().FirstOrDefaultAsync(d => d.Source == source && d.Status == DatasetStatus.Active, ct);
+            var previous = await SnapshotService.RecordsAsync(read, active?.Id, ct);
+            var evaluation = ImportChecks.Evaluate(source, previous, staged, checks ?? new ImportCheckSettings());
+            var diff = ImportChecks.Diff(source, previous, staged);
+            var held = evaluation.Suspicious;
+            var evaluationJson = JsonSerializer.Serialize(new { evaluated_against = active?.Id, previous_content_hash = active?.ContentHash, evaluation.Suspicious, anomalies = evaluation.Anomalies, old = evaluation.Old, @new = evaluation.New, diff }, Sources.Json);
+            var reportJson = JsonSerializer.Serialize(report, Sources.Json);
+
+            await writer.WriteAsync(async (db, c) =>
+            {
+                var target = await db.Datasets.FirstAsync(d => d.Id == dataset.Id, c);
+                var managed = ManagedSourceFiles.Capture(Path.GetDirectoryName(db.Database.GetDbConnection().DataSource)!, source, stagedFilePath, fileName);
+                var storedReport = JsonNode.Parse(reportJson)!.AsObject();
+                storedReport["managed_source"] = managed;
+                if (sourceModifiedUtc is { } modified) storedReport["source_modified_at"] = DateTime.SpecifyKind(modified, DateTimeKind.Utc).ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'+00:00'", System.Globalization.CultureInfo.InvariantCulture);
+                (target.ContentHash, target.RecordCount, target.ReportJson, target.EvaluationJson) = (contentHash, staged.Count, storedReport.ToJsonString(), evaluationJson);
+                target.Status = held ? DatasetStatus.Held : DatasetStatus.Staged;
+            }, ct);
+
+            return new StagedCandidate(source, dataset.Id, active?.Id, active?.ContentHash, contentHash, staged.Count, held, staged,
+                report.Warnings.ToList(), reportJson, evaluationJson, evaluation.Anomalies.Select(a => a.Message).ToList(), diff, sourceModifiedUtc);
+        }
+        catch
+        {
+            // Never leave an incomplete Staged dataset row unmarked on validation failure or cancellation.
+            try { await DiscardStagedAsync([dataset.Id], CancellationToken.None); }
+            catch (Exception error) when (error is not OutOfMemoryException) { }
+            throw;
+        }
+    }
+
+    /// <summary>Validates a coordinated SAP candidate set together by building the cross-source domain models (RoleSuffixes, RoleTcodes, Catalogue,
+    /// UserDirectory, SoD) using staged candidate records combined with active unchanged/Static sources. Returns removed user review keys when Users changed.</summary>
+    public async Task<IReadOnlyList<string>> ValidateCoordinatedSetAsync(IReadOnlyDictionary<string, StagedCandidate> candidates, CancellationToken ct)
+    {
+        var current = await snapshots.GetAsync(ct);
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var roleSuffixes = candidates.TryGetValue(Sources.RoleSuffixes, out var rs)
+            ? RoleSuffixCatalog.Build(rs.Records)
+            : current.RoleSuffixes;
+        var roleTcodes = candidates.TryGetValue(Sources.RoleTcodes, out var rt)
+            ? RoleTcodeCatalog.Build(rt.Records)
+            : current.RoleTcodes;
+        RoleCatalogue catalogue;
+        if (candidates.TryGetValue(Sources.Roles, out var r))
+            catalogue = CatalogueBuilder.Build(r.Records, roleTcodes);
+        else if (candidates.ContainsKey(Sources.RoleTcodes) && current.Ids.Roles is { } activeRolesId)
+            catalogue = CatalogueBuilder.Build(await SnapshotService.RecordsAsync(db, activeRolesId, ct), roleTcodes);
+        else
+            catalogue = current.Catalogue;
+
+        IReadOnlyList<string> removed = [];
+        if (candidates.TryGetValue(Sources.Users, out var u))
+        {
+            var newKeys = Sources.ReviewKeys(UserDirectoryBuilder.Build(u.Records, catalogue, roleSuffixes, roleTcodes));
+            removed = Sources.ReviewKeys(current.Users).Where(k => !newKeys.Contains(k)).Order(StringComparer.Ordinal).ToList();
+        }
+        else if ((candidates.ContainsKey(Sources.Roles) || candidates.ContainsKey(Sources.RoleSuffixes) || candidates.ContainsKey(Sources.RoleTcodes)) && current.Ids.Users is { } activeUsersId)
+        {
+            // Verify existing active users still join cleanly against the updated SAP catalogue/suffix/tcode candidates.
+            _ = UserDirectoryBuilder.Build(await SnapshotService.RecordsAsync(db, activeUsersId, ct), catalogue, roleSuffixes, roleTcodes);
+        }
+
+        if (candidates.TryGetValue(Sources.Sod, out var s))
+            SodSource.Build(s.Records, s.Warnings.Where(w => !w.StartsWith("Optional field ", StringComparison.Ordinal)));
+
+        return removed;
+    }
+
+    /// <summary>Atomically activates all staged candidates in ONE SQLite BEGIN IMMEDIATE write transaction. Either every source in the batch activates
+    /// together with matching timestamps, review invalidations, and caller-supplied metadata updates, or the entire transaction rolls back cleanly.</summary>
+    public async Task<Dictionary<string, Dataset>> ActivateCoordinatedAsync(
+        IReadOnlyList<StagedCandidate> candidates,
+        IReadOnlyList<string> removedUserKeys,
+        Func<AuthLensDb, Dictionary<string, Dataset>, DateTime, CancellationToken, Task>? inSameTransaction = null,
+        CancellationToken ct = default)
+    {
+        var activated = await writer.WriteAsync(async (db, c) =>
+        {
+            var now = clock.GetUtcNow().UtcDateTime;
+            var targets = new Dictionary<string, Dataset>(StringComparer.Ordinal);
+            var retiring = new List<Dataset>();
+
+            // Phase 1: optimistic concurrency check across every candidate before mutating any row.
+            foreach (var candidate in candidates)
+            {
+                if (candidate.Suspicious) throw new ImportConflictException($"Candidate for '{candidate.Source}' is held and cannot be activated without explicit confirmation.");
+                var active = await db.Datasets.FirstOrDefaultAsync(d => d.Source == candidate.Source && d.Status == DatasetStatus.Active, c);
+                if (active?.Id != candidate.EvaluatedAgainst)
+                    throw new ImportConflictException($"Another revision of '{candidate.Source}' was activated after this refresh was staged; retry the refresh.");
+                var target = await db.Datasets.FirstOrDefaultAsync(d => d.Id == candidate.DatasetId && d.Status == DatasetStatus.Staged, c)
+                    ?? throw new ImportConflictException($"Staged revision for '{candidate.Source}' is no longer available.");
+                if (active is not null) retiring.Add(active);
+                targets[candidate.Source] = target;
+            }
+
+            // Phase 2: retire all previous Active rows first (unique filtered active-per-source index).
+            if (retiring.Count > 0)
+            {
+                foreach (var old in retiring) old.Status = DatasetStatus.Retired;
+                await db.SaveChangesAsync(c);
+            }
+
+            // Phase 3: activate all candidate rows with one coordinated ActivatedUtc timestamp.
+            foreach (var target in targets.Values)
+            {
+                target.Status = DatasetStatus.Active;
+                target.ActivatedUtc = now;
+            }
+            await db.SaveChangesAsync(c);
+
+            // Phase 4: record review invalidations for removed user assignments in the same transaction.
+            if (removedUserKeys.Count > 0 && targets.TryGetValue(Sources.Users, out var usersDataset))
+                foreach (var key in removedUserKeys)
+                    db.ReviewInvalidations.Add(new ReviewInvalidation { AssignmentKey = key, DatasetId = usersDataset.Id, CreatedUtc = now });
+
+            if (inSameTransaction is not null)
+                await inSameTransaction(db, targets, now, c);
+
+            return targets;
+        }, ct);
+
+        await NotifyCommittedAsync(committed ?? [], logger);
+        PruneManagedCopies();
+        return activated;
+    }
+
+    /// <summary>Marks unactivated Staged datasets as Discarded so abandoned candidates are never mistaken for active data and managed copies can be pruned.</summary>
+    public async Task DiscardStagedAsync(IEnumerable<long> datasetIds, CancellationToken ct)
+    {
+        var ids = datasetIds.Distinct().ToList();
+        if (ids.Count == 0) return;
+        await writer.WriteAsync(async (db, c) =>
+        {
+            var rows = await db.Datasets.Where(d => ids.Contains(d.Id) && d.Status == DatasetStatus.Staged).ToListAsync(c);
+            foreach (var row in rows) row.Status = DatasetStatus.Discarded;
+        }, ct);
+        PruneManagedCopies();
     }
 
     /// <summary>After a committed activation: observers (the assignment lifecycle memory) run best effort; a failure never fails the import, and the next

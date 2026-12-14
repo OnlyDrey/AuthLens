@@ -172,6 +172,7 @@ public static partial class V1DataSources
         api.MapPost("/data/cancel", async (JobQueue queue, DataLoadGate gate, CancellationToken ct) =>
         {
             if (gate.CurrentJob is var job and > 0) await queue.RequestCancelAsync(job, ct);
+            gate.CancelActiveRefresh();
             return Results.Ok(new { status = "canceled" });
         });
 
@@ -208,7 +209,11 @@ public static partial class V1DataSources
                 {
                     s[PathField[source]] = "";
                     if (source == "employees") s["employee_snapshot_id"] = null;
-                    if (s["data_lifecycle"] is JsonObject lifecycle && lifecycle["sources"] is JsonObject sources) sources.Remove(source);
+                    if (s["data_lifecycle"] is JsonObject lifecycle)
+                    {
+                        if (lifecycle["sources"] is JsonObject sources) sources.Remove(source);
+                        if (Sources.IsSapSource(source)) RefreshCoordination.RecordIndividualSapChange(lifecycle, source, Stamp(http.RequestServices.GetRequiredService<TimeProvider>()), "clear");
+                    }
                 }, Actors.Name(http), async (db, token) =>
                 {
                     foreach (var active in await db.Datasets.Where(d => d.Source == source && d.Status == DatasetStatus.Active).ToListAsync(token))
@@ -385,6 +390,7 @@ public static partial class V1DataSources
                 }
                 var lifecycle = s["data_lifecycle"]!.AsObject();
                 lifecycle["sources"]![source] = new JsonObject { ["snapshot"] = dataset.ContentHash, ["path"] = recordedPath, ["imported_at"] = stamp, ["checked_at"] = stamp };
+                if (Sources.IsSapSource(source)) RefreshCoordination.RecordIndividualSapChange(lifecycle, source, stamp, "select");
                 RecordHistory(lifecycle, reportId, refresh);
                 if (confirmation is not null)
                 {
@@ -593,10 +599,34 @@ public static partial class V1DataSources
     }
 }
 
-/// <summary>One CSV load at a time per server (v1 loader semantics) and the job the cancel button stops. Per host, never process-wide static state.</summary>
+/// <summary>One CSV load at a time per server (v1 loader semantics) and the job or coordinated refresh the cancel button stops. Per host, never process-wide static state.</summary>
 public sealed class DataLoadGate
 {
     private long _currentJob;
+    private readonly Lock _cancelLock = new();
+    private CancellationTokenSource? _activeRefresh;
     public SemaphoreSlim Loading { get; } = new(1, 1);
     public long CurrentJob { get => Interlocked.Read(ref _currentJob); set => Interlocked.Exchange(ref _currentJob, value); }
+
+    public CancellationTokenSource BeginRefresh(CancellationToken caller)
+    {
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(caller);
+        lock (_cancelLock) _activeRefresh = linked;
+        return linked;
+    }
+
+    public void EndRefresh(CancellationTokenSource linked)
+    {
+        lock (_cancelLock) { if (ReferenceEquals(_activeRefresh, linked)) _activeRefresh = null; }
+        linked.Dispose();
+    }
+
+    public void CancelActiveRefresh()
+    {
+        lock (_cancelLock)
+        {
+            try { _activeRefresh?.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+    }
 }

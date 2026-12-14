@@ -54,6 +54,7 @@ public static class AuthLensHost
         builder.Services.AddSingleton<SessionStore>();
         builder.Services.AddSingleton<V1Settings>();
         builder.Services.AddSingleton<DataLoadGate>();
+        builder.Services.AddSingleton(new RefreshCoordinationOptions());
         builder.Services.AddSingleton<RefreshScheduleState>();
         builder.Services.AddSingleton<FunctionalGroupStore>();
         builder.Services.AddSingleton<LogoStore>();
