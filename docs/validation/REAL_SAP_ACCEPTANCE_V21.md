@@ -1,6 +1,6 @@
 # AuthLens 2.1.0 — Real SAP Data Acceptance Workflow
 
-> **Status:** **Passed with documented limitations — Batch 1 closed (ZO & `COL_FLAG` confirmed), Coordinated SAP Refresh + Atomic Activation implemented and verified (`CR-01`–`CR-28`), and Batch 2 Release acceptance + failure injection + performance profiling completed; real changed-data Batch 2 delta & live in-place Release Playwright check pending operator stop of elevated PID 3700**
+> **Status:** **Passed with documented limitations — Batch 1 closed (ZO & `COL_FLAG` confirmed), Coordinated SAP Refresh + Atomic Activation implemented and verified (`CR-01`–`CR-28`), in-place Release build + all 14/14 focused Playwright tests passed, and Batch 2 Release acceptance + failure injection + performance profiling completed; ready for authorized Full Local Regression**
 > **Target version:** AuthLens `2.1.0` (branch `v2.1.0`, **Development — NOT APPROVED for production**)
 > **Data policy:** This document contains **no real SAP data**, credentials, internal hostnames, or customer identifiers. Execute all steps in an isolated test/acceptance environment (`C:\AuthLens\server-test\v2.1.0-acceptance\data`) — never against a live production host (`C:\ProgramData\AuthLens`).
 
@@ -29,7 +29,7 @@ This checklist defines the repeatable acceptance workflow against the five real 
 | Performance & operational readiness (WP-F, item 15) | **Passed (Batch 1)** | Total 6-source initial import `10.8 s`, SQLite `13.79 MB` (+ `6.01 MB` WAL), restart ready `2.31 s`, cold snapshot build `2.37 s`, unchanged Global Refresh `0.81 s`, interactive API queries `18–269 ms`, peak working set `~472 MB` |
 | Operational recurring-refresh acceptance (WP-G / WP-H) | **Passed with documented limitations** | Batch 2 in `C:\temp\AuthLens` (`09:14:53`–`09:14:56`, 3 s spread) was verified against a cloned Batch 1 backup DB on Release `AuthLens.Api.exe`: unchanged fast-path verified (`1,486 ms` incl. `500 ms` stability window, `skew = 3s`, `generation_consistency = inferred_within_window`; `2,204 ms` / `mixed_static_dynamic` with Static SoD); real-data disposable-copy failure injection (`H4-1`–`H4-6`) verified coordinated hold on missing/locked/malformed/50%-truncated files while another SAP source had valid changes, 45m timestamp-skew warning, atomic activation (`2,008 ms`, concurrent Dashboard `490 ms`), recovery (`2,035 ms`), and preservation of SoD `Keep` decision & Period 1 (`676` findings). Because real Batch 2 content was identical to Batch 1, real-data changed-record delta activation remains covered synthetically (`CR-01`–`CR-28`) and on disposable copies (`H4-5`/`H4-6`), not yet on a naturally changed real SAP batch |
 | Real 2.0.0 upgrade acceptance (item 13) | **Deferred** | Deferred by product owner to a dedicated Upgrade Acceptance phase (automated legacy tests remain passing) |
-| Product owner acceptance sign-off | **Pending** | Pending review of Batch 2 handover, operator-authorized in-place Release Playwright check (after stopping elevated PID 3700), and authorization to proceed to Full Local Regression |
+| Product owner acceptance sign-off | **Pending** | Ready for product owner sign-off and authorization to execute Full Local Regression |
 
 ## Batch 1 Real Acceptance Evidence (Aggregate Only — 2026-12-14)
 
