@@ -88,8 +88,8 @@ for (const theme of ['light', 'dark']) test(`Component Library: the category tab
   expect(facts.overflowX).toBe('auto')
   expect(facts.scrollbarWidth).toBe('auto') // the application scrollbar styling is not switched off
   expect(facts.padding).toBe('8px')
-  expect(facts.bar).toBe('5px') // the token size (headless browsers hide scrollbars, so the styling is read from the pseudo-element)
-  expect(facts.tokenSize).toBe('5px')
+  expect(facts.bar).toBe('11px') // UIUX-BUG-03 scrollbar token size (headless browsers hide scrollbars, so the styling is read from the pseudo-element)
+  expect(facts.tokenSize).toBe('11px')
   expect(facts.underline).toBe('2px')
   expect(facts.gapBelowTab).toBeGreaterThanOrEqual(7) // about 8px between the active underline and the scrollbar
   expect(facts.thumb).not.toBe('rgba(0, 0, 0, 0)') // the thumb uses the accent token

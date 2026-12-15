@@ -86,7 +86,7 @@ test('automatic directory import, feature persistence, manager drill-down and fa
   await expect(page.getByRole('button',{name:'Apply settings',exact:true})).toBeDisabled()
   await activateCSV(page,'employees',csv)
   expect((await settings(request)).employee_csv_path).toBe(csv)
-  await page.getByRole('tab', { name: 'Features', exact: true }).click()
+  await selectSettingsSection(page, 'Features')
   await expect(page.getByRole('switch', {name:'Employee Directory feature',exact:true})).toHaveAttribute(
     'aria-checked',
     'false',
@@ -256,7 +256,7 @@ for (const { theme, width } of layoutMatrix([800, 1280])) {
         path: `${out}/data-sources-${theme}-${width}.png`,
         fullPage: true,
       })
-      await page.getByRole('tab', { name: 'Features', exact: true }).click()
+      await selectSettingsSection(page, 'Features')
       await expect(page.getByRole('switch', {name:'Employee Directory feature',exact:true})).toHaveAttribute(
         'aria-checked',
         'true',
@@ -327,7 +327,8 @@ test('directory import and clear preserve independent catalogue filters, compari
   await page.goto('/#session=browser-test-session')
   await goTo(page, 'Role Lookup')
   const search = page.getByPlaceholder('Search roles by name or description...')
-  await search.fill('finance')
+  await search.fill('Example admin')
+  await expect(page.getByRole('article', { name: 'Example admin', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Add to comparison', exact: true }).first().click()
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
   await selectSettingsSection(page, 'Data Sources')
@@ -335,15 +336,17 @@ test('directory import and clear preserve independent catalogue filters, compari
   await activateCSV(page,'employees',csv)
   await expect(page.getByRole('region', { name: 'Directory import preview' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Back to AuthLens', exact: true }).click()
-  await expect(search).toHaveValue('finance')
+  await expect(search).toHaveValue('Example admin')
   await expect(page.getByRole('button', { name: 'Remove from comparison', exact: true })).toHaveCount(1)
   expect(await sapGeneration()).toBe(before)
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
+  await selectSettingsSection(page, 'Data Sources')
+  await page.getByRole('tab', { name: 'Employee Directory', exact: true }).click()
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Clear source data', exact: true }).click()
   await expect(page.getByLabel('Employee Directory CSV location', { exact: true })).toHaveValue('')
   await page.getByRole('button', { name: 'Back to AuthLens', exact: true }).click()
-  await expect(search).toHaveValue('finance')
+  await expect(search).toHaveValue('Example admin')
   await expect(page.getByRole('button', { name: 'Remove from comparison', exact: true })).toHaveCount(1)
   expect(await sapGeneration()).toBe(before)
 })
@@ -372,14 +375,14 @@ test('explicit import, independent feature toggles, retained data and Diagnostic
   const dependency=await (await request.get('/api/employees/status',{headers})).json()
   expect(dependency.enabled).toBe(true); expect(dependency.loaded).toBe(true); expect(dependency.dependency_satisfied).toBe(false)
   await page.getByRole('button',{name:'Open settings',exact:true}).click()
-  await page.getByRole('tab',{name:'Health & Diagnostics',exact:true}).click()
+  await selectSettingsSection(page, 'Health & Diagnostics')
   await page.getByRole('tab',{name:'Storage & Logs',exact:true}).click()
   await page.getByText('Source locations and storage details',{exact:true}).click()
   await page.getByRole('tab',{name:'Source Health',exact:true}).click()
   const directoryCard=page.getByRole('region',{name:'Employee Directory CSV',exact:true});await directoryCard.getByText('Technical details',{exact:true}).click();await directoryCard.getByRole('button',{name:'Locations and diagnostics',exact:true}).click()
   await expect(page.getByRole('region',{name:'Employee Directory diagnostics'})).toContainText('Enable User–Role Mapping')
   await page.keyboard.press('Escape')
-  await page.getByRole('tab',{name:'Features',exact:true}).click()
+  await selectSettingsSection(page, 'Features')
   await page.getByRole('switch',{name:'User–Role Mapping feature',exact:true}).click()
   await page.getByRole('button',{name:'Apply settings',exact:true}).click()
   await expect(page.getByRole('status').filter({ hasText: 'Settings saved successfully.' })).toBeVisible()

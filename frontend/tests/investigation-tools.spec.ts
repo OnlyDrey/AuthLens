@@ -179,7 +179,7 @@ test('comparison filters roles, validity and derived transactions with inspectab
   await expect(table).toContainText('ZC:SHARED:ENP')
   await page
     .getByLabel('Assignment validity', { exact: true })
-    .selectOption('unknown')
+    .selectOption('expired')
   await expect(
     page.getByText('No matching transactions.', { exact: false }),
   ).toBeVisible()
@@ -187,6 +187,10 @@ test('comparison filters roles, validity and derived transactions with inspectab
     .getByLabel('Comparison section', { exact: true })
     .selectOption('roles')
   await page.getByRole('button',{name:'Clear comparison difference',exact:true}).click()
+  await expect(table).toContainText('ZC:OLD')
+  await page
+    .getByLabel('Assignment validity', { exact: true })
+    .selectOption('active')
   await expect(table).toContainText('ZC:UNKNOWN')
 })
 test('user selectors search alternate SAP email observations without guessing identities', async ({
@@ -242,7 +246,7 @@ test('comparison metrics filter results, sorting persists and inline evidence pr
   await page
     .getByRole('button', { name: 'Clear comparison difference', exact: true })
     .click()
-  await expect(table.locator('tbody>tr')).toHaveCount(2)
+  await expect(table.locator('tbody>tr')).toHaveCount(3) // ZC:SHARED:ENP, ZC:ONLY_A, and open-ended active ZC:UNKNOWN (v2.1.0)
   await page.getByLabel('Sort comparison', { exact: true }).selectOption('a')
   await setDescending(page, true)
   await expect(table.locator('tbody>tr').first()).toContainText('ZC:SHARED:ENP')

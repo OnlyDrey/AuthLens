@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { selectSettingsSection } from './support'
 import { cleanup, enableSod, headers, seedGovernance } from './sod-fixture'
 
 let directory: string
@@ -9,7 +10,7 @@ const mainNavigation = (page: any) => page.getByRole('navigation', { name: 'Main
 const features = async (page: any) => {
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Features', exact: true }).click()
+  await selectSettingsSection(page, 'Features')
   return page.getByRole('region', { name: 'Segregation of Duties feature settings', exact: true })
 }
 

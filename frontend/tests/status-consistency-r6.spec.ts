@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { cleanup, createPeriod, openSod, seedGovernance } from './sod-fixture'
-import { goTo } from './support'
+import { goTo, selectSettingsSection } from './support'
 
 let directory = ''
 test.beforeEach(async ({ request }) => { directory = await seedGovernance(request, 'static'); await createPeriod(request, 'Status period') })
@@ -36,11 +36,11 @@ test('status labels are never lowercase enum values and Enabled, Disabled, Stati
   await openSod(page); await check()
   await goTo(page, 'Review Periods'); await check() // a Reviews page since e457ab6 (NAV-3)
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Health & Diagnostics', exact: true }).click(); await check()
+  await selectSettingsSection(page, 'Health & Diagnostics'); await check()
   const enabled = page.locator('.evidence-badge', { hasText: /^(Enabled|Disabled)$/ })
   await expect.poll(() => enabled.count()).toBeGreaterThan(0)
   for (let index = 0; index < await enabled.count(); index++) await expect(enabled.nth(index).locator('svg')).toHaveCount(1)
-  await page.getByRole('tab', { name: 'SoD Risk Configuration', exact: true }).click(); await check()
+  await selectSettingsSection(page, 'SoD Risk Configuration'); await check()
 })
 
 for (const theme of ['light', 'dark']) test(`keyboard focus is one visible, rounded ring across the SoD pages and Settings (${theme})`, { tag: ['@visual', '@a11y'] }, async ({ page, request }) => {
@@ -68,6 +68,6 @@ for (const theme of ['light', 'dark']) test(`keyboard focus is one visible, roun
   await page.getByRole('link', { name: 'Risk Matrix', exact: true }).click()
   expect(await walk(60)).toEqual([])
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'SoD Risk Configuration', exact: true }).click()
+  await selectSettingsSection(page, 'SoD Risk Configuration')
   expect(await walk(45)).toEqual([])
 })

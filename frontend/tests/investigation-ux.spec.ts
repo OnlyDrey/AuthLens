@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
-import { headers, openFilters, closeFilters, backendFixture, postConfiguration, goTo } from './support'
+import { headers, openFilters, closeFilters, backendFixture, postConfiguration, goTo, selectSettingsSection } from './support'
 let directory = ''
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
@@ -124,8 +124,8 @@ for (const theme of ['dark', 'light']) for (const width of [1280, 800]) {
     await expect(page.getByRole('region', { name: 'Release role details', exact: true })).toContainText('assignment records')
     await shot('release-role-details')
     await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-    await page.getByRole('tab', { name: 'Data Sources', exact: true }).click()
-    await expect(page.getByLabel('CSV file location', { exact: true })).toBeVisible()
+    await selectSettingsSection(page, 'Data Sources')
+    await expect(page.getByLabel('Role Catalogue CSV location', { exact: true })).toBeVisible()
     await page.getByText('Advanced import format and column mapping',{exact:true}).click()
     await expect(page.locator('.preview-metrics > div').filter({has:page.getByText('Catalogue roles',{exact:true})}).locator('dd')).toHaveText('2')
     await shot('source-role-catalogue')
@@ -152,7 +152,7 @@ for (const theme of ['dark', 'light']) for (const width of [1280, 800]) {
     await expect(sourceTab).toHaveCSS('text-decoration-line','none')
     await page.mouse.move(0,0)
     await expect(sourceTab).toHaveCSS('background-color',activeBackground)
-    await expect(page.getByLabel('CSV file location', { exact: true })).toBeHidden()
+    await expect(page.getByLabel('Role Catalogue CSV location', { exact: true })).toBeHidden()
     for(const [label,count] of [['SAP users','7'],['Assignments','13']]) await expect(page.locator('.preview-metrics > div').filter({has:page.getByText(label,{exact:true})}).locator('dd')).toHaveText(count)
     await shot('source-user-access')
     const userPanel = page.getByRole('tabpanel', { name: 'User Access', exact: true })
@@ -175,8 +175,8 @@ test('import source tabs preserve independent drafts, automatic scans and long U
   await page.route('**/api/user-import/preview', async route => route.fulfill({ json: { parsed_rows: 1, unique_users: 1, assignments: 1, duplicate_rows: 0, warnings: [] } }))
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Data Sources', exact: true }).click()
-  const rolePath = await page.getByLabel('CSV file location', { exact: true }).inputValue()
+  await selectSettingsSection(page, 'Data Sources')
+  const rolePath = await page.getByLabel('Role Catalogue CSV location', { exact: true }).inputValue()
   await page.getByRole('tab', { name: 'User Access', exact: true }).click()
   await page.getByText('Advanced import format and column mapping',{exact:true}).click()
   await page.getByLabel('User CSV file location', { exact: true }).fill(longPath)
@@ -185,10 +185,10 @@ test('import source tabs preserve independent drafts, automatic scans and long U
   await page.getByRole('button', { name: 'Detect user columns', exact: true }).click()
   await expect.poll(() => detections).toBeGreaterThan(1)
   await page.getByRole('tab', { name: 'Role Catalogue', exact: true }).click()
-  await expect(page.getByLabel('CSV file location', { exact: true })).toHaveValue(rolePath)
+  await expect(page.getByLabel('Role Catalogue CSV location', { exact: true })).toHaveValue(rolePath)
   await page.getByRole('tab', { name: 'User Access', exact: true }).click()
   await expect(page.getByLabel('User CSV file location', { exact: true })).toHaveValue(longPath)
-  await expect(page.getByLabel('CSV file location', { exact: true })).toBeHidden()
+  await expect(page.getByLabel('Role Catalogue CSV location', { exact: true })).toBeHidden()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
 })
 
@@ -197,7 +197,7 @@ test('mapping popup scrolls selected long options into view and reopens by mouse
   await page.route('**/api/user-import/headers', route => route.fulfill({ json: { detected_columns: columns, issues: [] } }))
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Data Sources', exact: true }).click()
+  await selectSettingsSection(page, 'Data Sources')
   await page.getByRole('tab', { name: 'User Access', exact: true }).click()
   await page.getByText('Advanced import format and column mapping',{exact:true}).click()
   const combo = page.getByRole('combobox', { name: 'User column USER_TYPE', exact: true })

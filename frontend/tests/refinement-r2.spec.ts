@@ -98,7 +98,7 @@ test('Dashboard uses primary KPI cards, Access Landscape, Account Review and Dir
   await expect(review.locator('.progress-summary-value')).toContainText('%')
   const directory = dashboard.getByRole('region', { name: 'Directory & Identity Health', exact: true })
   await expect(directory).toBeVisible()
-  await expect(directory.getByRole('button', { name: 'Position changes', exact: true })).toBeVisible()
+  await expect(directory.locator('[data-metric="position_changes"]')).toContainText('Position changes')
 })
 
 test('Dashboard charts show real counts, expose tooltips and drill down', async ({ page }) => {
@@ -147,7 +147,7 @@ test('Directory match donut shows exact percentages as text with mutually exclus
     await expect(quality.getByRole('img', { name: new RegExp(`SAP identity match coverage: ${percent.replace('.', '\\.')}`) })).toBeVisible()
   }
   const directory = section(page, 'Directory & Identity Health')
-  await expect(directory.getByRole('list', { name: 'Position changes', exact: true }).getByRole('button', { name: 'Position changes', exact: true })).toBeVisible()
+  await expect(directory.getByRole('list', { name: 'Position changes', exact: true }).locator('[data-metric="position_changes"]')).toContainText('Position changes')
 })
 
 test('Role Distribution keeps five areas in the card, shows all in a dialog and never stretches neighbouring cards', async ({ page }) => {
@@ -158,7 +158,7 @@ test('Role Distribution keeps five areas in the card, shows all in a dialog and 
   await expect(card.getByRole('button', { name: /^Investigate .* catalogue roles$/ })).toHaveCount(5)
   const heights = async () => Promise.all(['Access Landscape', 'Directory & Identity Health', 'Account Review', 'Role Distribution', 'Assignment Distribution'].map(async name => Math.round((await section(page, name).boundingBox())!.height)))
   const before = await heights()
-  const trigger = card.getByRole('button', { name: 'Show all 7 areas' })
+  const trigger = card.getByRole('button', { name: 'All 7 areas' })
   await trigger.click()
   const dialog = page.getByRole('dialog', { name: 'Role Distribution by SAP area' })
   await expect(dialog.getByRole('button', { name: /^Investigate .* catalogue roles$/ })).toHaveCount(7)
@@ -197,7 +197,7 @@ test('Assignment Distribution has five ranges with counts, shares, a common scal
   await expect(bar('0–5')).toHaveAttribute('title', /50\.0% of 8 SAP users/)
   await expect(bar('31+')).toContainText('0%')
   const width = (band: string) => bar(band).locator('.chart-fill').evaluate(el => Math.round(parseFloat((el as HTMLElement).style.width)))
-  expect([await width('0–5'), await width('6–10'), await width('11–20'), await width('21–30'), await width('31+')]).toEqual([100, 50, 25, 25, 0]) // one scale for all bars
+  expect([await width('0–5'), await width('6–10'), await width('11–20'), await width('21–30'), await width('31+')]).toEqual([50, 25, 13, 13, 0]) // percentage-of-total scale (DSH-01)
   await expect(card.getByText(/Historical and unknown intervals/)).toHaveCount(0)
   await card.getByRole('button', { name: 'About Assignment Distribution' }).click()
   await expect(page.getByText(/Historical and unknown intervals are excluded/)).toBeVisible()
@@ -260,7 +260,7 @@ test('Data Sources section shows only relevant sources with honest, source-speci
   await page.reload()
   await expect(area.getByRole('button', { name: /^SoD Matrix: Ready/ })).toContainText('40 matrix records')
   await expect(area.getByRole('button', { name: /^User–Role Mapping: Ready/ })).toContainText(`264 users · ${await localeNumber(page, 5120)} assignment records`) // users and assignment records are different counts; grouping follows the locale
-  await expect(area.getByRole('listitem')).toHaveCount(4)
+  await expect(area.getByRole('listitem')).toHaveCount(6)
 })
 
 test('User Access role rows keep a compact module badge beside the description and an unbroken role codeblock', async ({ page }) => {

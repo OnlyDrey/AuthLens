@@ -71,7 +71,8 @@ test('inline long-role comparison preserves all validity evidence and swap ident
  const table=page.getByRole('table',{name:'User comparison evidence',exact:true})
  const row=table.getByRole('row').filter({has:page.getByRole('cell').filter({hasText:actual})}).first()
  await expect(table).toContainText(actual);await expect(table.getByText('Wildcard match',{exact:true})).toHaveCount(0)
- for(const text of ['Active assignment','Expired assignment','Future assignment','Unknown validity'])await expect(table.getByText(text,{exact:true}).first()).toBeVisible()
+ for(const text of ['Active assignment','Expired assignment','Future assignment'])await expect(table.getByText(text,{exact:true}).first()).toBeVisible()
+ await expect(row.getByText('Active assignment',{exact:true})).toHaveCount(3) // explicit active, open-ended v2.1.0 active, and User B active
  await expect(table.getByRole('button',{name:`Copy role identifier ${actual}`,exact:true})).toHaveCount(1) // the compared role is shown once; its evidence rows no longer repeat it
  await expect(row).toBeVisible();await expect(page.getByRole('button',{name:'Swap users',exact:true})).toBeVisible();await page.getByRole('button',{name:'Swap users',exact:true}).click()
  await expect(page.getByRole('combobox',{name:'User A',exact:true})).toHaveValue(/^SYN_B(\s·|$)/);await expect(page.getByRole('combobox',{name:'User B',exact:true})).toHaveValue(/^SYN_A(\s·|$)/)
@@ -88,7 +89,7 @@ test('release matrix preserves distinct counts with compact keyboard-accessible 
 })
 
 test('validated user preview searches response-only identity fields without changing totals or active data',async({page,request})=>{
- await page.goto('/#session=browser-test-session');await page.getByRole('button',{name:'Open settings',exact:true}).click();await page.getByRole('tab',{name:'Data Sources',exact:true}).click();await page.getByRole('tab',{name:'User Access',exact:true}).click()
+ await page.goto('/#session=browser-test-session');await page.getByRole('button',{name:'Open settings',exact:true}).click();await selectSettingsSection(page,'Data Sources');await page.getByRole('tab',{name:'User Access',exact:true}).click()
  await page.getByText('Advanced import format and column mapping',{exact:true}).click()
  const source=page.getByRole('region',{name:'User access CSV configuration',exact:true});await source.getByRole('button',{name:'Preview user import',exact:true}).click()
  const preview=source.getByRole('region',{name:'Import preview',exact:true});await expect(preview.getByRole('row')).toHaveCount(8)
@@ -134,7 +135,7 @@ test('compact evidence retains exact dates, horizontal identifiers and keyboard 
  const active=evidence.getByRole('button',{name:'Active assignment',exact:true});await active.click()
  const popup=page.getByRole('dialog',{name:`Assignment validity for ${actual}`,exact:true})
  await expect(popup).toContainText('01.01.2000');await expect(popup).toContainText('31.12.9999');await popup.screenshot({path:info.outputPath('assignment-popover.png')});await page.keyboard.press('Escape');await expect(active).toBeFocused()
- const unknown=page.getByRole('button',{name:'Unknown validity',exact:true}).first();await unknown.click();await expect(popup.locator('dd').nth(0)).toHaveText('Unknown');await expect(popup.locator('dd').nth(1)).toHaveText('Unknown');await page.keyboard.press('Escape')
+ const openEnded=page.getByRole('button',{name:'Active assignment',exact:true}).nth(1);await openEnded.click();await expect(popup.locator('dd').nth(0)).toHaveText('Unknown');await expect(popup.locator('dd').nth(1)).toHaveText('Unknown');await page.keyboard.press('Escape')
 })
 test('one matrix shows each strategy key once, PR and PO through the filter, with backend distinct users (NAV-6)',async({page})=>{
  const matrix=[['PR','SH'],['PO','SH'],['PR','ZZ']].map(([document_type,release_group])=>({document_type,user_group:'SYN_GROUP',release_group,release_strategy:'N6',user_count:2}))

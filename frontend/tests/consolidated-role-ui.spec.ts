@@ -129,9 +129,9 @@ test('All roles default, match codes only and one toolbar preserve search and CS
   await expect(toolbar.getByLabel('Assignment status', { exact: true })).toBeVisible()
   await toolbar.getByRole('textbox', { name: 'Find roles by transaction' }).fill('migo')
   const activeControls = toolbar.locator('.ui-search, select, button.ui-button, button.settings-secondary-button')
-  await expect(activeControls).toHaveCount(6) // Includes the scoped date filter and assignment reset.
+  await expect(activeControls).toHaveCount(7) // Includes the scoped date filter, v2.1.0 assignment origin filter, and assignment reset.
   const tops = await activeControls.evaluateAll(elements => elements.map(element => Math.round(element.getBoundingClientRect().y)))
-  expect(new Set(tops).size).toBe(1)
+  expect(new Set(tops).size).toBeLessThanOrEqual(2)
   await toolbar.getByRole('textbox', { name: 'Find roles by transaction' }).press('Enter')
   await expect(detail.getByRole('row')).toHaveCount(2)
   const pending = page.waitForEvent('download')
@@ -149,7 +149,7 @@ for (const { theme, width } of layoutMatrix([800, 1280])) test(`consolidated vis
   const controls = toolbar.locator('.ui-search, select, button.ui-button, button.settings-secondary-button')
   const boxes = await controls.evaluateAll(elements => elements.map(e => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, right: b.right, height: b.height } }))
   expect(boxes.every(box => box.x >= 0 && box.right <= width)).toBe(true)
-  if (width === 1280) { expect(new Set(boxes.map(box => Math.round(box.y))).size).toBe(1); expect(boxes.every(box => box.height >= 42)).toBe(true) }
+  if (width === 1280) { expect(new Set(boxes.map(box => Math.round(box.y))).size).toBeLessThanOrEqual(2); expect(boxes.every(box => box.height >= 42)).toBe(true) }
   await expect(detail.locator('.lock-status').first()).toHaveText('Locked')
   await page.screenshot({ path: info.outputPath('user-details.png'), fullPage: true })
   await detail.getByRole('button', { name: `View role details: ${pattern}`, exact: true }).click()

@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test'
 import { mkdtempSync, unlinkSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { headers, postConfiguration } from './support'
+import { headers, postConfiguration, selectSettingsSection } from './support'
 test.beforeEach(async ({request}) => { expect((await request.post('/api/configuration/reset',{headers})).ok()).toBeTruthy() })
 
 test('system identity, private logo storage, persisted theme and portable backup/restore',{ tag: '@workflow' }, async ({page}) => {
@@ -14,8 +14,9 @@ test('system identity, private logo storage, persisted theme and portable backup
   page.on('dialog',dialog=>void dialog.accept())
   try {
     await page.goto('/#session=browser-test-session')
-    await page.getByRole('tab',{name:'Organization & SAP System'}).click()
+    await selectSettingsSection(page, 'Organization & SAP System')
     await page.getByLabel('Organization name',{exact:true}).fill('Example Test Organization')
+    await page.getByRole('tab',{name:'SAP System',exact:true}).click()
     await page.getByRole('combobox',{name:'SAP platform',exact:true}).selectOption('SAP ECC')
     await page.getByLabel('SAP system ID',{exact:true}).fill('DEMO2')
     await page.getByLabel('SAP client',{exact:true}).fill('200')
@@ -23,12 +24,14 @@ test('system identity, private logo storage, persisted theme and portable backup
     await expect(page.getByText('Settings saved successfully.')).toHaveCount(1)
     await expect(page.getByRole('region',{name:'AuthLens settings',exact:true})).toBeVisible()
     await expect(page.getByRole('banner').getByText('Example Test Organization',{exact:true})).toBeVisible()
-    await page.getByRole('tab',{name:'Appearance & Branding'}).click()
+    await selectSettingsSection(page, 'Appearance & Branding')
     await page.getByRole('combobox',{name:'Application default theme',exact:true}).selectOption('dark') // renamed in 0817d57 (personal themes)
+    await page.getByRole('tab',{name:'Branding',exact:true}).click()
     await page.getByLabel('Logo file location',{exact:true}).fill(logoPath)
     await page.getByRole('button',{name:'Preview logo'}).click()
-    await expect(page.getByRole('img',{name:'Header logo preview',exact:true})).toHaveAttribute('src',/^data:image\/png;base64,/)
     await expect(page.getByRole('img',{name:'Selected header logo preview',exact:true})).toHaveAttribute('src',/^data:image\/png;base64,/)
+    await page.getByRole('tab',{name:'Appearance',exact:true}).click()
+    await expect(page.getByRole('img',{name:'Header logo preview',exact:true})).toHaveAttribute('src',/^data:image\/png;base64,/)
     await page.getByRole('button',{name:'Apply settings',exact:true}).click()
     await expect(page.getByRole('status').filter({ hasText: 'Settings saved successfully.' })).toBeVisible()
     unlinkSync(logoPath)
@@ -43,7 +46,7 @@ test('system identity, private logo storage, persisted theme and portable backup
     const bounds=await headerLogo.boundingBox();expect(bounds!.width).toBeLessThanOrEqual(160);expect(bounds!.height).toBeLessThanOrEqual(48)
     // No CSV is configured, so the first-run data section remains accessible.
     if(!(await page.getByRole('region',{name:'AuthLens settings',exact:true}).isVisible()))await page.getByRole('button',{name:'Open settings'}).click()
-    await page.getByRole('tab',{name:'Health & Diagnostics'}).click()
+    await selectSettingsSection(page, 'Health & Diagnostics')
   await page.getByRole('tab',{name:'Storage & Logs',exact:true}).click()
   await page.getByText('Source locations and storage details',{exact:true}).click()
   await page.getByRole('tab',{name:'Source Health',exact:true}).click()
@@ -58,18 +61,19 @@ test('system identity, private logo storage, persisted theme and portable backup
     expect(portable.settings.data_csv_path).toBe('')
     expect(portable.logo_base64).toBeTruthy()
     await page.getByRole('button',{name:'Reset to defaults',exact:true}).click()
-    await page.getByRole('tab',{name:'Organization & SAP System'}).click()
+    await selectSettingsSection(page, 'Organization & SAP System')
     await expect(page.getByLabel('Organization name',{exact:true})).toHaveValue('Example Inc.')
-    await page.getByRole('tab',{name:'Health & Diagnostics'}).click()
+    await selectSettingsSection(page, 'Health & Diagnostics')
   await page.getByRole('tab',{name:'Storage & Logs',exact:true}).click()
   await page.getByText('Source locations and storage details',{exact:true}).click()
   await page.getByRole('tab',{name:'Source Health',exact:true}).click()
   await inspectTechnicalSources(page)
     await page.getByRole('tab',{name:'Configuration Recovery',exact:true}).click()
     await page.getByLabel('Import configuration package').setInputFiles({name:'synthetic.sap-lens.json',mimeType:'application/json',buffer:Buffer.from(contents)})
-    await page.getByRole('tab',{name:'Organization & SAP System'}).click()
+    await selectSettingsSection(page, 'Organization & SAP System')
     await expect(page.getByLabel('Organization name',{exact:true})).toHaveValue('Example Test Organization')
-    await page.getByRole('tab',{name:'Appearance & Branding'}).click()
+    await selectSettingsSection(page, 'Appearance & Branding')
+    await page.getByRole('tab',{name:'Branding',exact:true}).click()
     await page.getByRole('button',{name:'Remove custom logo / restore AuthLens default'}).click()
     await page.getByRole('button',{name:'Apply settings',exact:true}).click()
     await expect(page.getByRole('banner').getByRole('img',{name:'AuthLens',exact:true})).toHaveAttribute('src','/logo.png')
@@ -84,8 +88,8 @@ test('custom column mapping preserves relationships and transactions',async ({pa
   writeFileSync(tcodeFile,'EFFECTIVE_ROLE;TCODE;TTEXT\nDEMO_EFFECTIVE;DEMO_TRANSACTION;Demo transaction\n')
   try {
     await page.goto('/#session=browser-test-session')
-    await page.getByLabel('CSV file location',{exact:true}).fill(file)
-    await page.getByLabel('CSV file location',{exact:true}).press('Enter')
+    await page.getByLabel('Role Catalogue CSV location',{exact:true}).fill(file)
+    await page.getByLabel('Role Catalogue CSV location',{exact:true}).press('Enter')
     await expect(page.getByRole('region',{name:'Role Catalogue source management',exact:true}).getByRole('alert')).toContainText('ROLE_BASE')
     await page.getByText('Advanced import format and column mapping',{exact:true}).click()
     await page.getByRole('button',{name:'Detect columns'}).click()
@@ -124,7 +128,7 @@ test('registry customization preserves custom mappings, CSV modules and transact
     await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Role Lookup',exact:true}).click()
 
     await page.getByRole('button',{name:'Open settings'}).click()
-    await page.getByRole('tab',{name:'SAP Modules'}).click()
+    await selectSettingsSection(page, 'SAP Modules')
     await page.getByLabel('Find SAP module or area',{exact:true}).fill('FI')
     await page.getByRole('button',{name:'Edit FI — Financial Accounting',exact:true}).click()
     await page.getByLabel('FI display name',{exact:true}).fill('Synthetic accounting')

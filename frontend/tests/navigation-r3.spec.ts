@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { cleanup, headers, openSod, seedGovernance } from './sod-fixture'
-import { postConfiguration, goTo } from './support'
+import { postConfiguration, goTo, selectSettingsSection } from './support'
 
 let directory = ''
 test.beforeEach(async ({ request }) => { directory = await seedGovernance(request, 'static') })
@@ -95,7 +95,7 @@ test('secondary navigation, explorer and SoD settings actions carry icons and re
   await expect(users).toHaveClass(/ui-button/); await expect(users.locator('svg')).toHaveCount(1)
   // SoD risk configuration lives in Settings
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'SoD Risk Configuration', exact: true }).click()
+  await selectSettingsSection(page, 'SoD Risk Configuration')
   for (const name of ['Risks', 'Activities']) await expect(page.getByRole('tab', { name, exact: true }).locator('svg')).toHaveCount(1)
   // Source details are not repeated on every row: the edit dialog carries them
   await expect(page.getByRole('button', { name: /^Source details for risk / })).toHaveCount(0)

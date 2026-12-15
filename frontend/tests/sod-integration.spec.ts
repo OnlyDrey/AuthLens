@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test'
+import { selectSettingsSection } from './support'
 import {writeFileSync} from 'node:fs'
 import path from 'node:path'
 import {cellButton,cleanup,enableSod,headers,names,openSod,seedGovernance} from './sod-fixture'
@@ -9,7 +10,7 @@ const matrix=(second:string)=>`RISK,CRITICITY,RISK_TYPE,RISK_TEXT,ACTVT1,ACTVT2,
 
 test('SoD-only refresh updates open findings without changing the SAP revision and the catalogue export lists risks',async({page,request})=>{
  directory=await seedGovernance(request,'dynamic')
- await page.goto('/#session=browser-test-session');await page.getByRole('button',{name:'Open settings',exact:true}).click();await page.getByRole('tab',{name:'SoD Risk Configuration',exact:true}).click()
+ await page.goto('/#session=browser-test-session');await page.getByRole('button',{name:'Open settings',exact:true}).click();await selectSettingsSection(page, 'SoD Risk Configuration')
  const exported=await request.get('/api/sod/catalogue/export',{headers});expect(exported.ok()).toBeTruthy();const csv=await exported.text();expect(csv).toContain('EXPLANATION_NO');expect(csv).toContain('R1');expect(csv).toContain('R2')
  await openSod(page,'Access Explorer');const table=page.getByRole('table',{name:'User risk table',exact:true});await expect(table).toContainText('R1');await expect(table.getByRole('row').filter({hasText:names.a})).toHaveCount(2)
  const before=(await(await request.get('/api/configuration',{headers})).json()).data_revision

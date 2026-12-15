@@ -16,14 +16,14 @@ test.beforeEach(async({request})=>{
 test.afterEach(async({request})=>{await request.post('/api/configuration/reset',{headers});rmSync(directory,{recursive:true,force:true})})
 async function settings(page:any){await page.goto('/#session=browser-test-session');await page.getByRole('button',{name:'Open settings',exact:true}).click();await selectSettingsSection(page,'SoD Risk Configuration')}
 test('SoD source uses shared automatic import and snapshot preview controls',async({page,request})=>{
- await settings(page);await page.getByRole('tab',{name:'Data Sources',exact:true}).click();await page.getByRole('tab',{name:'SoD Matrix',exact:true}).click()
+ await settings(page);await selectSettingsSection(page, 'Data Sources');await page.getByRole('tab',{name:'SoD Matrix',exact:true}).click()
  await expect(page.getByRole('tab',{name:'SoD Matrix',exact:true})).toHaveAttribute('aria-selected','true')
  const source=page.getByRole('region',{name:'SoD Matrix source management',exact:true});await expect(source.getByRole('textbox',{name:'SoD Matrix CSV location',exact:true})).toHaveValue(path.join(directory,'synthetic-sod.csv'))
  await source.getByRole('button',{name:'Preview data',exact:true}).click();const dialog=page.getByRole('dialog',{name:'SoD Matrix source inspection',exact:true});await expect(dialog.getByRole('columnheader',{name:'ACTIVITY_SLOT',exact:true}).first()).toBeVisible();await expect(dialog.getByRole('table',{name:'Imported source records'}).getByRole('cell',{name:'ACTVT1',exact:true}).first()).toBeVisible();await page.keyboard.press('Escape')
  const replacement=path.join(directory,'replacement.csv');writeFileSync(replacement,matrix.replaceAll('SYN01','SYN02'))
  await source.getByRole('textbox',{name:'SoD Matrix CSV location',exact:true}).fill(replacement);await source.getByRole('textbox',{name:'SoD Matrix CSV location',exact:true}).press('Enter');await expect(source.getByRole('status').filter({hasText:'Completed · 2 source records'})).toBeVisible()
  const result=await(await request.get('/api/sod/catalogue?current=current',{headers})).json();expect(result.items.map((item:any)=>item.risk_id)).toEqual(['SYN02'])
- await page.getByRole('tab',{name:'SoD Risk Configuration',exact:true}).click();await expect(page.getByRole('row').filter({has:page.getByRole('button',{name:'Edit SoD risk SYN01',exact:true})})).toContainText('Historical · excluded from current analysis')
+ await selectSettingsSection(page, 'SoD Risk Configuration');await expect(page.getByRole('row').filter({has:page.getByRole('button',{name:'Edit SoD risk SYN01',exact:true})})).toContainText('Historical · excluded from current analysis')
 })
 test('SoD catalogue edits preserve imported definitions and bulk disable requires explicit confirmation',async({page,request})=>{
  await settings(page);await page.getByRole('button',{name:'Edit SoD risk SYN01',exact:true}).click();const dialog=page.getByRole('dialog',{name:'SoD risk SYN01',exact:true})

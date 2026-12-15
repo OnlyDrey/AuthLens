@@ -1,5 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
-import { headers } from './support'
+import { headers, selectSettingsSection } from './support'
 const config = async (request: APIRequestContext) => (await (await request.get('/api/configuration', { headers })).json()).settings
 test.beforeEach(async ({ request }) => { await request.post('/api/configuration/reset', { headers }) })
 test.afterEach(async ({ request }) => { await request.post('/api/configuration/reset', { headers }) })
@@ -7,7 +7,7 @@ test.afterEach(async ({ request }) => { await request.post('/api/configuration/r
 async function open(page: Page) {
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Runtime & Scheduling', exact: true }).click()
+  await selectSettingsSection(page, 'Runtime & Scheduling')
   return page.getByRole('region', { name: 'Scheduled refresh', exact: true })
 }
 

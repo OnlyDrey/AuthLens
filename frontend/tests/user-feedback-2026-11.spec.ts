@@ -44,13 +44,17 @@ test.describe('with SoD governance data', () => {
     await page.getByRole('link', { name: names.a, exact: true }).first().click()
     const progress = page.getByRole('region', { name: 'Role review progress' })
     await expect(progress).toBeVisible()
-    const text = await progress.getByText(/\d+\/\d+ roles reviewed/).innerText()
-    const [done, total] = text.match(/(\d+)\/(\d+)/)!.slice(1).map(Number)
+    const summaries = await progress.getByText(/\d+\s*\/\s*\d+\s+reviewed/).allInnerTexts()
+    let done = 0, total = 0
+    for (const entry of summaries) {
+      const match = entry.match(/(\d+)\s*\/\s*(\d+)/)
+      if (match) { done += Number(match[1]); total += Number(match[2]) }
+    }
     expect(total).toBeGreaterThan(0)
     await progress.getByRole('button', { name: 'Open review' }).click()
     const panel = page.locator('.ui-side-panel')
     await expect(panel.getByRole('tab', { name: new RegExp(`^Roles ${done}/${total}`) })).toBeVisible()
-    await expect(progress).toContainText('removal recommended (not yet removed in SAP)')
+    await expect(progress).toContainText('Removal recommended')
   })
 })
 

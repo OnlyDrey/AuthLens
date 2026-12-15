@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { selectSettingsSection } from './support'
 import { cleanup, openSod, seedGovernance } from './sod-fixture'
 
 let directory = ''
@@ -20,7 +21,7 @@ for (const width of [375, 800, 1280]) test(`Review Context: the evaluation infor
 test('Settings SAP Modules labels the classification as Module and Submodule', async ({ page }) => {
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'SAP Modules', exact: true }).click()
+  await selectSettingsSection(page, 'SAP Modules')
   const labels = await page.locator('.module-tile-grid span').allInnerTexts()
   const classes = labels.filter((text) => /^(module|submodule|functional area|product|component|technology)\b/i.test(text.trim()))
   expect(classes.length).toBeGreaterThan(5)

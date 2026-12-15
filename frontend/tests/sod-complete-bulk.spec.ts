@@ -4,7 +4,7 @@ import path from 'node:path'
 import {seedGovernance,cleanup,names,headers,openSod} from './sod-fixture'
 let directory=''
 const readRole='ZC:MM:SYN_READ:CDK',family='ZC:MM:SYN_READ:*'
-async function importSource(request:APIRequestContext,source:'roles'|'users'){
+async function importSource(request:APIRequestContext,source:'roles'|'role_suffixes'|'role_tcodes'|'users'){
  const settings=(await(await request.get('/api/configuration',{headers})).json()).settings
  expect((await request.post(`/api/data-sources/${source}/select`,{headers,data:{path:path.join(directory,`${source}.csv`),mode:'static',revision:settings.revision}})).ok()).toBeTruthy()
 }
@@ -12,9 +12,13 @@ test.beforeEach(async({request})=>{
  directory=await seedGovernance(request)
  const profile=await(await request.get('/api/reviewer-profile',{headers})).json()
  expect((await request.post('/api/reviewer-profile',{headers,data:{display_name:'Synthetic Bulk Reviewer',expected_revision:profile.revision}})).ok()).toBeTruthy()
- const catalogue=path.join(directory,'roles.csv'),users=path.join(directory,'users.csv')
- writeFileSync(catalogue,readFileSync(catalogue,'utf8')+`${family},Synthetic reporting,ZS:REPORT,X9\nZC:MM:SYN_BUY:*,Synthetic purchasing,ZS:BUY,X1\n`)
+ const catalogue=path.join(directory,'roles.csv'),suffixes=path.join(directory,'role_suffixes.csv'),tcodes=path.join(directory,'role_tcodes.csv'),users=path.join(directory,'users.csv')
+ writeFileSync(catalogue,readFileSync(catalogue,'utf8')+`MM,${family},Synthetic reporting,ZS:REPORT,Synthetic report,${family},ZS:REPORT\nMM,ZC:MM:SYN_BUY:*,Synthetic purchasing,ZS:BUY,Synthetic buy,ZC:MM:SYN_BUY:*,ZS:BUY\n`)
  await importSource(request,'roles')
+ writeFileSync(suffixes,readFileSync(suffixes,'utf8')+`ZC,MM,ZC:MM:SYN_READ:,CDK,${readRole},,Synthetic reporting\nZC,MM,ZC:MM:SYN_READ:,ENO,ZC:MM:SYN_READ:ENO,,Synthetic reporting\nZC,MM,ZC:MM:SYN_BUY:,CDK,ZC:MM:SYN_BUY:CDK,,Synthetic purchasing\n`)
+ await importSource(request,'role_suffixes')
+ writeFileSync(tcodes,readFileSync(tcodes,'utf8')+`ZS:REPORT,X9,Synthetic X9\nZS:BUY,X1,Synthetic X1\n`)
+ await importSource(request,'role_tcodes')
  writeFileSync(users,readFileSync(users,'utf8')+`${names.a},${readRole},FIN,20000101,99991231\n${names.c}_ONLY,${readRole},FIN,20000101,99991231\n${names.c},ZC:MM:SYN_READ:ENO,P2P,20000101,99991231\n${names.b},ZC:MM:SYN_BUY:CDK,P2P,20000101,99991231\n`)
  await importSource(request,'users')
 })

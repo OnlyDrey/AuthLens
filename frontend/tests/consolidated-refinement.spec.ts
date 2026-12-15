@@ -125,7 +125,7 @@ test.describe('SoD views', () => {
     const box = await bar.boundingBox(), head = await title.boundingBox()
     expect(Math.abs((box!.y + box!.height / 2) - (head!.y + head!.height / 2))).toBeLessThan(40) // one row with the title
     for (const name of ['Risks', 'Activities']) await expect(bar.getByRole('button', { name, exact: true })).toBeVisible()
-    const card = page.getByRole('region', { name: 'Review period progress' }).or(page.locator('[aria-label="Review period progress"]'))
+    const card = page.getByRole('region', { name: 'Review period and approval' }).or(page.locator('[aria-label="Review period and approval"]'))
     // Review periods are retained history, so the empty state is only expected while no period exists.
     const periods = (await (await request.get('/api/sod/periods', { headers })).json()).items as { deleted_at?: string | null }[]
     if (!periods.some((period) => !period.deleted_at)) {
@@ -238,11 +238,13 @@ test.describe('SoD views', () => {
     const menu = page.getByRole('group', { name: 'Synthetic menu period actions' })
     for (const name of ['Review in Risk Matrix', 'View Activity Matrix', 'View work queue', 'Delete…']) await expect(menu.getByRole('button', { name }).locator('svg')).toBeVisible()
     await page.keyboard.press('Escape')
-    // NAV-4: the reports are Review Reports in the Reports module; the Work Queue stays in Reviews.
+    // NAV-4 / RPT-01: reports open from the consolidated Reports catalog dialog; the Work Queue stays in Reviews.
     await goTo(page, 'Review Reports')
+    await page.getByRole('button', { name: /Formal Access Review/i }).click()
+    const reportDialog = page.getByRole('dialog', { name: 'Formal Access Review', exact: true })
+    await expect(reportDialog.getByRole('textbox', { name: 'Prepared by' })).toBeVisible()
+    await reportDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     const reviewViews = page.getByRole('navigation', { name: 'Review views', exact: true })
-    await expect(page.locator('details.sod-report-details').first()).toHaveAttribute('open', '')
-    await expect(page.getByRole('textbox', { name: 'Prepared by' })).toBeVisible()
     await goTo(page, 'Work Queue'); await expect(reviewViews.getByRole('link', { name: 'Work Queue', exact: true })).toHaveAttribute('aria-current', 'page')
     const queue = page.getByRole('table', { name: 'SoD review work queue' })
     await expect(queue.locator('tbody tr').first().locator('.role-identifier')).toHaveCount(1)

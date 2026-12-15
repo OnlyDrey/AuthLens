@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { selectSettingsSection } from './support'
 import { cleanup, headers, names, seedGovernance } from './sod-fixture'
 
 let directory = ''
@@ -165,7 +166,7 @@ test('a write interrupted by a connection loss reports failure, keeps the typed 
   const name = `Interrupted ${Date.now().toString(36)}`
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Functional Groups', exact: true }).click()
+  await selectSettingsSection(page, 'Functional Groups')
   await page.getByRole('button', { name: 'New group', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'New Functional Group' })
   await dialog.getByLabel('Name').fill(name)

@@ -486,7 +486,7 @@ test('unparsed release roles and unknown assignment dates remain visible without
   await page.getByRole('button', { name: 'Back to Release Access', exact: true }).click()
   await list.getByRole('button', { name: 'Release role details', exact: true }).filter({ hasText: 'PO_REL_ST_G2_N2' }).click()
   const assignments = detail.getByRole('region', { name: 'Release role user assignments', exact: true })
-  await expect(assignments).toContainText('Unknown validity')
+  await expect(assignments).toContainText('Active assignment')
   await expect(assignments.getByRole('cell', { name: 'Unknown', exact: true })).toHaveCount(2)
   await openDates(page)
   await expect(detail.locator('.release-assignment-toolbar').getByRole('button',{name:/^Assignment date filters/})).toBeVisible()

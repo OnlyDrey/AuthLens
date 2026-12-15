@@ -183,7 +183,7 @@ test('unchanged and skipped sources are neutral, while partial errors preserve s
   await expect(banner).toContainText('All data is up to date')
   await expect(banner).toContainText('2 CSV sources checked')
   await expect(banner).toContainText('2 unchanged')
-  await expect(banner).toContainText('2 skipped') // disabled SoD and static Employee Directory; both remain outside the refresh
+  await expect(banner).toContainText('4 skipped') // disabled SoD, static Employee Directory, and unconfigured v2.1.0 Role Suffixes & Role Transactions
   await expect(
     banner.getByRole('button', { name: 'View Changes' }),
   ).toHaveCount(0)
@@ -192,7 +192,9 @@ test('unchanged and skipped sources are neutral, while partial errors preserve s
   rmSync(users)
   await refresh(page)
   banner = page.getByLabel('Refresh result', { exact: true })
-  await expect(banner).toContainText('Refresh completed with errors')
+  await expect(banner).toContainText('Coordinated SAP refresh held — previous dataset retained')
+  await expect(banner).toContainText('1 held')
+  await expect(banner).toContainText('1 failed')
   await expect(
     banner.getByRole('button', { name: 'View Changes' }),
   ).toHaveCount(0)

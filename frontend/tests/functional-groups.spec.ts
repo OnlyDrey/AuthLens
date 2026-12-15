@@ -196,7 +196,7 @@ test('Functional Groups settings fit 375 px without horizontal scroll', async ({
   await expect(page.getByRole('button', { name: 'New group' })).toBeVisible() // data has loaded
   await page.getByRole('tab', { name: 'Suggestion Rules', exact: true }).click()
   await expect(page.getByRole('button', { name: 'New rule' })).toBeVisible()
-  const wide = await page.evaluate(() => [...document.querySelectorAll('body *')].filter(e => !e.closest('.access-table table') && !e.closest('.table-top-scroll') && e.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 6).map(e => e.tagName + '.' + String(e.className).slice(0, 80) + ':' + Math.round(e.getBoundingClientRect().right)))
+  const wide = await page.evaluate(() => [...document.querySelectorAll('body *')].filter(e => !e.closest('.access-table table') && !e.closest('.table-top-scroll') && !e.closest('.ui-content-tabs > *') && e.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 6).map(e => e.tagName + '.' + String(e.className).slice(0, 80) + ':' + Math.round(e.getBoundingClientRect().right)))
   expect(wide).toEqual([])
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })

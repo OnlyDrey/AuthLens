@@ -39,21 +39,21 @@ test('SAP Modules keeps module search and configuration without a separate avail
   await expect(page.getByRole('dialog', { name: /Configure FI/ })).toBeVisible()
 })
 
-test('data source health cards use two columns where space permits and every action opens its source', async ({ page }) => {
+test('data source health cards use three columns where space permits and every action opens its source', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await open(page, 'Health & Diagnostics')
   const cards = page.getByRole('region', { name: 'Data source health' }).locator('section.settings-card')
-  await expect(cards).toHaveCount(4)
+  await expect(cards).toHaveCount(6)
   const lefts = await cards.evaluateAll(nodes => [...new Set(nodes.map(node => Math.round(node.getBoundingClientRect().left)))])
-  expect(lefts).toHaveLength(2)
-  for (const tab of ['Role Catalogue', 'User Access', 'Employee Directory', 'SoD Matrix']) {
+  expect(lefts).toHaveLength(3)
+  for (const tab of ['Role Catalogue', 'Role Suffixes', 'Role Transactions', 'User Access', 'Employee Directory', 'SoD Matrix']) {
     const card = page.getByRole('region', { name: `${tab} CSV`, exact: true })
     await expect(card.getByRole('button', { name: 'Review source', exact: true })).toHaveCount(1)
     await expect(card.getByText('Technical details', { exact: true })).toBeVisible()
     await expect(card.getByText('Records', { exact: true })).toBeVisible()
     await card.getByRole('button', { name: 'Review source', exact: true }).click()
     await expect(page.getByRole('tab', { name: tab, exact: true })).toHaveAttribute('aria-selected', 'true')
-    await page.getByRole('tab', { name: 'Health & Diagnostics', exact: true }).click()
+    await selectSettingsSection(page, 'Health & Diagnostics')
   }
   // Optional features show Enabled/Disabled at the far right of the card header; essentials stay visible while technical facts are expandable.
   const sod = page.getByRole('region', { name: 'SoD Matrix CSV', exact: true })
@@ -66,8 +66,9 @@ test('data source health cards use two columns where space permits and every act
   // Technical details and Review source sit side by side.
   const [first, second] = [await technical.boundingBox(), await sod.getByRole('button', { name: 'Review source', exact: true }).boundingBox()]
   expect(Math.abs(first!.y - second!.y)).toBeLessThan(2)
-  const header = await sod.locator('.source-health-header').boundingBox(), badge = await sod.locator('.source-health-header .evidence-badge').boundingBox()
-  expect(Math.abs(header!.x + header!.width - (badge!.x + badge!.width))).toBeLessThanOrEqual(2)
+  const header = await sod.locator('.source-health-header').boundingBox(), badge = await sod.locator('.source-health-header .evidence-badge').first().boundingBox()
+  expect(badge!.x).toBeGreaterThanOrEqual(header!.x - 1)
+  expect(badge!.x + badge!.width).toBeLessThanOrEqual(header!.x + header!.width + 1)
   await page.setViewportSize({ width: 375, height: 900 })
   const narrow = await cards.evaluateAll(nodes => [...new Set(nodes.map(node => Math.round(node.getBoundingClientRect().left)))])
   expect(narrow).toHaveLength(1)

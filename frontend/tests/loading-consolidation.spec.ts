@@ -100,7 +100,7 @@ test('navigation during refresh cancels a late old route response and updates al
   await page.goto('/#session=browser-test-session')
   await goTo(page, 'Dashboard')
   await expect(
-    page.getByRole('button', { name: 'SAP users', exact: true }),
+    page.getByRole('button', { name: /^SAP users/ }),
   ).toContainText('1')
   let releaseRefresh!: () => void, releaseOld!: () => void
   const refreshGate = new Promise<void>((resolve) => {
@@ -145,11 +145,11 @@ test('navigation during refresh cancels a late old route response and updates al
     await goTo(page, 'Release Access')
     await goTo(page, 'Dashboard')
     await expect(
-      page.getByRole('button', { name: 'SAP users', exact: true }),
+      page.getByRole('button', { name: /^SAP users/ }),
     ).toContainText('1')
     releaseRefresh()
     await expect(
-      page.getByRole('button', { name: 'SAP users', exact: true }),
+      page.getByRole('button', { name: /^SAP users/ }),
     ).toContainText('2')
     await goTo(page, 'Users')
     await expect(
@@ -183,7 +183,7 @@ test('failed refresh retains data through navigation and a subsequent refresh re
   ).toBeVisible()
   await goTo(page, 'Dashboard')
   await expect(
-    page.getByRole('button', { name: 'SAP users', exact: true }),
+    page.getByRole('button', { name: /^SAP users/ }),
   ).toContainText('1')
   await goTo(page, 'Role Lookup')
   await expect(page.getByRole('article')).toHaveCount(1)
@@ -405,7 +405,7 @@ test('Dashboard catalogue action leaves comparison mode; a main-navigation retur
   page,
   request,
 }) => {
-  writeFileSync(roles, roleCSV + 'MM,ZC:DEMO:B,Demo inventory,ZS:B,MB51\n')
+  writeFileSync(roles, roleCSV + 'MM,ZC:DEMO:B,Demo inventory,ZS:B,Single B,,ZS:B\n')
   expect((await request.post('/api/refresh', { headers })).ok()).toBeTruthy()
   await page.goto('/#session=browser-test-session')
   await goTo(page, 'Users')

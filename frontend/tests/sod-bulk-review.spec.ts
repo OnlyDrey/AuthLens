@@ -88,7 +88,10 @@ test('role suffix filtering matches the exact actual role suffix and multi-selec
   await expect(page.getByRole('listbox', { name: 'Role suffix options' })).toHaveCount(0)
   await pick(page, 'SAP username', user.a)
   await expect.poll(() => roles(page)).toEqual(['ZC:MM:BUY:CDK', 'ZC:MM:BUY:EMS', 'ZC:MM:SEL:CDK'])
-  await expect(page.getByRole('status').filter({ hasText: /^1.*of 3|^1–3 of 3/ })).toHaveCount(0)
+  const pager = page.getByRole('navigation', { name: 'Explorer pages', exact: true })
+  await expect(pager).toContainText('1–3 of 3')
+  await expect(pager.getByRole('button', { name: 'Previous' })).toBeDisabled()
+  await expect(pager.getByRole('button', { name: 'Next' })).toBeDisabled()
 })
 
 test('multi-select dropdowns stay open, search without losing selections and offer Select all with its scope and Clear selection', async ({ page }) => {

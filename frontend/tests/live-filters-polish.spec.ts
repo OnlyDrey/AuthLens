@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { headers, expandFilterSection, setDescending, sortDirection, pickMulti, postConfiguration, goTo } from './support'
+import { headers, expandFilterSection, setDescending, sortDirection, pickMulti, postConfiguration, goTo, selectSettingsSection } from './support'
 let directory: string
 const catalogue = 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:*,Purchasing,ZS:BUY,MM - Purchasing - Display,,ZS:BUY\nSD,ZC:SD:VIEW:*,Sales,ZS:VIEW,SD - Sales - Display,,ZS:VIEW\nFI,ZC:FI:EMPTY,No mappings,ZS:EMPTY,Missing exported mappings,,ZS:EMPTY\n'
 const roleTcodes = 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:BUY,MIGO,Goods movement\nZS:BUY,ME21N,Create purchase order\nZS:VIEW,VA03,Display sales order\nZS:VIEW,ME21N,Create purchase order\n'
@@ -136,7 +136,7 @@ test('data status badges retain availability distinction and format timestamps i
   await page.route('**/api/diagnostics', route => route.fulfill({ json: snapshot }))
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings' }).click()
-  await page.getByRole('tab', { name: 'Health & Diagnostics', exact: true }).click()
+  await selectSettingsSection(page, 'Health & Diagnostics')
   await page.getByRole('tab',{name:'Storage & Logs',exact:true}).click()
   await page.getByText('Source locations and storage details',{exact:true}).click()
   await page.getByRole('tab',{name:'Source Health',exact:true}).click()
@@ -198,7 +198,7 @@ for (const theme of ['light', 'dark']) for (const width of [800, 1280]) test(`li
   await page.screenshot({ path: info.outputPath('sidebar-chips.png') })
   await panel.getByRole('button', { name: 'Close role details' }).click()
   await page.getByRole('button', { name: 'Open settings' }).click()
-  await page.getByRole('tab', { name: 'Health & Diagnostics', exact: true }).click()
+  await selectSettingsSection(page, 'Health & Diagnostics')
   await page.getByRole('tab',{name:'Storage & Logs',exact:true}).click()
   await page.getByText('Source locations and storage details',{exact:true}).click()
   await page.getByRole('tab',{name:'Source Health',exact:true}).click()
