@@ -3,9 +3,13 @@ import { defineConfig } from '@playwright/test'
 
 // One .NET host and disposable data directory per Playwright process. One worker preserves fixture isolation.
 const port = Number(process.env.AUTHLENS_BROWSER_TEST_PORT || 18745)
+const outputDir = process.env.AUTHLENS_PLAYWRIGHT_OUTPUT_DIR || 'test-results'
+const htmlReportDir = process.env.AUTHLENS_PLAYWRIGHT_REPORT_DIR
 
 export default defineConfig({
   testDir: './tests',
+  outputDir,
+  ...(htmlReportDir ? { reporter: [['list'], ['html', { outputFolder: htmlReportDir, open: 'never' }]] } : {}),
   // Only Playwright specs. tests/unit/*.test.ts are node:test files (npm run test:unit); the default pattern would import and run them here too.
   testMatch: '**/*.spec.ts',
   // Aggregate E2E budget includes browser/page fixtures and full user workflows.
