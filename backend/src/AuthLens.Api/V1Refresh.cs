@@ -622,14 +622,14 @@ public static class V1Refresh
                 var mtimeUtc = observation.Signature is { } sig ? new DateTime(sig.LastWriteTicks, DateTimeKind.Utc) : (DateTime?)null;
                 if (mtimeUtc is not null) result["source_modified_at"] = RefreshCoordination.IsoUtc(mtimeUtc);
 
-                // Fast path on the immutable staged copy: if records equal the active revision, skip DB staging.
-                var (rows, hash) = await Task.Run(() => ReadStaged(source, stagedFile, profile, ct), ct);
+                // Fast path on the immutable staged copy: stream hash without holding full record lists in memory.
+                var (hash, recordCount, missingIdentifiers) = await Task.Run(() => HashStaged(source, stagedFile, profile, ct), ct);
                 if (current is not null && current.ContentHash == hash)
                 {
-                    var same = RecordDiff.Compare(source, rows, rows, includeChanges: false);
+                    var same = new RecordDiffResult(new DiffCounts(0, 0, 0, recordCount, 0), [], missingIdentifiers, recordCount);
                     result["status"] = "unchanged";
                     result["records"] = same.Records;
-                    V1DataSources.Counts(result, same with { Counts = new DiffCounts(0, 0, 0, same.Records, 0) });
+                    V1DataSources.Counts(result, same);
                     result["fast_path"] = true;
                     onUnchanged(current.ContentHash, mtimeUtc);
                     return;
@@ -698,18 +698,31 @@ public static class V1Refresh
         return reference;
     }
 
-    /// <summary>Reads the immutable staged copy with the active profile and hashes its records identically to ImportService.</summary>
-    private static (List<IReadOnlyDictionary<string, string>> Rows, string Hash) ReadStaged(string source, string stagedPath, CsvProfile profile, CancellationToken ct)
+    /// <summary>Streams the immutable staged copy with the active profile and hashes its records identically to ImportService without holding all records in memory.</summary>
+    private static (string Hash, int Records, int MissingIdentifiers) HashStaged(string source, string stagedPath, CsvProfile profile, CancellationToken ct)
     {
         var (records, _) = Sources.Read(source, stagedPath, ct, profile);
         using var hasher = new ContentHasher();
-        var rows = new List<IReadOnlyDictionary<string, string>>();
+        var count = 0;
+        var missing = 0;
+        HashSet<string>? sodDistinct = source == Sources.Sod ? new HashSet<string>(StringComparer.Ordinal) : null;
         foreach (var record in records)
         {
             hasher.Add(Sources.Serialize(record));
-            rows.Add(record);
+            if (sodDistinct is not null)
+            {
+                sodDistinct.Add(string.Join('\u001e', CsvSpec.SodHeaders.OrderBy(f => f, StringComparer.Ordinal).Select(f =>
+                    f + "\u001f" + (record.TryGetValue(f, out var v) ? v
+                        : f == "RISK_TYPE" && record.TryGetValue("TYPE", out var lt) ? lt
+                        : f == "RISK_TEXT" && record.TryGetValue("TEXT", out var ltx) ? ltx : ""))));
+            }
+            else
+            {
+                count++;
+                if (RecordDiff.Key(source, record) is null) missing++;
+            }
         }
-        return (rows, hasher.Finish());
+        return (hasher.Finish(), sodDistinct?.Count ?? count, missing * 2);
     }
 
     /// <summary>csv_lifecycle.error_result: the category and safe message of a failed source (never the path or record values).</summary>

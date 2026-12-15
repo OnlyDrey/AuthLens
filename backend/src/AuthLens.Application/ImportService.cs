@@ -221,7 +221,8 @@ public sealed class ImportService(WriteCoordinator writer, IDbContextFactory<Aut
         return confirmed;
     }
 
-    /// <summary>Stages one CSV file into a Staged (or Held) dataset without activating it. Used by coordinated SAP refresh and independent AD refresh.</summary>
+    /// <summary>Stages one CSV file into a Staged (or Held) dataset without activating it. Used by coordinated SAP refresh and independent AD refresh.
+    /// Validates and evaluates before inserting SQLite records so invalid CSVs and repeated identical Held anomalies do not bloat DatasetRecords.</summary>
     public async Task<StagedCandidate> StageCandidateAsync(
         string source,
         string stagedFilePath,
@@ -237,6 +238,52 @@ public sealed class ImportService(WriteCoordinator writer, IDbContextFactory<Aut
         if (!enumerator.MoveNext())
             throw new DomainValidationException("The CSV contains no usable records. Previous data is retained; use Clear source data to remove it intentionally.");
 
+        using var hasher = new ContentHasher();
+        var staged = new List<IReadOnlyDictionary<string, string>>();
+        var payloads = new List<string>();
+        do
+        {
+            ct.ThrowIfCancellationRequested();
+            var record = enumerator.Current;
+            var json = Sources.Serialize(record);
+            hasher.Add(json);
+            staged.Add(record);
+            payloads.Add(json);
+        }
+        while (enumerator.MoveNext());
+        var contentHash = hasher.Finish();
+
+        // Single-source domain validation BEFORE writing to SQLite (invalid CSVs write zero Dataset/DatasetRecords rows).
+        var current = await snapshots.GetAsync(ct);
+        ValidateModel(source, staged, report.Warnings, current, fileName, contentHash);
+
+        await using var read = await factory.CreateDbContextAsync(ct);
+        var active = await read.Datasets.AsNoTracking().FirstOrDefaultAsync(d => d.Source == source && d.Status == DatasetStatus.Active, ct);
+        var previous = await SnapshotService.RecordsAsync(read, active?.Id, ct);
+        var evaluation = ImportChecks.Evaluate(source, previous, staged, checks ?? new ImportCheckSettings());
+        var diff = ImportChecks.Diff(source, previous, staged);
+        var held = evaluation.Suspicious;
+        var evaluationJson = JsonSerializer.Serialize(new { evaluated_against = active?.Id, previous_content_hash = active?.ContentHash, evaluation.Suspicious, anomalies = evaluation.Anomalies, old = evaluation.Old, @new = evaluation.New, diff }, Sources.Json);
+        var reportJson = JsonSerializer.Serialize(report, Sources.Json);
+
+        // Deduplicate repeated identical anomaly-held refreshes against the same active revision so polling does not accumulate duplicate Held DatasetRecords.
+        if (held)
+        {
+            var existingHeldCandidates = await read.Datasets.AsNoTracking()
+                .Where(d => d.Source == source && d.Status == DatasetStatus.Held && d.ContentHash == contentHash && d.RecordCount == staged.Count)
+                .OrderByDescending(d => d.Id)
+                .ToListAsync(ct);
+            foreach (var existing in existingHeldCandidates)
+            {
+                if (EvaluatedAgainstId(existing.EvaluationJson) == active?.Id)
+                {
+                    return new StagedCandidate(source, existing.Id, active?.Id, active?.ContentHash, contentHash, staged.Count, true, staged,
+                        report.Warnings.ToList(), existing.ReportJson ?? reportJson, existing.EvaluationJson ?? evaluationJson,
+                        evaluation.Anomalies.Select(a => a.Message).ToList(), diff, sourceModifiedUtc);
+                }
+            }
+        }
+
         var dataset = await writer.WriteAsync(async (db, c) =>
         {
             var revision = (await db.Datasets.Where(d => d.Source == source).MaxAsync(d => (int?)d.Revision, c) ?? 0) + 1;
@@ -247,42 +294,15 @@ public sealed class ImportService(WriteCoordinator writer, IDbContextFactory<Aut
 
         try
         {
-            using var hasher = new ContentHasher();
-            var staged = new List<IReadOnlyDictionary<string, string>>();
-            var batch = new List<DatasetRecord>(BatchSize);
-            async Task FlushAsync()
-            {
-                if (batch.Count == 0) return;
-                var rows = batch.ToList();
-                batch.Clear();
-                await writer.WriteAsync((db, _) => { db.DatasetRecords.AddRange(rows); return Task.CompletedTask; }, ct);
-            }
-            do
+            for (var offset = 0; offset < payloads.Count; offset += BatchSize)
             {
                 ct.ThrowIfCancellationRequested();
-                var record = enumerator.Current;
-                var json = Sources.Serialize(record);
-                hasher.Add(json);
-                batch.Add(new DatasetRecord { DatasetId = dataset.Id, Ordinal = staged.Count, Payload = json });
-                staged.Add(record);
-                if (batch.Count == BatchSize) await FlushAsync();
+                var end = Math.Min(offset + BatchSize, payloads.Count);
+                var rows = new List<DatasetRecord>(end - offset);
+                for (var i = offset; i < end; i++)
+                    rows.Add(new DatasetRecord { DatasetId = dataset.Id, Ordinal = i, Payload = payloads[i] });
+                await writer.WriteAsync((db, _) => { db.DatasetRecords.AddRange(rows); return Task.CompletedTask; }, ct);
             }
-            while (enumerator.MoveNext());
-            await FlushAsync();
-            var contentHash = hasher.Finish();
-
-            // Single-source domain validation first (catches schema/identifier/date/SoD errors immediately before holding or activating).
-            var current = await snapshots.GetAsync(ct);
-            ValidateModel(source, staged, report.Warnings, current, fileName, contentHash);
-
-            await using var read = await factory.CreateDbContextAsync(ct);
-            var active = await read.Datasets.AsNoTracking().FirstOrDefaultAsync(d => d.Source == source && d.Status == DatasetStatus.Active, ct);
-            var previous = await SnapshotService.RecordsAsync(read, active?.Id, ct);
-            var evaluation = ImportChecks.Evaluate(source, previous, staged, checks ?? new ImportCheckSettings());
-            var diff = ImportChecks.Diff(source, previous, staged);
-            var held = evaluation.Suspicious;
-            var evaluationJson = JsonSerializer.Serialize(new { evaluated_against = active?.Id, previous_content_hash = active?.ContentHash, evaluation.Suspicious, anomalies = evaluation.Anomalies, old = evaluation.Old, @new = evaluation.New, diff }, Sources.Json);
-            var reportJson = JsonSerializer.Serialize(report, Sources.Json);
 
             await writer.WriteAsync(async (db, c) =>
             {
@@ -300,11 +320,24 @@ public sealed class ImportService(WriteCoordinator writer, IDbContextFactory<Aut
         }
         catch
         {
-            // Never leave an incomplete Staged dataset row unmarked on validation failure or cancellation.
+            // Never leave an incomplete Staged dataset row or its unactivated DatasetRecords behind on write failure or cancellation.
             try { await DiscardStagedAsync([dataset.Id], CancellationToken.None); }
             catch (Exception error) when (error is not OutOfMemoryException) { }
             throw;
         }
+    }
+
+    private static long? EvaluatedAgainstId(string? evaluationJson)
+    {
+        if (string.IsNullOrWhiteSpace(evaluationJson)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(evaluationJson);
+            return doc.RootElement.TryGetProperty("evaluated_against", out var prop) && prop.ValueKind == JsonValueKind.Number
+                ? prop.GetInt64()
+                : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     /// <summary>Validates a coordinated SAP candidate set together by building the cross-source domain models (RoleSuffixes, RoleTcodes, Catalogue,
@@ -403,7 +436,7 @@ public sealed class ImportService(WriteCoordinator writer, IDbContextFactory<Aut
         return activated;
     }
 
-    /// <summary>Marks unactivated Staged datasets as Discarded so abandoned candidates are never mistaken for active data and managed copies can be pruned.</summary>
+    /// <summary>Marks unactivated Staged datasets as Discarded and deletes their unactivated DatasetRecords so abandoned candidates do not accumulate in SQLite and managed copies can be pruned. Active, Retired and Held datasets are never touched.</summary>
     public async Task DiscardStagedAsync(IEnumerable<long> datasetIds, CancellationToken ct)
     {
         var ids = datasetIds.Distinct().ToList();
@@ -411,7 +444,11 @@ public sealed class ImportService(WriteCoordinator writer, IDbContextFactory<Aut
         await writer.WriteAsync(async (db, c) =>
         {
             var rows = await db.Datasets.Where(d => ids.Contains(d.Id) && d.Status == DatasetStatus.Staged).ToListAsync(c);
+            if (rows.Count == 0) return;
+            var discardedIds = rows.Select(r => r.Id).ToList();
             foreach (var row in rows) row.Status = DatasetStatus.Discarded;
+            await db.SaveChangesAsync(c);
+            await db.DatasetRecords.Where(r => discardedIds.Contains(r.DatasetId)).ExecuteDeleteAsync(c);
         }, ct);
         PruneManagedCopies();
     }

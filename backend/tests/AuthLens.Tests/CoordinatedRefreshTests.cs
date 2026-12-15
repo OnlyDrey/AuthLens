@@ -617,4 +617,72 @@ public sealed class CoordinatedRefreshTests
             try { Directory.Delete(outsideDir, true); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public async Task WP_F_Discarded_and_duplicate_held_refreshes_do_not_accumulate_DatasetRecords()
+    {
+        await using var h = new Harness();
+        await h.StartAsync();
+        h.WriteV1Files(userCount: 25);
+        await h.SelectAllV1Async();
+        var baseline = await h.ActiveDatasetsAsync();
+
+        // 1. Repeated coordinated failures (4 changed SAP sources + 1 malformed SAP source):
+        //    staged candidates are discarded and must leave ZERO DatasetRecords under Discarded datasets.
+        File.WriteAllText(h.Paths["roles"], RolesV2, new UTF8Encoding(false));
+        File.WriteAllText(h.Paths["role_suffixes"], SuffixV2, new UTF8Encoding(false));
+        File.WriteAllText(h.Paths["role_tcodes"], TcodesV2, new UTF8Encoding(false));
+        File.WriteAllText(h.Paths["users"], BuildUsersCsv(26, includeCompC: true), new UTF8Encoding(false));
+        File.WriteAllText(h.Paths["sod"], "BROKEN_HEADER_1;BROKEN_HEADER_2\n1;2\n", new UTF8Encoding(false));
+        for (var i = 0; i < 3; i++)
+        {
+            var rFail = await h.RefreshAsync();
+            Assert.Equal("held", (string)rFail["refresh"]!["coordinated_sap"]!["status"]!);
+        }
+
+        await using (var db = await h.App!.Services.GetRequiredService<IDbContextFactory<AuthLensDb>>().CreateDbContextAsync())
+        {
+            var discardedRecordCount = await db.DatasetRecords
+                .Join(db.Datasets.Where(d => d.Status == DatasetStatus.Discarded), r => r.DatasetId, d => d.Id, (r, d) => r.Id)
+                .CountAsync();
+            Assert.Equal(0, discardedRecordCount);
+            var stagedCount = await db.Datasets.CountAsync(d => d.Status == DatasetStatus.Staged);
+            Assert.Equal(0, stagedCount);
+        }
+
+        // 2. Repeated anomaly-held refreshes (truncated Users file: 25 -> 2 users) must deduplicate into ONE Held dataset (not 3 copies!).
+        File.WriteAllText(h.Paths["sod"], SodV1, new UTF8Encoding(false));
+        File.WriteAllText(h.Paths["roles"], RolesV1, new UTF8Encoding(false));
+        File.WriteAllText(h.Paths["role_suffixes"], SuffixV1, new UTF8Encoding(false));
+        File.WriteAllText(h.Paths["role_tcodes"], TcodesV1, new UTF8Encoding(false));
+        File.WriteAllText(h.Paths["users"], BuildUsersCsv(2), new UTF8Encoding(false));
+
+        for (var i = 0; i < 3; i++)
+        {
+            var rHeld = await h.RefreshAsync();
+            Assert.Equal("held", (string)rHeld["refresh"]!["coordinated_sap"]!["status"]!);
+            var userRes = rHeld["refresh"]!["sources"]!.AsArray().Single(s => (string)s!["source"]! == "users")!;
+            Assert.Equal("needs_confirmation", (string)userRes["category"]!);
+        }
+
+        long heldDatasetId;
+        await using (var db = await h.App!.Services.GetRequiredService<IDbContextFactory<AuthLensDb>>().CreateDbContextAsync())
+        {
+            var heldDatasets = await db.Datasets.AsNoTracking().Where(d => d.Source == "users" && d.Status == DatasetStatus.Held).ToListAsync();
+            Assert.Single(heldDatasets);
+            heldDatasetId = heldDatasets[0].Id;
+            var heldRecords = await db.DatasetRecords.CountAsync(r => r.DatasetId == heldDatasetId);
+            Assert.Equal(heldDatasets[0].RecordCount, heldRecords);
+            var discardedRecordCount = await db.DatasetRecords
+                .Join(db.Datasets.Where(d => d.Status == DatasetStatus.Discarded), r => r.DatasetId, d => d.Id, (r, d) => r.Id)
+                .CountAsync();
+            Assert.Equal(0, discardedRecordCount);
+        }
+
+        // Active datasets remain completely untouched and the single deduplicated Held dataset stays confirmable!
+        var afterHeld = await h.ActiveDatasetsAsync();
+        foreach (var src in Sources.SapGroup) Assert.Equal(baseline[src].Id, afterHeld[src].Id);
+        var confirmed = await h.App!.Services.GetRequiredService<ImportService>().ConfirmAsync(heldDatasetId, "tester");
+        Assert.Equal(DatasetStatus.Active, confirmed.Status);
+    }
 }

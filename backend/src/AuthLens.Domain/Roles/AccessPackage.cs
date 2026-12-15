@@ -67,8 +67,8 @@ public static partial class AccessPackage
     {
         var key = RoleNames.Normalize(source);
         if (key.Contains('*')) return "wildcard";
-        // v2.1.0 composite role base ending with ':' (3+ colons, template/family root from sap_role_catalog.csv).
-        if (key.EndsWith(':') && key.Count(c => c == ':') >= 3) return "template";
+        // v2.1.0 composite role base ending with ':' (3+ colons, template/family root from sap_role_catalog.csv); a 30-char exact SAP role cannot take a suffix.
+        if (key.EndsWith(':') && key.Count(c => c == ':') >= 3 && key.Length < MaxRoleName) return "template";
         var (_, suffix) = RoleNames.SplitSuffix(key);
         return suffix.Length > 0 && known.ContainsKey(suffix) ? "organizational" : null;
     }

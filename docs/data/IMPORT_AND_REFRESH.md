@@ -382,10 +382,7 @@ Start-up (Dynamic sources) and every refresh evaluate each source on its own:
 3. **Changed:** only that source is staged as a new revision, compared with the previous active revision of the same source, anomaly-checked
    and activated (or held for confirmation). Users are mapped against the catalogue that is active after the refresh.
 
-Activation is atomic. The candidate rows are streamed into a `Staged` revision in bounded batches (invisible to readers); a suspicious import
-stays `Held` until an administrator confirms it; activation is one transaction that marks the revision `Active`, retires the previous one and
-records the settings reference. A failed or cancelled job leaves its revision `Failed` or `Discarded`, never active. Readers switch to the new
-revision as one object after the commit. SQLite's integrity check runs at every start and gates readiness (`/health/ready`).
+Activation is atomic. On Global Refresh, unchanged files are verified via a single-pass streaming content hash without holding full record lists in memory. Changed candidates are validated and anomaly-evaluated before SQLite staging so invalid files write zero `Dataset`/`DatasetRecords` rows, and repeated identical anomaly-held refreshes against the same active revision reuse the existing `Held` revision rather than accumulating duplicate `DatasetRecords`. Valid candidates are streamed into a `Staged` revision in bounded batches (invisible to readers); a suspicious import stays `Held` until an administrator confirms it; coordinated SAP activation is one `BEGIN IMMEDIATE` transaction that marks all changed SAP revisions `Active`, retires the previous ones and records the settings reference. If a staged candidate is abandoned or held by a cross-source failure or timestamp-skew block, `DiscardStagedAsync` marks the `Staged` row `Discarded` and deletes its unactivated `DatasetRecords` while leaving `Active`, `Retired`, and `Held` evidence untouched. Readers switch to the new revision as one object after the commit. SQLite's integrity check runs at every start and gates readiness (`/health/ready`).
 
 ## Data retention
 
