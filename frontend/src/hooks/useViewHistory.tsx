@@ -188,17 +188,18 @@ export function initializeViewHistory() {
       history.pushState({ authLensView: current }, '', url)
     } else history.replaceState({ ...history.state, authLensView: current }, '', url)
 }
-const Context = createContext<{ view: View; change: (patch: Partial<View>, replace?: boolean) => void } | null>(null)
+type NavigationKind = 'init' | 'change' | 'pop' | 'hash'
+const Context = createContext<{ view: View; navigationKind: NavigationKind; change: (patch: Partial<View>, replace?: boolean) => void } | null>(null)
 /** Navigation identities and bounded comparison controls live in session history; result datasets and credentials never do. */
 export function ViewHistory({ children }: { children: ReactNode }) {
-  const [view, setView] = useState(readView)
+  const [state, setState] = useState<{ view: View; kind: NavigationKind }>(() => ({ view: readView(), kind: 'init' }))
   useEffect(() => {
     const pop = (event: PopStateEvent) => {
       if (event.state?.authLensBoundary) { history.forward(); return }
-      setView(readView())
+      setState({ view: readView(), kind: 'pop' })
     }
     // A typed or bookmarked legacy hash (NAV-1) is shown under its canonical route; the hash query is kept and no history entry is added.
-    const hash=()=>{if(history.state?.authLensBoundary)return;const next=readView(),url=viewUrl(next);if(url!==location.hash)history.replaceState({...history.state,authLensView:next},'',url);setView(next)}
+    const hash=()=>{if(history.state?.authLensBoundary)return;const next=readView(),url=viewUrl(next);if(url!==location.hash)history.replaceState({...history.state,authLensView:next},'',url);setState({ view: next, kind: 'hash' })}
     window.addEventListener('popstate', pop)
     window.addEventListener('hashchange',hash)
     hash() // a hash that changed before this listener existed (an early typed or scripted navigation) is resolved too
@@ -210,9 +211,9 @@ export function ViewHistory({ children }: { children: ReactNode }) {
     const next = clearTransientFiltersOnTransition(prev, normalized, patch)
     if (JSON.stringify(next) === JSON.stringify(prev)) return
     history[replace ? 'replaceState' : 'pushState']({ authLensView: next }, '', viewUrl(next))
-    setView(next)
+    setState({ view: next, kind: 'change' })
   }
-  return <Context.Provider value={{ view, change }}>{children}</Context.Provider>
+  return <Context.Provider value={{ view: state.view, navigationKind: state.kind, change }}>{children}</Context.Provider>
 }
 export function useViewHistory() {
   const context = useContext(Context)

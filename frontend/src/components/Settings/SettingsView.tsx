@@ -332,7 +332,7 @@ export function SettingsView({
           settingsTab: invalidNotice ? 'diagnostics' : 'data-sources',
           settingsTarget: undefined,
         },
-        true
+        false
       )
     } else if (open && !settingsTarget && !view.settingsSection && (config.data.error || invalidNotice)) {
       changeView(
@@ -1169,6 +1169,7 @@ export function SettingsView({
                             {(importSource === 'roles' || importSource === 'role_suffixes' || importSource === 'role_tcodes' || importSource === 'users' || importSource === 'sod') && (
                               <details
                                 className="settings-advanced"
+                                open={advancedSource}
                                 onToggle={(event) => setAdvancedSource(event.currentTarget.open)}
                               >
                                 <summary>Advanced import format and column mapping</summary>

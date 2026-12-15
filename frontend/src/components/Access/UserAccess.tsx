@@ -91,7 +91,7 @@ export function UserAccess({
   useEffect(()=>{if(comparisonView.accessSubjectFilters)changeComparison({accessSubjectFilters:undefined},true)},[comparisonView.accessSubjectFilters,changeComparison])
   const setComparisonContext=(state:ComparisonContext)=>changeComparison({userComparison:state},true);
   const [compareInitial,setCompareInitial]=useState('');
-  const [accessMode,setAccessMode]=useHistoryValue('accessMode');
+  const [accessMode]=useHistoryValue('accessMode');
   const modeButtons=<UsersNavigation current={accessMode==='compare'?'compare':'directory'} onSelect={()=>setCompareInitial('')}/>;
   const {loading:dataLoading}=useApplicationData();
   const { canAdmin } = useAuthentication();
@@ -229,12 +229,28 @@ export function UserAccess({
     });
     return () => cancelAnimationFrame(frame);
   }, [selected, result.data, result.isFetching]);
-  if(accessMode==='compare') return <><div hidden={!!selected}>{modeButtons}<UserComparison context={comparisonContext} onContext={setComparisonContext} initialUser={compareInitial} onUser={openUser} onRole={onRole} onTransaction={code=>{setCompareInitial('');directoryTransaction.setInput('');directoryTransaction.setChips([code]);setAccessMode('directory')}}/></div>{selected&&<UserDetails username={selected} onCompare={()=>{setCompareInitial(selected);setSelected('')}} onBack={()=>setSelected('')} onRole={onRole} onRelease={onRelease} navigation={{index:-1,total:0,loading:false,error:null,missing:false,onPrevious:undefined,onNext:undefined}}/>}</>;
+  const openCompareFor = (username: string) => {
+    setCompareInitial(username);
+    changeView({
+      accessMode: 'compare',
+      user: '',
+      userComparison: {
+        a: username,
+        b: '',
+        validity: 'active',
+        kind: 'roles',
+        difference: '',
+        search: '',
+        areas: [],
+      },
+    });
+  };
+  if(accessMode==='compare') return <><div hidden={!!selected}>{modeButtons}<UserComparison context={comparisonContext} onContext={setComparisonContext} initialUser={compareInitial} onUser={openUser} onRole={onRole} onTransaction={code=>{setCompareInitial('');changeView({accessMode:'directory',user:'',userContext:{tcode:code}})}}/></div>{selected&&<UserDetails username={selected} onCompare={()=>openCompareFor(selected)} onBack={()=>setSelected('')} onRole={onRole} onRelease={onRelease} navigation={{index:-1,total:0,loading:false,error:null,missing:false,onPrevious:undefined,onNext:undefined}}/>}</>;
   if (selected)
     return (
       <UserDetails
         username={selected}
-        onCompare={()=>{setCompareInitial(selected);setSelected('');setAccessMode('compare')}}
+        onCompare={()=>openCompareFor(selected)}
         onBack={() => { restoreList.current = true; changeView({ user: '', userTrail: [] }) }}
         onRole={onRole}
         onRelease={onRelease}

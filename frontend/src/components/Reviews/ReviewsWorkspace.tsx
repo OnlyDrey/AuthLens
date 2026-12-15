@@ -146,7 +146,7 @@ function AccessReviewsOverview() {
   const data = result.data
   // Drill-down keeps the review context and every applied filter, and adds the metric's own constraint.
   const openQueue = (queueProgress: '' | 'outstanding' | 'complete' | 'removal', extra: Filters = {}) =>
-    change({ reviewsView: 'queue', queueProgress, ...(Object.keys(extra).length ? { sodFilters: writeFilters(stored, 'queue', PAGE_FIELDS.queue, { ...filters, ...extra }) } : {}) })
+    change({ reviewsView: 'queue', queueProgress, sodFilters: writeFilters(stored, 'queue', PAGE_FIELDS.queue, { ...filters, ...extra }) })
   const openRemediation = (tracking: '' | 'untracked' | 'verified') =>
     change({ reviewsView: 'remediation', sodFilters: writeFilters(stored, 'remediation', PAGE_FIELDS.remediation, { ...readFilters(stored, 'remediation'), tracking }) })
   const p = data?.progress, r = data?.remediation, periods = data?.periods
