@@ -90,11 +90,8 @@ export function ApplicationDataProvider({ children }: { children: ReactNode }) {
     try {
       const result=await refreshData()
       setReport(result.refresh || {id:null,timestamp:new Date().toISOString(),status:'unchanged',checked:0,updated:0,unchanged:0,failed:0,skipped:0,sources:[]})
-      const data = await qc.fetchQuery({
-        queryKey: ['configuration'],
-        queryFn: fetchConfiguration,
-        staleTime: 0,
-      })
+      const data = await fetchConfiguration()
+      qc.setQueryData(['configuration'], data)
       await synchronize(datasetRevision(data))
       await qc.invalidateQueries({predicate:q=>['dashboard','diagnostics','refresh-history','employee-status','data-health'].includes(String(q.queryKey[0]))||String(q.queryKey[0]).startsWith('sod')})
     } finally {
@@ -110,7 +107,8 @@ export function ApplicationDataProvider({ children }: { children: ReactNode }) {
     try{
       const result=await (file?uploadSource(source,selection,file):selectSource(source,selection))
       setImportPhase('Updating dependent views')
-      const data=await qc.fetchQuery({queryKey:['configuration'],queryFn:fetchConfiguration,staleTime:0})
+      const data=await fetchConfiguration()
+      qc.setQueryData(['configuration'],data)
       const revision=datasetRevision(data)
       // Directory-only publications intentionally retain the SAP generation.
       if(observed.current===revision)await qc.invalidateQueries({predicate:isDatasetQuery})

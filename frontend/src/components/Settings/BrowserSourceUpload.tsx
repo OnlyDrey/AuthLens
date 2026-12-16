@@ -12,7 +12,7 @@ export function BrowserSourceUpload({ source, onUpload, disabled=false, fileInpu
   const name=names[source]
   return <section className="space-y-2" aria-label={`${name} browser upload`}>
     <Button loading={busy} disabled={disabled} onClick={()=>fileInput.current?.click()}><Upload size={16} aria-hidden="true"/>Browse / Upload file</Button>
-    <label className="sr-only"><span>Upload {name} CSV</span><input ref={fileInput} type="file" accept=".csv,text/csv" disabled={disabled||busy} onChange={async event=>{
+    <label className="sr-only"><span>Upload {name} CSV</span><input ref={fileInput} type="file" tabIndex={-1} accept=".csv,text/csv" disabled={disabled||busy} onChange={async event=>{
       const input=event.currentTarget,file=input.files?.[0];if(!file)return
       setBusy(true);setError('')
       try{
