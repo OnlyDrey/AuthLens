@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import { headers, backendFixture, saveConfiguration, recordClipboard, copiedText, goTo } from './support'
+import { headers, backendFixture, saveConfiguration, recordClipboard, copiedText, goTo, selectSettingsSection } from './support'
 import { DEFAULT_THEME_ONLY } from './matrix'
 const fixture = backendFixture("user-access.csv");
 const catalogue =
@@ -215,9 +215,7 @@ test("user CSV detection preview and independent custom preset create rename dup
   await page
     .getByRole("button", { name: "Open settings", exact: true })
     .click();
-  await page
-    .getByRole("tab", { name: "Data Sources", exact: true })
-    .click();
+  await selectSettingsSection(page, "Data Sources");
   await page.getByRole("tab", { name: "User Access", exact: true }).click();
   await page.getByText("Advanced import format and column mapping",{exact:true}).click();
   const user = page.getByRole("region", {

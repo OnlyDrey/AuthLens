@@ -23,8 +23,8 @@ test('mobile header tools and independent settings drawer retain icons and keybo
   const settings=page.getByRole('dialog',{name:'Settings sections',exact:true})
   await expect(page.getByRole('dialog',{name:'Navigation',exact:true})).toHaveCount(0)
   await expect(header.getByRole('button',{name:'Open navigation',exact:true})).toBeDisabled()
-  await expect(settings.getByRole('button',{name:'Data Sources',exact:true}).locator('svg')).toHaveCount(1)
-  for(const label of ['Organization & SAP System','Data Sources','Health & Diagnostics'])await expect(settings.getByRole('button',{name:label,exact:true}).locator('span')).toBeVisible()
+  await expect(settings.getByRole('button',{name:'Data & Integrations',exact:true}).locator('svg')).toHaveCount(1)
+  for(const label of ['Organization','Appearance & Branding','Data & Integrations','Access Governance','System & Maintenance','About AuthLens'])await expect(settings.getByRole('button',{name:label,exact:true}).locator('span')).toBeVisible()
   await page.keyboard.press('Escape');await expect(trigger).toBeFocused()
   await selectSettingsSection(page,'Appearance & Branding');await expect(page.locator('#settings-heading')).toHaveText('Appearance & Branding')
   await expect(page.locator('#settings-heading')).toBeFocused()
@@ -174,12 +174,12 @@ test('touch emulation keeps header targets usable and drawer interactions distin
 
 for(const width of [375,800])test(`all Settings sections fit ${width}px in both themes without clipping controls`,async({page,request})=>{
   await page.setViewportSize({width,height:900});await page.goto('/#session=browser-test-session')
-  const sections=['Organization & SAP System','Appearance & Branding','Data Sources','SAP Modules','Runtime & Scheduling','Functional Groups','SoD Risk Configuration','Backup & Restore','Health & Diagnostics','Features','Component Library','About AuthLens']
+  const sections:[string,string][]=[['Organization & SAP System','Organization'],['Appearance & Branding','Appearance & Branding'],['Data Sources','Data & Integrations'],['SAP Modules','Data & Integrations'],['Runtime & Scheduling','Data & Integrations'],['Functional Groups','Access Governance'],['SoD Risk Configuration','Access Governance'],['Backup & Restore','System & Maintenance'],['Health & Diagnostics','System & Maintenance'],['Features','System & Maintenance'],['Component Library','Component Library'],['About AuthLens','About AuthLens']]
   for(const theme of ['light','dark']){
     expect((await request.post('/api/configuration/theme',{headers,data:{theme}})).ok()).toBe(true);await page.reload()
     await page.getByRole('button',{name:'Open settings',exact:true}).click()
-    for(const section of sections){
-      await selectSettingsSection(page,section);await expect(page.locator('#settings-heading')).toHaveText(section)
+    for(const [section,heading] of sections){
+      await selectSettingsSection(page,section);await expect(page.locator('#settings-heading')).toHaveText(heading)
       await expect(page.getByRole('status').filter({hasText:/^Loading (component previews|settings|local records)/})).toHaveCount(0)
       if(section==='Component Library')await expect(page.getByLabel('Component Library previews',{exact:true})).toBeVisible()
       const content=page.locator('.settings-content')

@@ -24,7 +24,7 @@ for(const theme of ['light','dark'])for(const width of [375,800,1280,1600])test(
  await expect(distribution.getByRole('button',{name:/Investigate .* catalogue roles/})).toHaveCount(5)
  const row=distribution.getByRole('button',{name:/Investigate .* catalogue roles/}).first();await row.scrollIntoViewIfNeeded();const before=(await row.boundingBox())!
  await row.hover();const after=(await row.boundingBox())!;expect(after.y).toBe(before.y);expect(after.height).toBe(before.height)
- const showAll=distribution.getByRole('button',{name:/^Show all \d+ areas$/});await showAll.click()
+ const showAll=distribution.getByRole('button',{name:/^All \d+ areas$/});await showAll.click()
  const all=page.getByRole('dialog',{name:'Role Distribution by SAP area',exact:true});await expect(all.getByRole('button',{name:/Investigate .* catalogue roles/})).toHaveCount(7)
  await page.keyboard.press('Escape');await expect(all).toHaveCount(0);await expect(distribution.getByRole('button',{name:/Investigate .* catalogue roles/})).toHaveCount(5)
  for(const band of ['0–5','6–10','11–20','21–30','31+'])await expect(page.getByRole('button',{name:`Investigate users with ${band} currently valid roles`,exact:true})).toBeVisible()

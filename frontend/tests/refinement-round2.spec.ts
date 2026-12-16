@@ -82,6 +82,8 @@ test('tasks 27 and 29: change list has readable records, real before/after modal
 })
 for (const { theme, width } of layoutMatrix([375,800,1280,1600]))test(`round 2 visual ${theme} ${width}`,{ tag: '@visual' }, async({page,request},info)=>{
  const config=await settings(request);config.theme=theme;await postConfiguration(request, config);await page.setViewportSize({width,height:1000});await page.goto('/#session=browser-test-session')
+ await expect(page.getByRole('region',{name:'Dashboard key figures',exact:true})).toBeVisible()
+ await expect(page.locator('.dashboard-status[data-state="loading"],.dashboard-status[data-state="initial-load"]')).toHaveCount(0)
  await page.screenshot({path:info.outputPath('dashboard.png'),fullPage:true});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
  const landscape=(await page.getByRole('region',{name:'Access Landscape',exact:true}).boundingBox())!,health=(await page.getByRole('region',{name:'Directory & Identity Health',exact:true}).boundingBox())!;if(width>=800){expect(Math.abs(landscape.y-health.y)).toBeLessThan(2);expect(health.x).toBeGreaterThan(landscape.x)}else expect(health.y).toBeGreaterThan(landscape.y)
  const detail=await openUser(page);await detail.getByRole('button',{name:'Directory matching details · Matched',exact:true}).click();await page.getByRole('dialog',{name:'Directory matching details',exact:true}).screenshot({path:info.outputPath('directory-match.png')});await page.keyboard.press('Escape')
