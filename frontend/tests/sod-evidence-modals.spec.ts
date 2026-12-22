@@ -137,6 +137,7 @@ test('shared username review actions switch users without stale evidence and pre
 })
 
 test('late subject responses cannot replace the newly selected review user',async({page})=>{
+  await page.setViewportSize({width:1600,height:900})
   let release!:()=>void
   const blocked=new Promise<void>(resolve=>{release=resolve})
   await page.route('**/api/sod/subject?*',async route=>{
@@ -158,6 +159,7 @@ test('late subject responses cannot replace the newly selected review user',asyn
 
 
 test('SAP username, open icon, copy and review icon have four isolated interactions',async({page})=>{
+ await page.setViewportSize({width:1600,height:900})
  await openSod(page,'Risk Matrix')
  const matrix=page.getByRole('region',{name:/Scrollable User by risk matrix/})
  const username=()=>matrix.getByRole('link',{name:`Open ${names.a}`,exact:true})

@@ -5,11 +5,25 @@ reserved `example.org` email addresses. They are not anonymized company exports.
 Do not infer production naming rules or authorization from these examples.
 Nothing is imported automatically or included in deployment packages.
 
+## v2.1.0 SAP extract synthetic examples (Q01–Q05)
+
+The five files below follow the `2.1.0` SAP CSV extract specification (`SAP role and SoD CSV extracts`, sections 1–6) and are intended for validating the five-file SAP import pipeline alongside [employee-directory.example.csv](employee-directory.example.csv):
+
+| Query | Source | File | Encoding / delimiter |
+| --- | --- | --- | --- |
+| Q01 | SoD Matrix (`sod`) | [sap_sod_risk_tcode.csv](sap_sod_risk_tcode.csv) | UTF-8 / comma |
+| Q02 | User–Role Mapping (`users`) | [sap_user_role.csv](sap_user_role.csv) | UTF-8 / comma |
+| Q03 | Role Catalogue (`roles`) | [sap_role_catalog.csv](sap_role_catalog.csv) | UTF-8 / comma |
+| Q04 | Role Suffixes (`role_suffixes`) | [sap_role_suffix.csv](sap_role_suffix.csv) | UTF-8 / comma |
+| Q05 | Role Transactions (`role_tcodes`) | [sap_role_tcode.csv](sap_role_tcode.csv) | UTF-8 / comma |
+
+## Legacy linked examples
+
 | Source | File | Encoding / delimiter | Volume |
 | --- | --- | --- | --- |
-| Role Catalogue | [role-catalogue.example.csv](role-catalogue.example.csv) | UTF-8 BOM / comma | 371 rows, 130 catalogue identifiers |
-| User–Role Mapping | [user-access.example.csv](user-access.example.csv) | UTF-8 BOM / comma | 273 rows, 70 users |
-| SoD Matrix | [sod-matrix.example.csv](sod-matrix.example.csv) | UTF-8 / comma | 4 rows, 2 synthetic risks |
+| Role Catalogue (legacy) | [role-catalogue.example.csv](role-catalogue.example.csv) | UTF-8 BOM / comma | 371 rows, 130 catalogue identifiers |
+| User–Role Mapping (legacy) | [user-access.example.csv](user-access.example.csv) | UTF-8 BOM / comma | 273 rows, 70 users |
+| SoD Matrix (legacy) | [sod-matrix.example.csv](sod-matrix.example.csv) | UTF-8 / comma | 4 rows, 2 synthetic risks |
 | Employee Directory | [employee-directory.example.csv](employee-directory.example.csv) | UTF-8 BOM / semicolon | 75 directory records |
 
 ## Try an investigation

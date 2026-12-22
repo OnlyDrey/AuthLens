@@ -20,7 +20,7 @@ public sealed class AccessTests : IAsyncLifetime
         await _app.StartAsync();
         _client = new HttpClient { BaseAddress = new Uri(_app.Urls.First()) };
         _client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, _token);
-        foreach (var (source, csv) in new[] { ("roles", Csv.Roles(40)), ("users", Csv.Users(Csv.Assignments(25, 3, 40))) })
+        foreach (var (source, csv) in new[] { ("roles", Csv.Roles(40)), ("role_tcodes", Csv.RoleTcodes(40)), ("users", Csv.Users(Csv.Assignments(25, 3, 40))) })
         {
             var job = JsonNode.Parse(await (await _client.PostAsync($"/api/v1/imports/{source}", new StringContent(csv, Encoding.UTF8, "text/csv"))).Content.ReadAsStringAsync())!;
             for (var i = 0; i < 200 && (string)JsonNode.Parse(await _client.GetStringAsync($"/api/v1/jobs/{(long)job["id"]!}"))!["status"]! != "Completed"; i++) await Task.Delay(50);
@@ -226,12 +226,12 @@ public sealed class AccessTests : IAsyncLifetime
             }
 
             var rolesCsv = Csv.RolesHeader + "\n" + string.Join('\n',
-                "FI;ZC:FI:BIZ_1;Finance Business 1;;;;;FB01;Post Document",
-                "FI;ZC:FI:BIZ_2;Finance Business 2;;;;;FB03;Display Document",
-                "MM;ZO:MM:M:PR_REL_ST_G1_N1:ALL;PR Release G1;;;;;ME54N;Release PR",
-                "MM;ZO:MM:M:PO_REL_ST_G2_N2:ALL;PO Release G2;;;;;ME29N;Release PO",
-                "BASIS;ZT:CUSTOM:OTHER_1;Custom Other 1;;;;;SU53;Auth Check",
-                "BASIS;ZT:CUSTOM:OTHER_2;Custom Other 2;;;;;SM37;Job Overview") + "\n";
+                "FI;ZC:FI:BIZ_1;Finance Business 1;;;;ZC:FI:BIZ_1",
+                "FI;ZC:FI:BIZ_2;Finance Business 2;;;;ZC:FI:BIZ_2",
+                "MM;ZO:MM:M:PR_REL_ST_G1_N1:ALL;PR Release G1;;;;ZO:MM:M:PR_REL_ST_G1_N1:ALL",
+                "MM;ZO:MM:M:PO_REL_ST_G2_N2:ALL;PO Release G2;;;;ZO:MM:M:PO_REL_ST_G2_N2:ALL",
+                "BASIS;ZT:CUSTOM:OTHER_1;Custom Other 1;;;;ZT:CUSTOM:OTHER_1",
+                "BASIS;ZT:CUSTOM:OTHER_2;Custom Other 2;;;;ZT:CUSTOM:OTHER_2") + "\n";
 
             var usersCsv = Csv.UsersHeader + "\n" + string.Join('\n',
                 $"U_EXPIRED;ZC:FI:BIZ_1;GRP_A;Exp;User;exp@example.test;20200101;99991231;20200101;{Sap(today.AddDays(-2))};;A",

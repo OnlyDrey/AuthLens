@@ -28,12 +28,16 @@ function rememberRecent(folder: string) { try { localStorage.setItem(RECENT_KEY,
 export function HostFilePicker({
   initialPath = '',
   title = 'Select a file on the AuthLens host',
+  sourceLabel,
+  referenceFile,
   readOnly = false,
   onSelect,
   onCancel,
 }: {
   initialPath?: string
   title?: string
+  sourceLabel?: string
+  referenceFile?: string
   readOnly?: boolean
   onSelect: (path: string) => void
   onCancel: () => void
@@ -73,9 +77,13 @@ export function HostFilePicker({
   const host = locations.data?.host || listing.data?.host || 'the AuthLens server'
   const failure = listing.error ? category(listing.error) : undefined
   const header = (key: Sort, label: string) => <th scope="col" aria-sort={sort === key ? (descending ? 'descending' : 'ascending') : 'none'}><button type="button" className="host-file-sort" onClick={() => { if (sort === key) setDescending(!descending); else { setSort(key); setDescending(false) } }}>{label}</button></th>
+  const dialogTitle = sourceLabel ? `${title} — ${sourceLabel}` : title
+  const sourceContext = sourceLabel
+    ? `Selecting CSV for ${sourceLabel}${referenceFile ? ` (reference: ${referenceFile})` : ''}. `
+    : ''
   return (
-    <Dialog title={title} onClose={onCancel}
-      description={`Browsing ${host} as the AuthLens service (not files on your browser device). Use "Upload from this device" to import local workstation files.`}
+    <Dialog title={dialogTitle} onClose={onCancel}
+      description={`${sourceContext}Browsing ${host} as the AuthLens service (not files on your browser device). Use "Upload from this device" to import local workstation files.`}
       footer={readOnly ? (
         <Button variant="primary" onClick={onCancel}>Close</Button>
       ) : (

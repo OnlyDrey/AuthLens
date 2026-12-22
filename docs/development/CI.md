@@ -7,39 +7,38 @@ pinned 40-character SHA actions, bounded timeouts (`15`–`25` min) and no publi
 or deployment credentials. No workflow is executed or dispatched during local
 development.
 
-## Jobs and CI scope (CI-01)
+## Jobs and CI scope (CI-01, Windows-only)
 
-- **Frontend (`ubuntu-latest`, 15 min):** reproducible `npm ci`, version and
-  repository contracts (`product-version.mjs`, `scripts/tests/*.test.mjs`,
-  `check-workflows.py`, `check-structure.py`, `scripts/tests/test_*.py`),
-  `check-docs.py`, `check-secrets.py`, TypeScript (`check:types`), ESLint,
-  frontend unit tests (`test:unit`), `sync-lucide-catalog.mjs --check`,
-  `npm audit --omit=dev`, and production `npm run build`. Uploads `frontend-dist`
-  once for backend and browser jobs.
-- **Backend (`ubuntu-latest` and `windows-latest`, 25 min):**
-  - Both runners: `.NET 10.0.x` restore/build and non-publish xUnit tests
-    (`Category!=Publish`, `.trx` logger), NuGet advisory audit
-    (`scripts/check-dependencies.py`), active PowerShell syntax check
-    (`backend/scripts/check-powershell.ps1` under `pwsh`), and pinned
-    Pester `5.7.1`.
-  - Linux (`ubuntu-latest`): SSH orchestrator tests
-    (`bash backend/scripts/tests/deploy-windows.test.sh`) and portable
-    cross-platform Pester tests.
-  - Windows (`windows-latest`): Windows CI-compatible Pester tests under `pwsh`
-    excluding `-Tag 'NativeAcceptance'`.
-  - Failure diagnostics: `.trx` and `pester-results.xml` artifacts are uploaded
-    on failure (`retention-days: 7`).
-- **Browser (`ubuntu-latest`, 15 min):** `.NET` production host (`AuthLens.BrowserHost`),
-  one worker, focused UI/host smoke (`dotnet-host.spec.ts`, `component-library.spec.ts`).
-  Failure traces are uploaded on failure (`retention-days: 7`). The complete browser
-  regression suite remains local.
+All three jobs run on `windows-latest` (no OS matrix and no Linux runners):
+
+- **Frontend (`windows-latest`, 15 min):** explicit Node `24` and Python `3.12`
+  setup, reproducible `npm ci`, version and repository contracts
+  (`product-version.mjs`, `scripts/tests/*.test.mjs`, `check-workflows.py`,
+  `check-structure.py`, `scripts/tests/test_*.py`), `check-docs.py`,
+  `check-secrets.py`, TypeScript (`check:types`), ESLint, frontend unit tests
+  (`test:unit`), `sync-lucide-catalog.mjs --check`, `npm audit --omit=dev`, and
+  production `npm run build`. Uploads `frontend-dist` once for backend and
+  browser jobs.
+- **Backend (`windows-latest`, 25 min):** `.NET 10.0.x` restore/build and
+  non-publish xUnit tests (`Category!=Publish`, `.trx` logger), NuGet advisory
+  audit (`scripts/check-dependencies.py`), active PowerShell syntax check
+  (`backend/scripts/check-powershell.ps1` under `pwsh`), pinned Pester `5.7.1`,
+  and Windows CI-compatible Pester tests under `pwsh` excluding
+  `-Tag 'NativeAcceptance'`. Failure diagnostics (`backend-failures`: `.trx` and
+  `pester-results.xml`) are uploaded on failure (`retention-days: 7`).
+- **Browser (`windows-latest`, 20 min):** `.NET` production host
+  (`AuthLens.BrowserHost`), Playwright Chromium (`npx playwright install chromium`),
+  one worker, focused UI/host smoke (`dotnet-host.spec.ts`,
+  `component-library.spec.ts`). Failure traces (`browser-failures`) are uploaded
+  on failure (`retention-days: 7`). The complete browser regression suite remains
+  local.
 
 ## PowerShell and Pester test classification
 
 | Category | Where it runs | Suites / scope |
 | --- | --- | --- |
-| **Portable CI tests** | GitHub Actions (`ubuntu-latest` & `windows-latest`) + local (`pwsh` / `powershell`) | `check-powershell.ps1`, `deploy-windows.test.sh` (Linux), `TestHelpers.Tests.ps1`, `verify-release.Tests.ps1`, `Acceptance-Harness.Tests.ps1`, `Build-Workflow.Tests.ps1` |
-| **Windows CI-compatible tests** | GitHub Actions (`windows-latest`, `pwsh`, `-ExcludeTag 'NativeAcceptance'`) + local Windows | All remaining mocked/disposable suites under `backend/scripts/tests/` (including `AuthLens.Deploy`, `AuthLens.Installer` unit/transaction blocks, `Schema-MigrationUpgrade`, `Installer-Preflight`, `Installer-FailureRecovery`, `Installer-StateRecovery`, `Installer-PublishedRelease`, `Deployment-DryRun`, `Deployment-Network`, `Deployment-Recovery`, `Packaged-Runtime`, `Recovery-AuditRegistration`, `Recovery-Tooling`, `Artifact-Layout`, `Artifact-Retention`, `Server-*`, `Service-Manager*`, `Upgrade-Readiness`, `Acl-NamedPrincipals`, `AuthLens.Acl`, `AuthLens.Admin`, `start-server-test`) |
+| **Windows CI-compatible tests** | GitHub Actions (`windows-latest`, `pwsh`, `-ExcludeTag 'NativeAcceptance'`) + local Windows | All mocked/disposable suites under `backend/scripts/tests/` (`check-powershell.ps1`, `TestHelpers`, `verify-release`, `Acceptance-Harness`, `Build-Workflow`, `AuthLens.Deploy`, `AuthLens.Installer` unit/transaction blocks, `Schema-MigrationUpgrade`, `Installer-Preflight`, `Installer-FailureRecovery`, `Installer-StateRecovery`, `Installer-PublishedRelease`, `Deployment-DryRun`, `Deployment-Network`, `Deployment-Recovery`, `Packaged-Runtime`, `Recovery-AuditRegistration`, `Recovery-Tooling`, `Artifact-Layout`, `Artifact-Retention`, `Server-*`, `Service-Manager*`, `Upgrade-Readiness`, `Acl-NamedPrincipals`, `AuthLens.Acl`, `AuthLens.Admin`, `start-server-test`) |
+| **Optional local SSH orchestrator test** | Local Linux/Git Bash only (excluded from Windows CI) | `bash backend/scripts/tests/deploy-windows.test.sh` |
 | **Native Windows acceptance tests (`-Tag 'NativeAcceptance'`)** | Local Windows acceptance / build host only (never executed in CI) | `InnoIsolation.Tests.ps1` (ISCC compile), `InnoMetadata.Tests.ps1` (live Inno probe install/uninstall), `AuthLens.Admin.System.Tests.ps1` (elevated SYSTEM Task Scheduler), `AuthLens.Acl.Native.Tests.ps1` (real NTFS DACL & elevated `icacls /restore`), `AuthLens.Acl.Performance.Tests.ps1` (1,000-file NTFS ACL benchmark), `AuthLens.Junction.Tests.ps1` (real NTFS junctions & elevated `icacls /restore`), and the opt-in release-binary `Describe` block in `AuthLens.Installer.Tests.ps1` (`AUTHLENS_INSTALLER_TEST_RELEASE`) |
 
 CI never installs or deploys AuthLens, never registers Windows services or SYSTEM

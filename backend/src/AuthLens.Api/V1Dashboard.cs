@@ -169,12 +169,25 @@ public static class V1Dashboard
                 role_distribution = roleDistribution,
                 assignment_distribution = assignmentDistribution,
                 last_successful_refresh = administrator ? IsoTimestamp.Repair((string?)lifecycle?["last_successful_refresh"]) : null,
+                coordinated_refresh = administrator && lifecycle?["coordinated_sap"] is System.Text.Json.Nodes.JsonObject cs ? new
+                {
+                    status = (string?)cs["status"],
+                    last_attempted_at = IsoTimestamp.Repair((string?)cs["last_attempted_at"]),
+                    last_successful_at = IsoTimestamp.Repair((string?)cs["last_successful_at"]),
+                    previous_preserved = (bool?)cs["previous_preserved"] ?? false,
+                    generation_consistency = (string?)cs["generation_consistency"],
+                    skew_status = (string?)cs["skew_status"],
+                    timestamp_skew_seconds = (double?)cs["timestamp_skew_seconds"],
+                    skew_message = (string?)cs["skew_message"],
+                } : null,
                 source_warning = (string?)null,
                 coverage_total = canReview ? coverageTotal : (int?)null,
                 sources = administrator
                     ? new[]
                     {
                         Source("roles", "Role Catalogue", true, !string.IsNullOrEmpty((string?)settings["data_csv_path"]), catalogue, Freshness("roles", "data_csv_path")),
+                        Source("role_suffixes", "Role Suffixes", true, !string.IsNullOrEmpty((string?)settings["role_suffix_csv_path"]), state.Ids.RoleSuffixes is not null, Freshness("role_suffixes", "role_suffix_csv_path")),
+                        Source("role_tcodes", "Role Transactions", true, !string.IsNullOrEmpty((string?)settings["role_tcode_csv_path"]), state.Ids.RoleTcodes is not null, Freshness("role_tcodes", "role_tcode_csv_path")),
                         Source("users", "User–Role Mapping", mappingEnabled, !string.IsNullOrEmpty((string?)settings["user_csv_path"]), state.Ids.Users is not null, Freshness("users", "user_csv_path")),
                         Source("employees", "Employee Directory", directoryEnabled, (bool)directory["configured"]!, (bool)directory["loaded"]!, Freshness("employees", "employee_csv_path")),
                     }

@@ -2,11 +2,14 @@ import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { goTo, headers, seedSources, type SeededSources, recordClipboard, copiedText } from './support'
 let seeded: SeededSources
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-MM,ZC:MM:BUY:ENK,Buyer plant ENK,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-FI,ZC:FI:VIEW:ENK,Finance view ENK,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,,ZS:SH
+MM,ZC:MM:BUY:ENK,Buyer plant ENK,ZS:SH,MM - Shared purchasing,,ZS:SH
+FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,,ZS:SH
+FI,ZC:FI:VIEW:ENK,Finance view ENK,ZS:SH,MM - Shared purchasing,,ZS:SH
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
 `
 const users = `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO
 U1,ZO:MM:M:PR_REL_ST_E2_N1:ALL,G1,20200101,99991231
@@ -17,7 +20,7 @@ U2,ZO:MM:M:PR_REL_ST_A2_S1:ALL,G2,20200101,20210101
 U3,ZO:UNKNOWN,G2,20200101,99991231
 U3,ZC:MM:BUY:ENP,G2,20200101,99991231
 `
-test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, users }) })
+test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes, users }) })
 // Saved filters are user data outside the seeded sources: remove the one this spec creates, so a retry or a later spec in the same
 // process starts without it (a duplicate name is rejected, and other specs expect an empty list).
 const savedName = 'East'
@@ -156,7 +159,7 @@ test('Matrix has no Add to Access Package controls and the Table keeps them', as
 test('Table pagination offers the standard page sizes, resets to the first page and clamps', async ({ page, request }) => {
   await seeded.cleanup()
   const many = Array.from({ length: 30 }, (_, i) => `U1,ZO:MM:M:PR_REL_ST_E${i + 1}_N1:ALL,G1,20200101,99991231`).join('\n')
-  seeded = await seedSources(request, { roles, users: `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\n${many}\n` })
+  seeded = await seedSources(request, { roles, role_tcodes, users: `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\n${many}\n` })
   await open(page)
   const pager = page.getByRole('navigation', { name: 'Release role pages' })
   const size = page.getByRole('combobox', { name: 'Release role pages: rows per page' })
@@ -204,7 +207,7 @@ test('bulk actions add, copy and export distinct filtered roles without changing
 
 test('large bulk additions require confirmation and filters with no match disable the actions', async ({ page, request }) => {
   const many = 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\n' + Array.from({ length: 520 }, (_, i) => `U${i},ZO:MM:M:PR_REL_ST_E${i}_N1:ALL,G1,20200101,99991231`).join('\n') + '\n'
-  await seeded.cleanup(); seeded = await seedSources(request, { roles, users: many })
+  await seeded.cleanup(); seeded = await seedSources(request, { roles, role_tcodes, users: many })
   await open(page)
   const actions = page.getByRole('group', { name: 'Release actions' })
   await actions.getByRole('button', { name: 'Add filtered roles' }).click()

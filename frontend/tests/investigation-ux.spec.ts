@@ -2,15 +2,18 @@ import { test, expect } from '@playwright/test'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
-import { headers, openFilters, closeFilters, backendFixture, postConfiguration, goTo } from './support'
+import { headers, openFilters, closeFilters, backendFixture, postConfiguration, goTo, selectSettingsSection } from './support'
 let directory = ''
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-ui-'))
   const source = path.join(directory, 'roles.csv')
-  writeFileSync(source, 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,ME23N\nFI,ZC:FI:VIEW:*,Accounting,ZS:VIEW,FB03\n')
+  const tcodes = path.join(directory, 'role-tcodes.csv')
+  writeFileSync(source, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,Single Buy,,ZS:BUY\nFI,ZC:FI:VIEW:*,Accounting,ZS:VIEW,Single View,,ZS:VIEW\n')
+  writeFileSync(tcodes, 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:BUY,ME23N,Display PO\nZS:VIEW,FB03,Display doc\n')
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
   settings.data_csv_path = source
+  settings.role_tcode_csv_path = tcodes
   settings.user_csv_path = backendFixture('user-access.csv')
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
@@ -121,8 +124,8 @@ for (const theme of ['dark', 'light']) for (const width of [1280, 800]) {
     await expect(page.getByRole('region', { name: 'Release role details', exact: true })).toContainText('assignment records')
     await shot('release-role-details')
     await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-    await page.getByRole('tab', { name: 'Data Sources', exact: true }).click()
-    await expect(page.getByLabel('CSV file location', { exact: true })).toBeVisible()
+    await selectSettingsSection(page, 'Data Sources')
+    await expect(page.getByLabel('Role Catalogue CSV location', { exact: true })).toBeVisible()
     await page.getByText('Advanced import format and column mapping',{exact:true}).click()
     await expect(page.locator('.preview-metrics > div').filter({has:page.getByText('Catalogue roles',{exact:true})}).locator('dd')).toHaveText('2')
     await shot('source-role-catalogue')
@@ -132,8 +135,8 @@ for (const theme of ['dark', 'light']) for (const width of [1280, 800]) {
       await rolePanel.getByRole('region', { name: title, exact: true }).scrollIntoViewIfNeeded()
       await shot(`source-role-${title.replace(/[^a-z]/gi, '-').toLowerCase()}`)
     }
-    await page.getByRole('combobox', { name: 'AGR_NAME (required)', exact: true }).scrollIntoViewIfNeeded()
-    await page.getByRole('combobox', { name: 'AGR_NAME (required)', exact: true }).click()
+    await page.getByRole('combobox', { name: 'ROLE_BASE (required)', exact: true }).scrollIntoViewIfNeeded()
+    await page.getByRole('combobox', { name: 'ROLE_BASE (required)', exact: true }).click()
     await shot('source-role-mapping')
     await page.keyboard.press('Escape')
     await page.getByRole('tab', { name: 'User Access', exact: true }).click()
@@ -149,7 +152,7 @@ for (const theme of ['dark', 'light']) for (const width of [1280, 800]) {
     await expect(sourceTab).toHaveCSS('text-decoration-line','none')
     await page.mouse.move(0,0)
     await expect(sourceTab).toHaveCSS('background-color',activeBackground)
-    await expect(page.getByLabel('CSV file location', { exact: true })).toBeHidden()
+    await expect(page.getByLabel('Role Catalogue CSV location', { exact: true })).toBeHidden()
     for(const [label,count] of [['SAP users','7'],['Assignments','13']]) await expect(page.locator('.preview-metrics > div').filter({has:page.getByText(label,{exact:true})}).locator('dd')).toHaveText(count)
     await shot('source-user-access')
     const userPanel = page.getByRole('tabpanel', { name: 'User Access', exact: true })
@@ -172,8 +175,8 @@ test('import source tabs preserve independent drafts, automatic scans and long U
   await page.route('**/api/user-import/preview', async route => route.fulfill({ json: { parsed_rows: 1, unique_users: 1, assignments: 1, duplicate_rows: 0, warnings: [] } }))
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Data Sources', exact: true }).click()
-  const rolePath = await page.getByLabel('CSV file location', { exact: true }).inputValue()
+  await selectSettingsSection(page, 'Data Sources')
+  const rolePath = await page.getByLabel('Role Catalogue CSV location', { exact: true }).inputValue()
   await page.getByRole('tab', { name: 'User Access', exact: true }).click()
   await page.getByText('Advanced import format and column mapping',{exact:true}).click()
   await page.getByLabel('User CSV file location', { exact: true }).fill(longPath)
@@ -182,10 +185,10 @@ test('import source tabs preserve independent drafts, automatic scans and long U
   await page.getByRole('button', { name: 'Detect user columns', exact: true }).click()
   await expect.poll(() => detections).toBeGreaterThan(1)
   await page.getByRole('tab', { name: 'Role Catalogue', exact: true }).click()
-  await expect(page.getByLabel('CSV file location', { exact: true })).toHaveValue(rolePath)
+  await expect(page.getByLabel('Role Catalogue CSV location', { exact: true })).toHaveValue(rolePath)
   await page.getByRole('tab', { name: 'User Access', exact: true }).click()
   await expect(page.getByLabel('User CSV file location', { exact: true })).toHaveValue(longPath)
-  await expect(page.getByLabel('CSV file location', { exact: true })).toBeHidden()
+  await expect(page.getByLabel('Role Catalogue CSV location', { exact: true })).toBeHidden()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
 })
 
@@ -194,7 +197,7 @@ test('mapping popup scrolls selected long options into view and reopens by mouse
   await page.route('**/api/user-import/headers', route => route.fulfill({ json: { detected_columns: columns, issues: [] } }))
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Data Sources', exact: true }).click()
+  await selectSettingsSection(page, 'Data Sources')
   await page.getByRole('tab', { name: 'User Access', exact: true }).click()
   await page.getByText('Advanced import format and column mapping',{exact:true}).click()
   const combo = page.getByRole('combobox', { name: 'User column USER_TYPE', exact: true })
@@ -220,7 +223,9 @@ for (const theme of ['dark', 'light']) test(`account evidence and keyboard compa
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
   settings.theme = theme
   settings.data_csv_path = path.join(directory, 'three-role-catalogue.csv')
-  writeFileSync(settings.data_csv_path, 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:SHARED,ME23N\nFI,ZC:FI:VIEW:*,Accounting,ZS:SHARED,FB03\nSD,ZC:SD:VIEW:*,Sales,ZS:SHARED,VA03\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,ME21N\n')
+  settings.role_tcode_csv_path = path.join(directory, 'three-role-tcodes.csv')
+  writeFileSync(settings.data_csv_path, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:SHARED,Single Shared,,ZS:SHARED\nFI,ZC:FI:VIEW:*,Accounting,ZS:SHARED,Single Shared,,ZS:SHARED\nSD,ZC:SD:VIEW:*,Sales,ZS:SHARED,Single Shared,,ZS:SHARED\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,Single Buy,,ZS:BUY\n')
+  writeFileSync(settings.role_tcode_csv_path, 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:SHARED,ME23N,Display PO\nZS:SHARED,FB03,Display doc\nZS:SHARED,VA03,Display sales\nZS:BUY,ME21N,Create PO\n')
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
   await page.goto('/#session=browser-test-session')
   const nav = page.getByRole('navigation', { name: 'Main navigation' })

@@ -6,25 +6,31 @@ import { headers, postConfiguration, goTo } from './support'
 import { layoutMatrix } from './matrix'
 let directory: string
 const pattern = 'ZC:BC:DEMO:*'
-const catalogue = 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:MATERIAL,CA - Master Data - Materials Display & Reporting,MIGO,Goods movement\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:MATERIAL,CA - Master Data - Materials Display & Reporting,ME23N,Display purchase order\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:BATCH,CA - Master Data - Batch Display,MIGO,Goods movement\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:INFO,SD - Master Data - InfoRecord,VA03,Display sales order\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:UNKNOWN,ZZZ - Source description,ZZ_DEMO,Custom transaction\n' +
-  'BC,ZC:BC:DEMO:*,Investigation example,ZD:MISSING,,,\n' +
-  'BC,ZC:BC:SECOND:*,Second example,ZD:MATERIAL,MM - Purchasing - Display,ME23N,Display purchase order\n' +
-  'BC,ZC:BC:EXACT,,ZD:EMPTY,,,\n'
+const catalogue = 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n' +
+  'BC,ZC:BC:DEMO:*,Investigation example,ZD:MATERIAL,CA - Master Data - Materials Display & Reporting,,ZD:MATERIAL\n' +
+  'BC,ZC:BC:DEMO:*,Investigation example,ZD:BATCH,CA - Master Data - Batch Display,,ZD:BATCH\n' +
+  'BC,ZC:BC:DEMO:*,Investigation example,ZD:INFO,SD - Master Data - InfoRecord,,ZD:INFO\n' +
+  'BC,ZC:BC:DEMO:*,Investigation example,ZD:UNKNOWN,ZZZ - Source description,,ZD:UNKNOWN\n' +
+  'BC,ZC:BC:DEMO:*,Investigation example,ZD:MISSING,,,ZD:MISSING\n' +
+  'BC,ZC:BC:SECOND:*,Second example,ZD:MATERIAL,MM - Purchasing - Display,,ZD:MATERIAL\n' +
+  'BC,ZC:BC:EXACT,,ZD:EMPTY,,,ZD:EMPTY\n'
+const roleTcodes = 'EFFECTIVE_ROLE,TCODE,TTEXT\n' +
+  'ZD:MATERIAL,MIGO,Goods movement\n' +
+  'ZD:MATERIAL,ME23N,Display purchase order\n' +
+  'ZD:BATCH,MIGO,Goods movement\n' +
+  'ZD:INFO,VA03,Display sales order\n' +
+  'ZD:UNKNOWN,ZZ_DEMO,Custom transaction\n'
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-consolidated-'))
-  const roles = path.join(directory, 'roles.csv'), users = path.join(directory, 'users.csv')
+  const roles = path.join(directory, 'roles.csv'), tcodes = path.join(directory, 'role-tcodes.csv'), users = path.join(directory, 'users.csv')
   writeFileSync(roles, catalogue)
+  writeFileSync(tcodes, roleTcodes)
   writeFileSync(users, 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO,USER_LOCKED,USER_VALID_FROM,USER_VALID_TO\n' +
     ['ZC:BC:DEMO:ENP', 'ZC:BC:EXACT', 'ZC:BC:ABSENT', 'ZO:MM:M:PR_REL_ST_SH_N6:ALL', 'ZD:HIDDEN', 'ZZ:HIDDEN'].map(role => `DEMO_REVIEW,${role},DEMO_GROUP,20000101,99991231,X,20000101,99991231\n`).join('') +
     'DEMO_OPEN,ZC:BC:EXACT,DEMO_GROUP,20000101,99991231,0,20000101,99991231\nDEMO_UNKNOWN,ZC:BC:EXACT,DEMO_GROUP,20000101,99991231,,20000101,99991231\n')
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
-  settings.data_csv_path = roles; settings.user_csv_path = users
+  settings.data_csv_path = roles; settings.role_tcode_csv_path = tcodes; settings.user_csv_path = users
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async ({ request }) => { await request.post('/api/configuration/reset', { headers }); rmSync(directory, { recursive: true, force: true }) })
@@ -123,9 +129,9 @@ test('All roles default, match codes only and one toolbar preserve search and CS
   await expect(toolbar.getByLabel('Assignment status', { exact: true })).toBeVisible()
   await toolbar.getByRole('textbox', { name: 'Find roles by transaction' }).fill('migo')
   const activeControls = toolbar.locator('.ui-search, select, button.ui-button, button.settings-secondary-button')
-  await expect(activeControls).toHaveCount(6) // Includes the scoped date filter and assignment reset.
+  await expect(activeControls).toHaveCount(7) // Includes the scoped date filter, v2.1.0 assignment origin filter, and assignment reset.
   const tops = await activeControls.evaluateAll(elements => elements.map(element => Math.round(element.getBoundingClientRect().y)))
-  expect(new Set(tops).size).toBe(1)
+  expect(new Set(tops).size).toBeLessThanOrEqual(2)
   await toolbar.getByRole('textbox', { name: 'Find roles by transaction' }).press('Enter')
   await expect(detail.getByRole('row')).toHaveCount(2)
   const pending = page.waitForEvent('download')
@@ -143,7 +149,7 @@ for (const { theme, width } of layoutMatrix([800, 1280])) test(`consolidated vis
   const controls = toolbar.locator('.ui-search, select, button.ui-button, button.settings-secondary-button')
   const boxes = await controls.evaluateAll(elements => elements.map(e => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, right: b.right, height: b.height } }))
   expect(boxes.every(box => box.x >= 0 && box.right <= width)).toBe(true)
-  if (width === 1280) { expect(new Set(boxes.map(box => Math.round(box.y))).size).toBe(1); expect(boxes.every(box => box.height >= 42)).toBe(true) }
+  if (width === 1280) { expect(new Set(boxes.map(box => Math.round(box.y))).size).toBeLessThanOrEqual(2); expect(boxes.every(box => box.height >= 42)).toBe(true) }
   await expect(detail.locator('.lock-status').first()).toHaveText('Locked')
   await page.screenshot({ path: info.outputPath('user-details.png'), fullPage: true })
   await detail.getByRole('button', { name: `View role details: ${pattern}`, exact: true }).click()

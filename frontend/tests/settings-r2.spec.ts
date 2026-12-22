@@ -5,30 +5,26 @@ const openHealth = async (page: Page, width = 1280) => {
   await page.setViewportSize({ width, height: 1000 })
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Health & Diagnostics', exact: true }).click()
+  await selectSettingsSection(page, 'Health & Diagnostics')
   await expect(page.getByRole('region', { name: 'Data source health', exact: true })).toBeVisible()
 }
 
-test('Data Source Health cards sit in independent columns: expanding one moves only its own column', async ({ page }) => {
+test('Data Source Health cards sit in a 3x2 grid without stretching adjacent cards when expanded', async ({ page }) => {
   await openHealth(page)
   const region = page.getByRole('region', { name: 'Data source health', exact: true })
-  const columns = region.locator('.independent-column')
-  await expect.poll(() => columns.count()).toBeGreaterThanOrEqual(2)
   const cards = region.locator('section.source-health-card')
   const count = await cards.count()
-  expect(count).toBeGreaterThanOrEqual(3)
+  expect(count).toBe(6)
   const boxes = async () => Promise.all(Array.from({ length: count }, async (_, index) => (await cards.nth(index).boundingBox())!))
-  const columnOf = async (index: number) => cards.nth(index).evaluate(el => [...el.closest('.independent-columns')!.children].indexOf(el.closest('.independent-column')!))
   const before = await boxes()
+  expect(new Set(before.map(box => Math.round(box.x))).size).toBe(3)
   const first = cards.first()
   await first.getByRole('button', { name: 'Technical details' }).click()
   await expect(first.getByRole('button', { name: 'Technical details' })).toHaveAttribute('aria-expanded', 'true')
   const after = await boxes(), grown = after[0].height - before[0].height
   expect(grown).toBeGreaterThan(20)
-  const firstColumn = await columnOf(0)
   for (let index = 1; index < count; index++) {
-    if ((await columnOf(index)) === firstColumn) expect(Math.round(after[index].y - before[index].y)).toBe(Math.round(grown)) // below it in the same column: moves down by exactly the growth
-    else { expect(Math.round(after[index].y)).toBe(Math.round(before[index].y)); expect(Math.round(after[index].height)).toBe(Math.round(before[index].height)) } // other columns: untouched
+    expect(Math.round(after[index].height)).toBe(Math.round(before[index].height)) // sibling cards never stretch
   }
   await first.getByRole('button', { name: 'Technical details' }).click()
   expect(Math.round((await first.boundingBox())!.height)).toBe(Math.round(before[0].height))

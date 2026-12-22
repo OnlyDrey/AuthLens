@@ -214,14 +214,15 @@ async function setupMockServer(page: Page, initialAccount: MockAccount) {
   }
 }
 
-const ROLES_CSV = 'AGR_NAME;SINGLE_ROLE;TCODE;DESCRIPTION;SINGLE_DESC\nZC:FI:AP_CLERK:ENK;ZS:FI:AP1;FB60;Accounts Payable Clerk;AP Post\n'
-const USERS_CSV = 'USERNAME;ROLE_NAME;USER_GROUP;FIRST_NAME;LAST_NAME;EMAIL;ACC_VALID_FROM;ACC_VALID_TO;ASSIGN_VALID_FROM;ASSIGN_VALID_TO;LOCKED;USER_TYPE\nFIN_M1;ZC:FI:AP_CLERK:ENK;GRP_FIN;Fina;One;fin1@example.test;20200101;99991231;20200101;99991231;;A\n'
+const ROLES_CSV = 'FUNCTION_KEY;ROLE_BASE;ROLE_TEXT;CHILD_BASE;CHILD_TEXT;PARENT_ROLE;EFFECTIVE_ROLE\nFI;ZC:FI:AP_CLERK:ENK;Accounts Payable Clerk;ZS:FI:AP1;AP Post;ZC:FI:AP_CLERK:ENK;ZS:FI:AP1\n'
+const ROLE_TCODES_CSV = 'EFFECTIVE_ROLE;TCODE;TTEXT\nZS:FI:AP1;FB60;Enter Incoming Invoices\n'
+const USERS_CSV = 'USERNAME;ROLE_NAME;USER_GROUP;FIRST_NAME;LAST_NAME;EMAIL;USER_VALID_FROM;USER_VALID_TO;ROLE_VALID_FROM;ROLE_VALID_TO;USER_LOCKED;USER_TYPE\nFIN_M1;ZC:FI:AP_CLERK:ENK;GRP_FIN;Fina;One;fin1@example.test;20200101;99991231;20200101;99991231;;A\n'
 
 test.describe('AuthLens 2.0.0 R6-01 – Directory & Identity Health Reviewer Access', () => {
   let seeded: SeededSources | null = null
 
   test.beforeEach(async ({ request }) => {
-    seeded = await seedSources(request, { roles: ROLES_CSV, users: USERS_CSV })
+    seeded = await seedSources(request, { roles: ROLES_CSV, role_tcodes: ROLE_TCODES_CSV, users: USERS_CSV })
   })
 
   test.afterEach(async () => {

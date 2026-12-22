@@ -104,6 +104,7 @@ public sealed class ApiTests : IAsyncLifetime
     public async Task Import_lookup_pagination_comparison_sod_and_review_flow()
     {
         Assert.Equal("Completed", (await ImportAsync("roles", Csv.Roles(120))).GetProperty("status").GetString());
+        Assert.Equal("Completed", (await ImportAsync("role_tcodes", Csv.RoleTcodes(120))).GetProperty("status").GetString());
         Assert.Equal("Completed", (await ImportAsync("users", Csv.Users(Csv.Assignments(30, 2, 120)))).GetProperty("status").GetString());
         Assert.True((await ImportAsync("sod", Csv.Sod())).GetProperty("status").GetString() == "Completed", _last);
 
@@ -148,9 +149,9 @@ public sealed class ApiTests : IAsyncLifetime
     [Fact]
     public async Task Malformed_import_fails_with_its_message_and_upload_is_removed()
     {
-        var job = await ImportAsync("roles", "FUNCTION_KEY;TEXT\nFI;x\n");
+        var job = await ImportAsync("roles", "FUNCTION_KEY;ROLE_TEXT\nFI;x\n");
         Assert.Equal("Failed", job.GetProperty("status").GetString());
-        Assert.Contains("AGR_NAME", job.GetProperty("error").GetString());
+        Assert.Contains("ROLE_BASE", job.GetProperty("error").GetString());
         Assert.Empty(Directory.GetFiles(Path.Combine(_root, "data", "uploads")));
     }
 

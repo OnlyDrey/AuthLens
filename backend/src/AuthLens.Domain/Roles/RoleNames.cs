@@ -36,4 +36,36 @@ public static partial class RoleNames
     }
 
     public static string NormalizeUsername(string? value) => (value ?? "").Trim().PyUpper();
+
+    /// <summary>First two normalized characters of the role name (e.g. ZC composite, ZO other).</summary>
+    public static string Prefix(string? value)
+    {
+        var name = Normalize(value);
+        return name.Length >= 2 ? name[..2] : name;
+    }
+
+    /// <summary>
+    /// v2.1.0 canonical role suffix rule (section 4 of SAP CSV extracts):
+    /// Role names follow &lt;PREFIX&gt;:&lt;FUNCTION&gt;:&lt;NAME&gt;:&lt;SUFFIX&gt;.
+    /// The suffix is the text after the last ':' only when the name contains at least 3 colons.
+    /// With fewer than 3 colons the whole name is RoleBase and RoleSuffix is empty.
+    /// A name ending with ':' has an empty suffix and keeps the trailing ':' in RoleBase.
+    /// </summary>
+    public static (string RoleBase, string RoleSuffix) SplitSuffix(string? value)
+    {
+        var text = (value ?? "").Trim();
+        if (text.Length == 0) return ("", "");
+        var colons = 0;
+        var lastColon = -1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == ':')
+            {
+                colons++;
+                lastColon = i;
+            }
+        }
+        if (colons < 3 || lastColon == text.Length - 1) return (text, "");
+        return (text[..(lastColon + 1)], text[(lastColon + 1)..]);
+    }
 }

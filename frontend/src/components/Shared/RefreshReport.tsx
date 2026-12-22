@@ -19,6 +19,21 @@ import { Pagination } from '@/components/Access/Shared'
 import { useViewHistory } from '@/hooks/useViewHistory'
 import { Notification } from './Notification'
 
+export interface CoordinatedSapRefresh {
+  status: string
+  last_attempted_at?: string | null
+  last_successful_at?: string | null
+  last_held_at?: string | null
+  previous_preserved?: boolean
+  generation_consistency?: string | null
+  timestamp_skew_seconds?: number | null
+  skew_status?: string | null
+  skew_tolerance_seconds?: number | null
+  skew_message?: string | null
+  failed_sources?: { source: string; name?: string; status?: string; category?: string; message?: string; attempts?: number }[]
+  employees_independent?: { checked?: boolean; mode?: string; status?: string; checked_at?: string | null }
+  limitation_note?: string | null
+}
 export interface SourceResult {
   source: string
   name: string
@@ -34,6 +49,8 @@ export interface SourceResult {
   recovery?: string
   category?: string
   previous_preserved?: boolean
+  attempts?: number
+  source_modified_at?: string | null
 }
 export interface RefreshSummary {
   operation?:'startup'|'import'|'refresh'
@@ -44,8 +61,10 @@ export interface RefreshSummary {
   updated: number
   unchanged: number
   failed: number
+  held?: number
   skipped: number
   sources: SourceResult[]
+  coordinated_sap?: CoordinatedSapRefresh
 }
 export interface Change {
   source: string
@@ -171,14 +190,16 @@ export function RefreshReportDialog({
               tone={
                 result.status === 'failed'
                   ? 'error'
-                  : result.status === 'updated'
-                    ? 'success'
-                    : 'neutral'
+                  : result.status === 'held'
+                    ? 'warning'
+                    : result.status === 'updated'
+                      ? 'success'
+                      : 'neutral'
               }
             >
               {label(result.status)}
             </StatusBadge>
-            {result.status === 'failed' ? (
+            {result.status === 'failed' || result.status === 'held' ? (
               <>
                 <p>{result.message}</p>
                 <p className="text-sm">
@@ -187,15 +208,18 @@ export function RefreshReportDialog({
                     : 'No prior valid snapshot was available. '}
                   {result.recovery}
                 </p>
-                <small>Category: {label(result.category || 'unknown')}</small>
-                {['roles', 'users', 'employees','sod'].includes(result.source) && (
+                <small>
+                  Category: {label(result.category || 'unknown')}
+                  {result.attempts && result.attempts > 1 ? ` · ${result.attempts} attempts` : ''}
+                </small>
+                {['roles', 'role_suffixes', 'role_tcodes', 'users', 'employees', 'sod'].includes(result.source) && (
                   <Button
                     onClick={() => {
                       onClose()
                       changeView({
                         settings: true,
                         settingsTarget: `data-sources/${result.source}` as
-                          'data-sources/roles' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod',
+                          'data-sources/roles' | 'data-sources/role_suffixes' | 'data-sources/role_tcodes' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod',
                       })
                     }}
                   >
@@ -319,20 +343,31 @@ export function RefreshBanner({
   onDismiss: () => void
 }) {
   const [viewer, setViewer] = useState<'changes' | 'errors' | null>(null)
-  const failed = report.failed > 0,
-    changed = !failed && report.updated > 0
-  const title = report.operation==='import'&&!failed ? `CSV import completed · ${report.sources.filter(source=>source.status==='updated'||source.status==='unchanged').reduce((total,source)=>total+(source.records||0),0).toLocaleString()} source records` : failed
-    ? report.status === 'partial'
-      ? 'Refresh completed with errors'
-      : 'Data refresh failed'
-    : changed
-      ? 'Data refreshed successfully'
-      : 'All data is up to date'
-  const Icon = failed ? CircleAlert : changed ? CheckCircle2 : Info
+  const heldCount = report.held ?? 0
+  const coord = report.coordinated_sap
+  const sapHeld = coord?.status === 'held' || heldCount > 0
+  const failed = report.failed > 0 || coord?.status === 'failed'
+  const skewWarning = !failed && !sapHeld && coord?.skew_status === 'warning'
+  const changed = !failed && !sapHeld && report.updated > 0
+  const title = report.operation === 'import' && !failed && !sapHeld
+    ? `CSV import completed · ${report.sources.filter(source => source.status === 'updated' || source.status === 'unchanged').reduce((total, source) => total + (source.records || 0), 0).toLocaleString()} source records`
+    : sapHeld
+      ? 'Coordinated SAP refresh held — previous dataset retained'
+      : failed
+        ? report.status === 'partial'
+          ? 'Refresh completed with errors'
+          : 'Data refresh failed'
+        : skewWarning
+          ? 'Data refreshed with timestamp skew warning'
+          : changed
+            ? 'Data refreshed successfully'
+            : 'All data is up to date'
+  const Icon = failed || sapHeld || skewWarning ? CircleAlert : changed ? CheckCircle2 : Info
+  const variant = failed ? 'error' : sapHeld || skewWarning ? 'warning' : changed ? 'success' : 'neutral'
   return (
     <>
       <Notification
-        variant={failed ? 'error' : changed ? 'success' : 'neutral'}
+        variant={variant}
         className="refresh-banner"
         label="Refresh result"
       >
@@ -342,12 +377,16 @@ export function RefreshBanner({
             <strong>{title}</strong>
             <p>
               {report.checked} CSV sources checked · {report.updated} updated ·{' '}
-              {report.unchanged} unchanged · {report.failed} failed ·{' '}
+              {report.unchanged} unchanged
+              {heldCount > 0 ? ` · ${heldCount} held` : ''} · {report.failed} failed ·{' '}
               {report.skipped} skipped
             </p>
+            {coord?.skew_message && (
+              <p className="text-xs text-[var(--muted)]">{coord.skew_message}</p>
+            )}
           </div>
           <div className="ui-toolbar">
-            {failed ? (
+            {failed || sapHeld ? (
               <Button onClick={() => setViewer('errors')}><CircleAlert size={16} aria-hidden="true"/>View Errors</Button>
             ) : changed && report.id ? (
               <Button onClick={() => setViewer('changes')}><FileDiff size={16} aria-hidden="true"/>View Changes</Button>
@@ -425,7 +464,7 @@ export function RefreshHistory() {
 
 function recordName(change:Change) {
  const values=change.after||change.before||{}
- return values.Name||[values.FIRST_NAME,values.LAST_NAME].filter(Boolean).join(' ')||values.TEXT||values.USERNAME||values.AGR_NAME||'Source record'
+ return values.Name||[values.FIRST_NAME,values.LAST_NAME].filter(Boolean).join(' ')||values.ROLE_TEXT||values.RISK_TEXT||values.TEXT||values.USERNAME||values.ROLE_NAME||values.ROLE_BASE||values.EFFECTIVE_ROLE||values.AGR_NAME||'Source record'
 }
 /** Uses only the before/after fields actually retained in the bounded report. */
 export function ChangeRecordDetails({change}:{change:Change}) {

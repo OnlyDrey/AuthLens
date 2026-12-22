@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { selectSettingsSection } from './support'
 import { deflateSync } from 'node:zlib'
 import { bridge, cleanup, headers, openSod, seedGovernance } from './sod-fixture'
 
@@ -27,10 +28,11 @@ function png(width: number, height: number) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.concat(Array(height).fill(row)))), chunk('IEND', Buffer.alloc(0))])
 }
 
-test('report logo can be uploaded, replaced, rejected when unsafe and removed in Organization settings', async ({ page, request }) => {
+test('report logo can be uploaded, replaced, rejected when unsafe and removed in Appearance & Branding settings', async ({ page, request }) => {
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Organization & SAP System', exact: true }).click()
+  await selectSettingsSection(page, 'Appearance & Branding')
+  await page.getByRole('tab', { name: 'Branding', exact: true }).click()
   const card = page.getByRole('region', { name: 'Report branding', exact: true })
   await expect(card).toContainText('No report logo selected')
   const file = card.getByLabel('Report logo file')
@@ -74,12 +76,13 @@ test('exports announce globally without shifting the page; success fades and err
 
 test('the remediation report is useful before any decision or action exists', async ({ page }) => {
   await openSod(page, 'Reports')
-  await page.getByRole('tab', { name: 'Access remediation report', exact: true }).click()
-  await page.getByRole('button', { name: 'Preview report', exact: true }).click()
-  const preview = page.getByRole('region', { name: 'Remediation report preview', exact: true })
-  await expect(preview.getByRole('table', { name: 'Remediation summary', exact: true })).toContainText('Awaiting review')
-  await expect(preview).not.toContainText('0 rows across')
+  await page.getByRole('button', { name: /Access Remediation/i }).click()
+  const dialog = page.getByRole('dialog', { name: 'Access Remediation', exact: true })
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click()
+  const preview = dialog.getByRole('region', { name: 'Report preview', exact: true })
+  await expect(preview).toContainText('Awaiting review')
+  await expect(preview).not.toContainText('0 rows')
   await bridge(page)
-  await page.getByRole('button', { name: 'Export CSV', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Export CSV', exact: true }).click()
   await expect.poll(() => page.evaluate(() => (window as any).__saved?.content)).toContain('Awaiting review')
 })

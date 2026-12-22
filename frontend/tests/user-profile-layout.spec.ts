@@ -3,10 +3,15 @@ import { goTo, seedSources, type SeededSources } from './support'
 import { DEFAULT_THEME_ONLY } from './matrix'
 
 const long = 'ZC:VERY_LONG_USERNAME_WITHOUT_ANY_BREAK_OPPORTUNITY_FOR_THE_GRID_TO_HANDLE_0123456789'
-const roles = 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:A,Role A,ZS:A,MIGO\n'
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:A,Role A,ZS:A,,,ZS:A
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:A,MIGO,
+`
 const users = `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\nPROFILE_ONE,ZC:MM:A,GROUP_${'X'.repeat(60)},20200101,99991231\n`
 let sources: SeededSources
-test.beforeEach(async ({ request }) => { sources = await seedSources(request, { roles, users }) })
+test.beforeEach(async ({ request }) => { sources = await seedSources(request, { roles, role_tcodes, users }) })
 test.afterEach(async () => { await sources.cleanup() })
 void long
 

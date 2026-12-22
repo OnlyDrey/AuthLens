@@ -5,18 +5,22 @@ import path from 'node:path'
 import { headers, goTo, postConfiguration } from './support'
 
 let directory: string, usersPath: string
-const roles = 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:A,Demo purchasing,ZS:A,MIGO\n'
+const roles = 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:A,Demo purchasing,ZS:A,Single A,,ZS:A\n'
+const roleTcodes = 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:A,MIGO,Goods movement\n'
 const userCsv = (names: string[]) => 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\n' + names.map(name => `${name},ZC:MM:A,G1,20200101,99991231\n`).join('')
 
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-revision-'))
   const rolePath = path.join(directory, 'roles.csv')
+  const tcodePath = path.join(directory, 'role-tcodes.csv')
   usersPath = path.join(directory, 'users.csv')
   writeFileSync(rolePath, roles)
+  writeFileSync(tcodePath, roleTcodes)
   writeFileSync(usersPath, userCsv(['DEMO_ONE', 'DEMO_TWO']))
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
   settings.data_csv_path = rolePath
+  settings.role_tcode_csv_path = tcodePath
   settings.user_csv_path = usersPath
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })

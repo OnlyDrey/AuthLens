@@ -3,9 +3,12 @@ import { expectReviewerProfile, setReviewerName } from './reviewer-profile'
 import { goTo, headers, openFilters, pickMulti, seedSources, type SeededSources } from './support'
 import { cleanup, createPeriod, names, openSod, seedGovernance } from './sod-fixture'
 
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,,ZS:SH
+FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,,ZS:SH
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
 `
 const users = `USERNAME,FIRST_NAME,LAST_NAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO
 UA1,Ann,One,ZC:MM:BUY:ENP,G1,20200101,99991231
@@ -18,7 +21,7 @@ const overflow = (page: Page) => page.evaluate(() => document.documentElement.sc
 
 test.describe('access views', () => {
   let seeded: SeededSources
-  test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, users }) })
+  test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes, users }) })
   test.afterEach(async () => { await seeded.cleanup() })
 
   test('SAP user group is a multi-select: OR within the filter, removable chips and one Clear action in the sidebar', async ({ page }) => {
@@ -122,7 +125,7 @@ test.describe('SoD views', () => {
     const box = await bar.boundingBox(), head = await title.boundingBox()
     expect(Math.abs((box!.y + box!.height / 2) - (head!.y + head!.height / 2))).toBeLessThan(40) // one row with the title
     for (const name of ['Risks', 'Activities']) await expect(bar.getByRole('button', { name, exact: true })).toBeVisible()
-    const card = page.getByRole('region', { name: 'Review period progress' }).or(page.locator('[aria-label="Review period progress"]'))
+    const card = page.getByRole('region', { name: 'Review period and approval' }).or(page.locator('[aria-label="Review period and approval"]'))
     // Review periods are retained history, so the empty state is only expected while no period exists.
     const periods = (await (await request.get('/api/sod/periods', { headers })).json()).items as { deleted_at?: string | null }[]
     if (!periods.some((period) => !period.deleted_at)) {
@@ -235,11 +238,13 @@ test.describe('SoD views', () => {
     const menu = page.getByRole('group', { name: 'Synthetic menu period actions' })
     for (const name of ['Review in Risk Matrix', 'View Activity Matrix', 'View work queue', 'Delete…']) await expect(menu.getByRole('button', { name }).locator('svg')).toBeVisible()
     await page.keyboard.press('Escape')
-    // NAV-4: the reports are Review Reports in the Reports module; the Work Queue stays in Reviews.
+    // NAV-4 / RPT-01: reports open from the consolidated Reports catalog dialog; the Work Queue stays in Reviews.
     await goTo(page, 'Review Reports')
+    await page.getByRole('button', { name: /Formal Access Review/i }).click()
+    const reportDialog = page.getByRole('dialog', { name: 'Formal Access Review', exact: true })
+    await expect(reportDialog.getByRole('textbox', { name: 'Prepared by' })).toBeVisible()
+    await reportDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     const reviewViews = page.getByRole('navigation', { name: 'Review views', exact: true })
-    await expect(page.locator('details.sod-report-details').first()).toHaveAttribute('open', '')
-    await expect(page.getByRole('textbox', { name: 'Prepared by' })).toBeVisible()
     await goTo(page, 'Work Queue'); await expect(reviewViews.getByRole('link', { name: 'Work Queue', exact: true })).toHaveAttribute('aria-current', 'page')
     const queue = page.getByRole('table', { name: 'SoD review work queue' })
     await expect(queue.locator('tbody tr').first().locator('.role-identifier')).toHaveCount(1)
@@ -248,7 +253,7 @@ test.describe('SoD views', () => {
 })
 
 test('the filter sidebar header keeps Clear and Close compact and aligned', async ({ page, request }) => {
-  const seeded = await seedSources(request, { roles, users })
+  const seeded = await seedSources(request, { roles, role_tcodes, users })
   try {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/#session=browser-test-session'); await goTo(page, 'Role Lookup')

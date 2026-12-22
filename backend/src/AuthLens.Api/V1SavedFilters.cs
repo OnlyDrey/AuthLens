@@ -23,9 +23,9 @@ public static class V1SavedFilters
     {
         var allowed = new Dictionary<string, HashSet<string>>
         {
-            ["users"] = ["search", "group", "groups", "roles", "sort", "descending", "role", "tcodes", "transactionMode", "transactionExclude", "excludeTcodes", "excludeMode", "missingRoles", "missingMode", "expired", "assignmentBand", "usernames"],
+            ["users"] = ["search", "group", "groups", "roles", "sort", "descending", "role", "tcodes", "transactionMode", "transactionExclude", "excludeTcodes", "excludeMode", "missingRoles", "missingMode", "expired", "assignmentBand", "usernames", "roleCategory", "validToPreset", "validFromMin", "validFromMax", "validToMin", "validToMax", "includeMissingEnd"],
             ["roles"] = ["search", "activeModules", "transactionMode", "transactionExclude", "transactionOperator", "tcodes", "notTcodes", "excludeTcodes", "excludeMode", "sortBy"],
-            ["release"] = ["group", "userGroups", "kind", "releaseGroup", "releaseAreas", "releaseGroups", "strategy", "strategies", "username", "role", "status", "sort", "descending", "valid_from_min", "valid_from_max", "valid_to_min", "valid_to_max", "include_missing_end"],
+            ["release"] = ["group", "userGroups", "kind", "releaseGroup", "releaseAreas", "releaseGroups", "strategy", "strategies", "username", "role", "status", "sort", "descending", "valid_from_min", "valid_from_max", "valid_to_min", "valid_to_max", "valid_to_preset", "include_missing_end"],
             ["review"] = ["search", "finding", "license", "state", "findings", "licenses", "states", "sort", "descending"],
             ["comparison"] = ["validity", "kind", "difference", "search", "area", "areas", "sort", "descending"],
             // WP30: the dashboard population dimensions (DashboardFilters.tsx) and the access matching mode; organizational keys are added below.

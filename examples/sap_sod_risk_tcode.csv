@@ -1,0 +1,5 @@
+RISK,CRITICITY,RISK_TYPE,RISK_TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT
+R001,C,S,Create vendor and approve payment,AA01,BB02,ACTVT1,AA01,XK01,Create Vendor
+R001,C,S,Create vendor and approve payment,AA01,BB02,ACTVT2,BB02,F110,Payment Run
+R002,H,S,Maintain order and release it,CC01,CC02,ACTVT1,CC01,ME22N,Change Purchase Order
+R002,H,S,Maintain order and release it,CC01,CC02,ACTVT2,CC02,ME29N,Release Purchase Order

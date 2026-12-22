@@ -15,6 +15,7 @@ async function overview(page: Page, governance: Patch, counts: Patch = {}) {
   })
 }
 const tone = (page: Page, group: string, label: string) => page.getByRole('region', { name: group, exact: true }).getByRole('button', { name: label, exact: true }).evaluate((element) => ({ tone: element.getAttribute('data-tone'), color: getComputedStyle(element.querySelector('.info-row-value')!).color, text: getComputedStyle(element).color }))
+const kpiMetricTone = (page: Page, metric: string) => page.getByRole('region', { name: 'SoD key figures', exact: true }).locator(`[data-metric="${metric}"]`).evaluate((element) => ({ tone: element.getAttribute('data-tone'), color: getComputedStyle(element.querySelector('.ui-kpi-value')!).color, text: getComputedStyle(element).color }))
 
 const POPULATED: Patch = {
   available: true, users_with_conflicts: 4, user_risk_findings: 9, assignments_marked_remove: 2,
@@ -27,8 +28,16 @@ const POPULATED: Patch = {
 test('SoD Overview colours nonzero metrics by meaning and keeps informational totals neutral', async ({ page }) => {
   await overview(page, POPULATED, { enabled: 5 })
   await openSod(page)
+  const primaryKpis: [string, string][] = [
+    ['users_with_conflicts', 'warning'], ['multi_risk_users', 'warning'], ['user_risk_findings', 'warning'], ['enabled_risks', 'neutral'],
+  ]
+  for (const [metric, want] of primaryKpis) {
+    const found = await kpiMetricTone(page, metric)
+    expect(found.tone, `${metric} tone`).toBe(want)
+    if (want === 'neutral') expect(found.color, `${metric} uses the default text colour`).toBe(found.text)
+    else expect(found.color, `${metric} is coloured`).not.toBe(found.text)
+  }
   const expected: [string, string, string][] = [
-    ['Conflicts', 'Users with potential conflicts', 'warning'], ['Conflicts', 'Users with more than one risk', 'warning'], ['Conflicts', 'Detected user-risk findings', 'warning'], ['Conflicts', 'Enabled risk definitions', 'neutral'],
     ['Reviews', 'Activities pending or outdated', 'warning'], ['Reviews', 'Activities approved or conditional', 'success'], ['Reviews', 'Activities marked for removal', 'warning'],
     ['Reviews', 'Risks accepted', 'success'], ['Reviews', 'Risks rejected', 'warning'], ['Reviews', 'Risk decisions pending', 'warning'],
     ['Remediation', 'Assignments marked for removal', 'warning'], ['Remediation', 'Open actions', 'warning'], ['Remediation', 'Overdue actions', 'error'], ['Remediation', 'Remediation awaiting action', 'warning'],
@@ -46,7 +55,11 @@ test('SoD Overview colours nonzero metrics by meaning and keeps informational to
 test('every zero value is neutral, whatever the metric', async ({ page }) => {
   await overview(page, { available: true, users_with_conflicts: 0, user_risk_findings: 0, assignments_marked_remove: 0, concentration: { multi_risk_users: 0 }, activities: {}, acceptance: {}, remediation: { open_actions: 0, overdue: 0, removal_without_action: 0 } }, { enabled: 0 })
   await openSod(page)
-  for (const group of ['Conflicts', 'Reviews', 'Remediation']) {
+  const kpiCards = page.getByRole('region', { name: 'SoD key figures', exact: true }).locator('.ui-kpi')
+  await expect(kpiCards).toHaveCount(4)
+  const kpiTones = await kpiCards.evaluateAll((cards) => cards.map((card) => card.getAttribute('data-tone')))
+  expect(new Set(kpiTones)).toEqual(new Set(['neutral']))
+  for (const group of ['Reviews', 'Remediation']) {
     await expect(page.getByRole('region', { name: group, exact: true }).locator('.info-row').first()).toBeVisible()
     const tones = await page.getByRole('region', { name: group, exact: true }).locator('.info-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-tone')))
     expect(tones.length).toBeGreaterThan(0)
@@ -59,8 +72,10 @@ test('Dashboard and Account Review use the same mapping', async ({ page, request
   await postConfiguration(request, settings)
   await overview(page, { ...POPULATED, acceptance: {} })
   await page.goto('/#session=browser-test-session')
+  const dashboardKpis = page.getByRole('region', { name: 'Dashboard key figures', exact: true })
+  await expect(dashboardKpis.locator('[data-metric="sod_conflicts"]')).toHaveAttribute('data-tone', 'warning')
   const sodCard = page.getByRole('region', { name: 'Segregation of Duties', exact: true })
-  await expect(sodCard.getByRole('button', { name: 'Users with potential conflicts', exact: true })).toHaveAttribute('data-tone', 'warning')
+  await expect(sodCard.getByRole('button', { name: 'User-risk findings', exact: true })).toHaveAttribute('data-tone', 'warning')
   await expect(sodCard.getByRole('button', { name: 'Overdue remediation actions', exact: true })).toHaveAttribute('data-tone', 'error')
   await expect(sodCard.getByRole('button', { name: 'Open remediation actions', exact: true })).toHaveAttribute('data-tone', 'warning')
 })

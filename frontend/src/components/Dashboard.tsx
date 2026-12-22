@@ -13,8 +13,12 @@ import { formatTimestamp } from '@/lib/dateFormat'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowUpRight,
+  BookUser,
   ClipboardCheck,
   Database,
+  LibraryBig,
+  Tag,
+  Terminal,
   UsersRound,
   Network,
   FileCheck2,
@@ -39,7 +43,8 @@ import { useAuthentication } from '@/components/Auth/Authentication'
 /** Cards below the primary KPI strip, in reading order (DSH-02). Reordering this list reorders the rendered elements. */
 export const DASHBOARD_CARDS = ['access-landscape', 'directory-health', 'role-distribution', 'assignment-distribution', 'account-review', 'sod'] as const
 type DashboardCard = (typeof DASHBOARD_CARDS)[number]
-const SOURCE_NAMES: Record<string, string> = { roles: 'Role Catalogue', users: 'User–Role Mapping', employees: 'Employee Directory', sod: 'SoD Matrix' }
+const SOURCE_NAMES: Record<string, string> = { roles: 'Role Catalogue', role_suffixes: 'Role Suffixes', role_tcodes: 'Role Transactions', users: 'User–Role Mapping', employees: 'Employee Directory', sod: 'SoD Matrix' }
+const SOURCE_ICONS: Record<string, typeof Database> = { roles: LibraryBig, role_suffixes: Tag, role_tcodes: Terminal, users: UsersRound, employees: BookUser, sod: ShieldCheck }
 /** Account Review filter applied when a Dashboard metric opens it. Each value is a real finding the review list can filter by. */
 const REVIEW_FINDING: Record<string, string> = {
   outdated: 'stale', position_changes: 'position_change', reviewed: 'reviewed', pending: 'pending', ad_disabled_open: 'ad_disabled_open',
@@ -91,7 +96,7 @@ interface Metric {
   unavailable_reason: string | null
 }
 interface Source {
-  id: 'roles' | 'users' | 'employees'
+  id: 'roles' | 'role_suffixes' | 'role_tcodes' | 'users' | 'employees'
   name: string
   enabled: boolean
   configured: boolean
@@ -122,6 +127,16 @@ interface DashboardResponse {
   population_usernames?: string[] | null
   coverage_total?: number
   last_successful_refresh?: string | null
+  coordinated_refresh?: {
+    status?: string | null
+    last_attempted_at?: string | null
+    last_successful_at?: string | null
+    previous_preserved?: boolean
+    generation_consistency?: string | null
+    skew_status?: string | null
+    timestamp_skew_seconds?: number | null
+    skew_message?: string | null
+  } | null
   source_warning?: string | null
   notice: string
 }
@@ -453,22 +468,37 @@ export function Dashboard() {
       if (source.records === undefined) return null
       const count = (value: number, unit: string) => `${value.toLocaleString()} ${unit}`
       return source.id === 'roles' ? count(source.records, source.records === 1 ? 'composite role' : 'composite roles')
+        : source.id === 'role_suffixes' ? count(source.records, source.records === 1 ? 'role variant' : 'role variants')
+        : source.id === 'role_tcodes' ? count(source.records, 'T-code mappings')
         : source.id === 'users' ? `${count(source.records, source.records === 1 ? 'user' : 'users')} · ${count(source.assignments ?? 0, 'assignment records')}`
         : source.id === 'sod' ? count(source.records, 'matrix records') : count(source.records, 'directory records')
     }
+    const coord = d.coordinated_refresh
+    const coordBadge = !coord?.status || coord.status === 'not_run' || coord.status === 'skipped' ? null
+      : coord.status === 'held' ? { tone: 'warning' as const, label: 'Coordinated SAP held — previous retained' }
+      : coord.status === 'failed' ? { tone: 'error' as const, label: 'Coordinated SAP failed — previous retained' }
+      : coord.skew_status === 'warning' ? { tone: 'warning' as const, label: 'SAP timestamp skew warning' }
+      : coord.status === 'unverified_individual_change' ? { tone: 'neutral' as const, label: 'Individual SAP change' }
+      : { tone: 'success' as const, label: 'Coordinated SAP active' }
     return (
       <section key="sources" aria-label="Data Sources & Configuration" className="dashboard-section dashboard-card dashboard-sources-section">
         <SectionHeader title="Data Sources & Configuration" icon={<SlidersHorizontal size={18}/>}>
-          <span className="text-xs text-[var(--muted)]">Last successful refresh: {formatTimestamp(d.last_successful_refresh)}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {coordBadge && <StatusBadge tone={coordBadge.tone}>{coordBadge.label}</StatusBadge>}
+            <span className="text-xs text-[var(--muted)]">Last successful refresh: {formatTimestamp(d.last_successful_refresh)}</span>
+          </div>
         </SectionHeader>
         {d.source_warning && <p role="status" className="text-sm text-[var(--warning)]">{d.source_warning}</p>}
+        {coord?.skew_message && (coord.skew_status === 'warning' || coord.skew_status === 'blocked') && (
+          <p role="status" className="text-xs text-[var(--warning)]">{coord.skew_message}</p>
+        )}
         {sourceEvidence.isError ? <p role="alert" className="text-sm">Source status could not be checked.</p> : !sourceEvidence.data ? <p role="status" className="ui-description">Checking source status…</p> : (
           <ul className="dashboard-sources" aria-label="Data sources">
             {relevant.map(source => {
-              const state = sourceState(source), line = records(source)
+              const state = sourceState(source), line = records(source), SourceIcon = SOURCE_ICONS[source.id] ?? Database
               const body = (
                 <>
-                  <span className="dashboard-source-head"><Database size={16} aria-hidden="true"/><strong>{SOURCE_NAMES[source.id] ?? source.name}</strong>{canAdmin && <ArrowUpRight size={14} aria-hidden="true" className="dashboard-source-arrow"/>}</span>
+                  <span className="dashboard-source-head"><SourceIcon size={16} aria-hidden="true" className="text-[var(--muted)] shrink-0"/><strong>{SOURCE_NAMES[source.id] ?? source.name}</strong>{canAdmin && <ArrowUpRight size={14} aria-hidden="true" className="dashboard-source-arrow"/>}</span>
                   <span className="dashboard-source-badges">
                     <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
                     {source.mode && <ModeBadge mode={source.mode} />}
@@ -481,7 +511,7 @@ export function Dashboard() {
               return (
                 <li key={source.id}>
                   {canAdmin ? (
-                    <button type="button" className="dashboard-source" data-state={state.key} data-source={source.id} aria-label={`${SOURCE_NAMES[source.id] ?? source.name}: ${state.label}. Open source settings`} onClick={() => change({ settings: true, settingsTarget: `data-sources/${source.id}` as 'data-sources/roles' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod' })}>
+                    <button type="button" className="dashboard-source" data-state={state.key} data-source={source.id} aria-label={`${SOURCE_NAMES[source.id] ?? source.name}: ${state.label}. Open source settings`} onClick={() => change({ settings: true, settingsTarget: `data-sources/${source.id}` as 'data-sources/roles' | 'data-sources/role_suffixes' | 'data-sources/role_tcodes' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod' })}>
                       {body}
                     </button>
                   ) : (

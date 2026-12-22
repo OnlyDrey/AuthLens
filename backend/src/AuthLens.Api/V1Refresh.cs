@@ -18,8 +18,12 @@ namespace AuthLens.Api;
 /// sources are skipped. One immutable report covers all sources; its changed records stay private (detail and export routes).</summary>
 public static class V1Refresh
 {
-    private static readonly string[] Order = ["roles", "users", "employees", "sod"];
-    private static readonly Dictionary<string, string> PathField = new() { ["roles"] = "data_csv_path", ["users"] = "user_csv_path", ["employees"] = "employee_csv_path", ["sod"] = "sod_csv_path" };
+    private static readonly string[] Order = ["roles", "role_suffixes", "role_tcodes", "users", "employees", "sod"];
+    private static readonly Dictionary<string, string> PathField = new()
+    {
+        ["roles"] = "data_csv_path", ["role_suffixes"] = "role_suffix_csv_path", ["role_tcodes"] = "role_tcode_csv_path",
+        ["users"] = "user_csv_path", ["employees"] = "employee_csv_path", ["sod"] = "sod_csv_path",
+    };
 
     public static void Map(RouteGroupBuilder api)
     {
@@ -81,8 +85,9 @@ public static class V1Refresh
     {
         var gate = services.GetRequiredService<DataLoadGate>();
         if (!await gate.Loading.WaitAsync(0, ct)) return (null, true);
-        try { return (await RefreshAsync(services, actor, ct), false); }
-        finally { gate.Loading.Release(); }
+        var linked = gate.BeginRefresh(ct);
+        try { return (await RefreshAsync(services, actor, linked.Token), false); }
+        finally { gate.EndRefresh(linked); gate.Loading.Release(); }
     }
 
     /// <summary>MIG-002, csv_lifecycle.load(operation="import") from a settings save: the sources whose import format changed are imported again with
@@ -93,8 +98,62 @@ public static class V1Refresh
     {
         var gate = services.GetRequiredService<DataLoadGate>();
         if (!await gate.Loading.WaitAsync(0, ct)) return (null, true);
-        try { return (await RefreshAsync(services, actor, ct, candidate, forced, save), false); }
-        finally { gate.Loading.Release(); }
+        var linked = gate.BeginRefresh(ct);
+        try { return (await RefreshAsync(services, actor, linked.Token, candidate, forced, save), false); }
+        finally { gate.EndRefresh(linked); gate.Loading.Release(); }
+    }
+
+    /// <summary>Path-free coordinated SAP refresh summary shared across Data Health, Diagnostics (including sanitized export), and Admin Dashboard.</summary>
+    public static JsonObject CoordinatedSummary(JsonObject settings, IReadOnlyList<Dataset> activeDatasets)
+    {
+        var lifecycle = settings["data_lifecycle"] as JsonObject ?? [];
+        var modes = settings["source_modes"] as JsonObject ?? [];
+        var refs = lifecycle["sources"] as JsonObject ?? [];
+        var saved = lifecycle["coordinated_sap"] as JsonObject;
+        var activeBySource = activeDatasets.ToDictionary(d => d.Source, StringComparer.Ordinal);
+
+        var activeVersions = new JsonObject();
+        foreach (var src in Sources.SapGroup)
+        {
+            var ds = activeBySource.GetValueOrDefault(src);
+            var refNode = refs[src] as JsonObject;
+            var mode = (string?)modes[src] ?? (src is "roles" or "role_suffixes" or "role_tcodes" or "users" ? "dynamic" : "static");
+            activeVersions[src] = new JsonObject
+            {
+                ["dataset_id"] = ds?.Id,
+                ["snapshot_prefix"] = ds?.ContentHash is { Length: >= 12 } h ? h[..12] : ds?.ContentHash,
+                ["mode"] = mode,
+                ["source_modified_at"] = IsoTimestamp.Repair(refNode?["source_modified_at"]),
+                ["activated_at"] = RefreshCoordination.IsoUtc(ds?.ActivatedUtc ?? ds?.CreatedUtc),
+            };
+        }
+
+        if (saved is null)
+        {
+            return new JsonObject
+            {
+                ["status"] = activeBySource.Keys.Any(Sources.IsSapSource) ? "unverified_individual_change" : "not_run",
+                ["last_attempted_at"] = null,
+                ["last_successful_at"] = IsoTimestamp.Repair(lifecycle["last_successful_refresh"]),
+                ["last_held_at"] = null,
+                ["previous_preserved"] = false,
+                ["generation_consistency"] = "unknown",
+                ["timestamp_skew_seconds"] = null,
+                ["skew_status"] = "unavailable",
+                ["skew_tolerance_seconds"] = (int)TimeSpan.FromMinutes(15).TotalSeconds,
+                ["skew_message"] = null,
+                ["failed_sources"] = new JsonArray(),
+                ["active_versions"] = activeVersions,
+                ["employees_independent"] = new JsonObject { ["checked"] = false, ["mode"] = (string?)modes[Sources.Employees] ?? "static", ["status"] = "skipped", ["checked_at"] = null },
+                ["limitation_note"] = "Atomic activation publishes accepted SAP sources together; without an external SAP batch manifest, extraction-generation membership is inferred from source timestamps rather than proven.",
+            };
+        }
+
+        var copy = saved.DeepClone().AsObject();
+        foreach (var tsKey in new[] { "last_attempted_at", "last_successful_at", "last_held_at", "last_individual_change_at" })
+            if (copy.ContainsKey(tsKey)) copy[tsKey] = IsoTimestamp.Repair(copy[tsKey]);
+        copy["active_versions"] = activeVersions;
+        return copy;
     }
 
     private static async Task<JsonObject> RefreshAsync(IServiceProvider services, string actor, CancellationToken ct, JsonObject? candidate = null,
@@ -104,29 +163,55 @@ public static class V1Refresh
         var store = services.GetRequiredService<V1Settings>();
         var factory = services.GetRequiredService<IDbContextFactory<AuthLensDb>>();
         var clock = services.GetRequiredService<TimeProvider>();
+        var host = services.GetRequiredService<HostSettings>();
+        var database = services.GetRequiredService<DatabaseOptions>();
+        var imports = services.GetRequiredService<ImportService>();
+        var options = services.GetService<RefreshCoordinationOptions>() ?? new RefreshCoordinationOptions();
         var settings = candidate ?? await store.GetAsync(ct);
         var stamp = V1DataSources.Stamp(clock);
         var lifecycle = settings["data_lifecycle"]!.AsObject();
+        var previousCoord = lifecycle["coordinated_sap"] as JsonObject;
         var features = settings["features"] as JsonObject ?? [];
         var modes = settings["source_modes"] as JsonObject ?? [];
-        await using var db = await factory.CreateDbContextAsync(ct);
-        var active = await db.Datasets.AsNoTracking().Where(d => d.Status == DatasetStatus.Active).ToDictionaryAsync(d => d.Source, ct);
+        var importPolicy = V1DataSources.ImportPolicy(settings);
+
+        await using var readDb = await factory.CreateDbContextAsync(ct);
+        var active = await readDb.Datasets.AsNoTracking().Where(d => d.Status == DatasetStatus.Active).ToDictionaryAsync(d => d.Source, ct);
+
         var results = new List<JsonObject>();
-        var changes = new Dictionary<string, JsonArray>();
-        var references = new Dictionary<string, JsonObject>();
-        var successful = 0;
+        var resultBySource = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var changes = new Dictionary<string, JsonArray>(StringComparer.Ordinal);
+        var sapResolvedPaths = new Dictionary<string, string>(StringComparer.Ordinal);
+        var sapProfiles = new Dictionary<string, CsvProfile>(StringComparer.Ordinal);
+        var sapModes = new Dictionary<string, string>(StringComparer.Ordinal);
+        var adChecked = false;
+        var adResolvedPath = "";
+        var adMode = "static";
+        var hasStaticActiveSap = false;
+        var sapCheckedSources = new List<string>();
+
+        // 1. Discover configured sources and partition SAP coordinated group vs independent AD Employee Directory.
         foreach (var source in Order)
         {
             var path = (string?)settings[PathField[source]] ?? "";
             if (source == "sod" && path.Length == 0 && !active.ContainsKey("sod") && lifecycle["sources"]?["sod"] is null) continue;
             var enabled = source switch
             {
-                "roles" => true, "users" => (bool?)features["user_role_mapping"] ?? true, "sod" => (bool?)features["sod"] ?? true,
+                "roles" or "role_suffixes" or "role_tcodes" => true, "users" => (bool?)features["user_role_mapping"] ?? true, "sod" => (bool?)features["sod"] ?? true,
                 _ => (bool?)features["employee_directory"] ?? true,
             };
-            var mode = (string?)modes[source] ?? (source is "roles" or "users" ? "dynamic" : "static");
+            var mode = (string?)modes[source] ?? (source is "roles" or "role_suffixes" or "role_tcodes" or "users" ? "dynamic" : "static");
+            if (Sources.IsSapSource(source))
+            {
+                sapModes[source] = mode;
+                if (mode == "static" && active.ContainsKey(source)) hasStaticActiveSap = true;
+            }
+            else adMode = mode;
+
             var result = new JsonObject { ["source"] = source, ["name"] = V1DataSources.Names[source], ["mode"] = mode, ["checked_at"] = stamp };
             results.Add(result);
+            resultBySource[source] = result;
+
             var force = forced?.Contains(source) == true;
             if (path.Length == 0 || !force && (!enabled || mode == "static" || forced is not null))
             {
@@ -134,87 +219,464 @@ public static class V1Refresh
                 result["status"] = "skipped"; result["reason"] = reason; result["message"] = $"Source skipped: {reason}.";
                 continue;
             }
+
+            if (Sources.IsSapSource(source)) sapCheckedSources.Add(source);
+            else adChecked = true;
+
             active.TryGetValue(source, out var current);
             try
             {
-                path = ServerSourcePolicy.Resolve(services.GetRequiredService<HostSettings>(), path, source);
+                var resolved = ServerSourcePolicy.Resolve(host, path, source);
                 var profile = V1DataSources.ActiveProfile(settings, source) ?? throw new DomainValidationException("The source import profile is invalid. Review its column mapping and format.");
-                // Fast path: the file's records equal the active revision; nothing is staged.
-                var (rows, hash) = await Task.Run(() => Read(source, path, profile, ct), ct);
-                if (current is not null && current.ContentHash == hash)
+                if (Sources.IsSapSource(source))
                 {
-                    var same = RecordDiff.Compare(source, rows, rows, includeChanges: false);
-                    result["status"] = "unchanged";
-                    result["records"] = same.Records;
-                    V1DataSources.Counts(result, same with { Counts = new DiffCounts(0, 0, 0, same.Records, 0) });
-                    result["fast_path"] = true;
-                    references[source] = Reference(lifecycle, source, current.ContentHash, path, stamp, imported: false);
-                    successful++;
-                    continue;
+                    sapResolvedPaths[source] = resolved;
+                    sapProfiles[source] = profile;
                 }
-                var finished = await V1DataSources.RunImportJobAsync(services, source, path, Path.GetFileName(path), profile, ct, settings);
-                if (finished.Status == JobStatus.Cancelled) throw new OperationCanceledException("Data load canceled. Previous data and settings were retained.");
-                if (finished.Status != JobStatus.Completed) throw new DomainValidationException(finished.Error ?? "The CSV could not be imported.");
-                var (dataset, evaluation) = await V1DataSources.DatasetOfAsync(db, finished, ct);
-                if (dataset.Status == DatasetStatus.Held)
-                {
-                    // v1 ImportHeld: a refresh never activates a suspicious replacement; the held revision waits for an explicit import and confirmation.
-                    result["status"] = "failed"; result["category"] = "needs_confirmation"; result["severity"] = "suspicious"; result["confirmable"] = true;
-                    result["previous_preserved"] = true; result["anomalies"] = evaluation["anomalies"]?.DeepClone() ?? new JsonArray();
-                    result["old"] = evaluation["old"]?.DeepClone(); result["new"] = evaluation["new"]?.DeepClone();
-                    result["message"] = "The new file differs sharply from the active data and needs explicit confirmation. Previous data is retained.";
-                    result["recovery"] = "Review the change report. If the smaller file is correct, import it again and confirm; otherwise export the complete source again.";
-                    continue;
-                }
-                changes[source] = await V1DataSources.CompareAsync(db, result, dataset, evaluation, ct);
-                references[source] = Reference(lifecycle, source, dataset.ContentHash, path, stamp, imported: true);
-                successful++;
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                Failure(result, "read_failed", "The source could not be prepared. Check source access and retry.");
-                result["previous_preserved"] = current is not null;
+                else adResolvedPath = resolved;
             }
             catch (Exception error) when (error is not OperationCanceledException)
             {
                 var (category, message) = Category(error);
                 Failure(result, category, message);
-                result["severity"] = "invalid"; result["confirmable"] = false; result["previous_preserved"] = current is not null;
+                result["severity"] = "invalid"; result["confirmable"] = false; result["previous_preserved"] = current is not null; result["attempts"] = 1;
             }
         }
 
-        int Count(string status) => results.Count(r => (string?)r["status"] == status);
-        var failed = Count("failed");
-        var updated = Count("updated");
-        var reportId = V1DataSources.NewReportId();
-        var report = new JsonObject
+        var stagingDir = Path.Combine(database.DataDirectory, "uploads", $"coord-{Guid.NewGuid():N}");
+        var stagedSap = new Dictionary<string, StagedCandidate>(StringComparer.Ordinal);
+        var heldAnomalySap = new Dictionary<string, StagedCandidate>(StringComparer.Ordinal);
+        var sapReferences = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var dynamicSapTimestamps = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        var allStagedDatasetIds = new List<long>();
+        var activatedSapDatasetIds = new HashSet<long>();
+        var adReferences = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var retryBudgetStart = DateTimeOffset.UtcNow;
+
+        try
         {
-            ["version"] = 1, ["timestamp"] = stamp, ["operation"] = operation, ["sources"] = new JsonArray([.. results]),
-            ["checked"] = results.Count - Count("skipped"), ["updated"] = updated, ["unchanged"] = Count("unchanged"), ["failed"] = failed, ["skipped"] = Count("skipped"),
-            ["status"] = failed > 0 && successful > 0 ? "partial" : failed > 0 ? "failed" : updated > 0 ? "changed" : "unchanged", ["id"] = reportId,
-        };
-        var stored = report.DeepClone().AsObject();
-        foreach (var result in stored["sources"]!.AsArray().OfType<JsonObject>())
-            if (changes.TryGetValue((string)result["source"]!, out var list)) result["changes"] = list;
-        await services.GetRequiredService<WriteCoordinator>().WriteAsync((w, _) =>
-        {
-            w.RefreshReports.Add(new RefreshReport { Id = reportId, TimestampUtc = clock.GetUtcNow().UtcDateTime, Operation = operation, Status = (string)report["status"]!, Json = stored.ToJsonString() });
-            return Task.CompletedTask;
-        }, ct);
-        await store.UpdateAsync(null, s =>
-        {
-            var lifecycleNow = s["data_lifecycle"]!.AsObject();
-            if (operation == "refresh" && (int)report["checked"]! > 0) lifecycleNow[failed > 0 ? "last_failed_refresh" : "last_successful_refresh"] = stamp;
-            if (save is not null && failed == 0) save(s);
-            foreach (var (source, reference) in references)
+            // 2. Shared pre-read stability check + bounded retry + coordinated staging for SAP sources (NO premature activation).
+            if (sapResolvedPaths.Count > 0)
             {
-                lifecycleNow["sources"]![source] = reference.DeepClone();
-                if (source == "employees") s["employee_snapshot_id"] = (string?)reference["snapshot"];
+                Directory.CreateDirectory(stagingDir);
+                var initialBatch = await RefreshCoordination.ObserveStabilityBatchAsync(sapResolvedPaths, options, attempt: 1, ct);
+                foreach (var source in sapCheckedSources)
+                {
+                    if (!sapResolvedPaths.TryGetValue(source, out var resolvedPath)) continue;
+                    var result = resultBySource[source];
+                    active.TryGetValue(source, out var current);
+                    var profile = sapProfiles[source];
+                    var observed = initialBatch[source];
+                    await StageSourceWithBoundedRetryAsync(
+                        source, resolvedPath, profile, current, result, observed, stagingDir,
+                        imports, importPolicy, lifecycle, stamp, options, retryBudgetStart,
+                        onUnchanged: (hash, mtimeUtc) =>
+                        {
+                            sapReferences[source] = Reference(lifecycle, source, hash, resolvedPath, stamp, imported: false, mtimeUtc);
+                            if (sapModes.GetValueOrDefault(source) == "dynamic" && mtimeUtc is { } mt) dynamicSapTimestamps[source] = mt;
+                        },
+                        onStaged: candidate =>
+                        {
+                            allStagedDatasetIds.Add(candidate.DatasetId);
+                            if (sapModes.GetValueOrDefault(source) == "dynamic" && candidate.SourceModifiedUtc is { } mt) dynamicSapTimestamps[source] = mt;
+                            if (candidate.Suspicious) heldAnomalySap[source] = candidate;
+                            else stagedSap[source] = candidate;
+                        },
+                        ct);
+                }
             }
-            V1DataSources.RecordHistory(lifecycleNow, reportId, report);
-        }, actor, ct);
-        return report;
+
+            // 3. Evaluate cross-source timestamp skew across checked dynamic SAP sources.
+            var (skewSeconds, skewStatus, skewMessage) = RefreshCoordination.EvaluateTimestampSkew(dynamicSapTimestamps, options);
+            var sapFailures = sapCheckedSources.Where(s => (string?)resultBySource[s]["status"] == "failed").ToList();
+            var sapBlockedBySkew = skewStatus == "blocked";
+
+            // 4. Independent AD Employee Directory refresh (always runs outside the SAP coordinated group).
+            if (adChecked && adResolvedPath.Length > 0)
+            {
+                Directory.CreateDirectory(stagingDir);
+                var adResult = resultBySource[Sources.Employees];
+                active.TryGetValue(Sources.Employees, out var adCurrent);
+                var adObserved = (await RefreshCoordination.ObserveStabilityBatchAsync(new Dictionary<string, string> { [Sources.Employees] = adResolvedPath }, options, attempt: 1, ct))[Sources.Employees];
+                StagedCandidate? adCandidate = null;
+                await StageSourceWithBoundedRetryAsync(
+                    Sources.Employees, adResolvedPath, new CsvProfile(Id: "employees"), adCurrent, adResult, adObserved, stagingDir,
+                    imports, importPolicy, lifecycle, stamp, options, retryBudgetStart,
+                    onUnchanged: (hash, mtimeUtc) => adReferences[Sources.Employees] = Reference(lifecycle, Sources.Employees, hash, adResolvedPath, stamp, imported: false, mtimeUtc),
+                    onStaged: candidate =>
+                    {
+                        allStagedDatasetIds.Add(candidate.DatasetId);
+                        if (!candidate.Suspicious) adCandidate = candidate;
+                    },
+                    ct);
+                if (adCandidate is not null)
+                {
+                    try
+                    {
+                        await using var adDiffDb = await factory.CreateDbContextAsync(ct);
+                        var adDatasetRow = await adDiffDb.Datasets.AsNoTracking().FirstAsync(d => d.Id == adCandidate.DatasetId, ct);
+                        var adEval = JsonNode.Parse(adCandidate.EvaluationJson)!.AsObject();
+                        changes[Sources.Employees] = await V1DataSources.CompareAsync(adDiffDb, adResult, adDatasetRow, adEval, ct);
+                        var adActivated = await imports.ActivateCoordinatedAsync([adCandidate], [], null, ct);
+                        activatedSapDatasetIds.Add(adCandidate.DatasetId);
+                        adReferences[Sources.Employees] = Reference(lifecycle, Sources.Employees, adCandidate.ContentHash, adResolvedPath, stamp, imported: true, adCandidate.SourceModifiedUtc);
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        await imports.DiscardStagedAsync([adCandidate.DatasetId], CancellationToken.None);
+                        var (cat, msg) = Category(error);
+                        Failure(adResult, cat, msg);
+                        adResult["previous_preserved"] = adCurrent is not null;
+                    }
+                }
+            }
+
+            // 5. Decide coordinated SAP activation vs coordinated hold/failure.
+            var sapCoordStatus = "skipped";
+            var sapActivatedList = new List<string>();
+            var sapHeldList = new List<string>();
+            var sapCrossValidationError = (string?)null;
+            IReadOnlyList<string> removedUserKeys = [];
+            var sapActivatedDatasets = new Dictionary<string, Dataset>(StringComparer.Ordinal);
+
+            if (sapCheckedSources.Count > 0)
+            {
+                if (sapFailures.Count > 0 || sapBlockedBySkew)
+                {
+                    // Coordinated fail-closed: discard staged SAP candidates so ZERO SAP sources activate partially.
+                    await imports.DiscardStagedAsync(stagedSap.Values.Select(c => c.DatasetId), CancellationToken.None);
+                    foreach (var (src, cand) in stagedSap)
+                    {
+                        var r = resultBySource[src];
+                        r["status"] = "held";
+                        r["category"] = sapBlockedBySkew && sapFailures.Count == 0 ? "timestamp_skew" : "coordinated_hold";
+                        r["previous_preserved"] = true;
+                        r["message"] = sapBlockedBySkew && sapFailures.Count == 0
+                            ? skewMessage!
+                            : "Staged changes were held because another SAP source failed validation. Previous validated data is retained.";
+                        r["recovery"] = "Resolve the failing SAP source(s) and run Global Refresh again. Previous validated data remains active.";
+                        sapHeldList.Add(src);
+                    }
+                    if (sapBlockedBySkew && sapFailures.Count == 0 && stagedSap.Count == 0)
+                    {
+                        // Even when all checked files looked unchanged/mixed, surface skew block explicitly.
+                        foreach (var src in sapCheckedSources)
+                        {
+                            var r = resultBySource[src];
+                            r["status"] = "held"; r["category"] = "timestamp_skew"; r["previous_preserved"] = true; r["message"] = skewMessage!;
+                            sapHeldList.Add(src);
+                        }
+                    }
+                    sapCoordStatus = (sapHeldList.Count > 0 || heldAnomalySap.Count > 0 || sapBlockedBySkew) ? "held" : "failed";
+                }
+                else if (stagedSap.Count > 0)
+                {
+                    // Cross-source domain validation of the complete candidate set BEFORE opening the activation transaction.
+                    try
+                    {
+                        removedUserKeys = await imports.ValidateCoordinatedSetAsync(stagedSap, ct);
+                        await using var diffDb = await factory.CreateDbContextAsync(ct);
+                        foreach (var (src, cand) in stagedSap)
+                        {
+                            var row = await diffDb.Datasets.AsNoTracking().FirstAsync(d => d.Id == cand.DatasetId, ct);
+                            var eval = JsonNode.Parse(cand.EvaluationJson)!.AsObject();
+                            changes[src] = await V1DataSources.CompareAsync(diffDb, resultBySource[src], row, eval, ct);
+                            sapReferences[src] = Reference(lifecycle, src, cand.ContentHash, sapResolvedPaths[src], stamp, imported: true, cand.SourceModifiedUtc);
+                            sapActivatedList.Add(src);
+                        }
+                        sapCoordStatus = "activated";
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        await imports.DiscardStagedAsync(stagedSap.Values.Select(c => c.DatasetId), CancellationToken.None);
+                        sapCrossValidationError = Category(error).Message;
+                        foreach (var src in stagedSap.Keys)
+                        {
+                            var r = resultBySource[src];
+                            Failure(r, Category(error).Category, sapCrossValidationError);
+                            r["previous_preserved"] = active.ContainsKey(src);
+                            sapFailures.Add(src);
+                        }
+                        sapActivatedList.Clear();
+                        sapCoordStatus = "failed";
+                    }
+                }
+                else
+                {
+                    sapCoordStatus = "unchanged";
+                }
+            }
+
+            // 6. Build report & coordinated diagnostics, then commit atomically (all SAP datasets + RefreshReport + SettingsDocument in ONE transaction when activating!).
+            JsonObject BuildReport(string finalCoordStatus, IReadOnlyList<string> finalActivated, IReadOnlyList<string> finalHeld, Dictionary<string, Dataset> activeAfter, string reportId)
+            {
+                int Count(string status) => results.Count(r => (string?)r["status"] == status);
+                var failedCount = Count("failed");
+                var heldCount = Count("held");
+                var updatedCount = Count("updated");
+                var unchangedCount = Count("unchanged");
+                var skippedCount = Count("skipped");
+                var successfulCount = updatedCount + unchangedCount;
+                var problemCount = failedCount + heldCount;
+                var topStatus = problemCount > 0 && successfulCount > 0 ? "partial" : problemCount > 0 ? "failed" : updatedCount > 0 ? "changed" : "unchanged";
+
+                var generationConsistency = finalCoordStatus switch
+                {
+                    "held" or "failed" => "held_previous_retained",
+                    _ when skewStatus == "warning" => "warning_timestamp_skew",
+                    _ when hasStaticActiveSap && dynamicSapTimestamps.Count > 0 => "mixed_static_dynamic",
+                    _ when skewStatus == "ok" => "inferred_within_window",
+                    _ => "unknown",
+                };
+
+                var failedDetails = new JsonArray();
+                foreach (var src in sapCheckedSources)
+                {
+                    var r = resultBySource[src];
+                    if ((string?)r["status"] is "failed" or "held")
+                        failedDetails.Add(new JsonObject
+                        {
+                            ["source"] = src, ["name"] = r["name"]?.DeepClone(), ["status"] = r["status"]?.DeepClone(),
+                            ["category"] = r["category"]?.DeepClone(), ["message"] = r["message"]?.DeepClone(),
+                            ["attempts"] = r["attempts"]?.DeepClone() ?? 1,
+                        });
+                }
+
+                var activeVersions = new JsonObject();
+                foreach (var src in Sources.SapGroup)
+                {
+                    var ds = activeAfter.GetValueOrDefault(src);
+                    var refNode = sapReferences.GetValueOrDefault(src) ?? (lifecycle["sources"]?[src] as JsonObject);
+                    activeVersions[src] = new JsonObject
+                    {
+                        ["dataset_id"] = ds?.Id,
+                        ["snapshot_prefix"] = ds?.ContentHash is { Length: >= 12 } h ? h[..12] : ds?.ContentHash,
+                        ["mode"] = sapModes.GetValueOrDefault(src, "dynamic"),
+                        ["source_modified_at"] = refNode?["source_modified_at"]?.DeepClone(),
+                        ["activated_at"] = RefreshCoordination.IsoUtc(ds?.ActivatedUtc ?? ds?.CreatedUtc),
+                    };
+                }
+
+                var sapSuccess = finalCoordStatus is "activated" or "unchanged";
+                var coord = new JsonObject
+                {
+                    ["status"] = finalCoordStatus,
+                    ["last_attempted_at"] = stamp,
+                    ["last_successful_at"] = sapSuccess ? stamp : previousCoord?["last_successful_at"]?.DeepClone(),
+                    ["last_held_at"] = finalCoordStatus == "held" ? stamp : previousCoord?["last_held_at"]?.DeepClone(),
+                    ["previous_preserved"] = finalCoordStatus is "held" or "failed",
+                    ["generation_consistency"] = generationConsistency,
+                    ["timestamp_skew_seconds"] = skewSeconds,
+                    ["skew_status"] = skewStatus,
+                    ["skew_tolerance_seconds"] = (int)options.SkewWarningTolerance.TotalSeconds,
+                    ["skew_message"] = skewMessage,
+                    ["checked_sources"] = new JsonArray([.. sapCheckedSources.Select(s => (JsonNode?)s)]),
+                    ["activated_sources"] = new JsonArray([.. finalActivated.Select(s => (JsonNode?)s)]),
+                    ["held_sources"] = new JsonArray([.. finalHeld.Select(s => (JsonNode?)s)]),
+                    ["failed_sources"] = failedDetails,
+                    ["active_versions"] = activeVersions,
+                    ["employees_independent"] = new JsonObject
+                    {
+                        ["checked"] = adChecked,
+                        ["mode"] = adMode,
+                        ["status"] = resultBySource.TryGetValue(Sources.Employees, out var adRes) ? adRes["status"]?.DeepClone() : "skipped",
+                        ["checked_at"] = adChecked ? stamp : previousCoord?["employees_independent"]?["checked_at"]?.DeepClone(),
+                    },
+                    ["limitation_note"] = "Atomic activation publishes accepted SAP sources together; without an external SAP batch manifest, extraction-generation membership is inferred from source timestamps rather than proven.",
+                };
+
+                return new JsonObject
+                {
+                    ["version"] = 1, ["timestamp"] = stamp, ["operation"] = operation, ["sources"] = new JsonArray([.. results.Select(r => r.DeepClone())]),
+                    ["checked"] = results.Count - skippedCount, ["updated"] = updatedCount, ["unchanged"] = unchangedCount, ["failed"] = failedCount, ["held"] = heldCount, ["skipped"] = skippedCount,
+                    ["status"] = topStatus, ["id"] = reportId, ["coordinated_sap"] = coord,
+                };
+            }
+
+            void ApplyLifecycleSettings(JsonObject s, JsonObject finalReport, string finalReportId, bool allowSettingsSave, bool includeSapRefs)
+            {
+                var lifecycleNow = s["data_lifecycle"]!.AsObject();
+                var failedCount = (int)finalReport["failed"]! + (int)finalReport["held"]!;
+                if (operation == "refresh" && (int)finalReport["checked"]! > 0)
+                    lifecycleNow[failedCount > 0 ? "last_failed_refresh" : "last_successful_refresh"] = stamp;
+                if (save is not null && allowSettingsSave && failedCount == 0) save(s);
+                if (includeSapRefs)
+                    foreach (var (src, reference) in sapReferences)
+                        lifecycleNow["sources"]![src] = reference.DeepClone();
+                foreach (var (src, reference) in adReferences)
+                {
+                    lifecycleNow["sources"]![src] = reference.DeepClone();
+                    if (src == Sources.Employees) s["employee_snapshot_id"] = (string?)reference["snapshot"];
+                }
+                if (sapCheckedSources.Count > 0 || adChecked)
+                    lifecycleNow["coordinated_sap"] = finalReport["coordinated_sap"]!.DeepClone();
+                V1DataSources.RecordHistory(lifecycleNow, finalReportId, finalReport);
+            }
+
+            var reportId = V1DataSources.NewReportId();
+            JsonObject report;
+            if (sapCoordStatus == "activated" && stagedSap.Count > 0)
+            {
+                // Single atomic SQLite BEGIN IMMEDIATE transaction for ALL SAP dataset activations + RefreshReport + SettingsDocument!
+                try
+                {
+                    var activeAfterPreview = new Dictionary<string, Dataset>(active, StringComparer.Ordinal);
+                    report = BuildReport("activated", sapActivatedList, sapHeldList, activeAfterPreview, reportId);
+
+                    sapActivatedDatasets = await imports.ActivateCoordinatedAsync(
+                        [.. stagedSap.Values],
+                        removedUserKeys,
+                        async (txDb, targets, now, token) =>
+                        {
+                            if (options.BeforeAtomicCommit is not null)
+                                await options.BeforeAtomicCommit(txDb, token);
+                            foreach (var (src, ds) in targets) activeAfterPreview[src] = ds;
+                            report = BuildReport("activated", sapActivatedList, sapHeldList, activeAfterPreview, reportId);
+                            var stored = report.DeepClone().AsObject();
+                            foreach (var r in stored["sources"]!.AsArray().OfType<JsonObject>())
+                                if (changes.TryGetValue((string)r["source"]!, out var list)) r["changes"] = list.DeepClone();
+                            txDb.RefreshReports.Add(new RefreshReport { Id = reportId, TimestampUtc = now, Operation = operation, Status = (string)report["status"]!, Json = stored.ToJsonString() });
+                            await store.ApplyInTransactionAsync(txDb, null, s => ApplyLifecycleSettings(s, report, reportId, allowSettingsSave: true, includeSapRefs: true), actor, token);
+                        },
+                        ct);
+                    foreach (var ds in sapActivatedDatasets.Values) activatedSapDatasetIds.Add(ds.Id);
+                    return report;
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    // Transaction rolled back completely: active SAP datasets and SettingsDocument remain untouched!
+                    await imports.DiscardStagedAsync(stagedSap.Values.Select(c => c.DatasetId), CancellationToken.None);
+                    var (cat, msg) = error is ImportConflictException ? ("conflict", error.Message) : ("activation_failed", "Atomic SAP dataset activation failed and rolled back cleanly. Previous validated data is retained.");
+                    foreach (var src in stagedSap.Keys)
+                    {
+                        var r = resultBySource[src];
+                        Failure(r, cat, msg);
+                        r["previous_preserved"] = active.ContainsKey(src);
+                    }
+                    sapReferences.Clear();
+                    sapActivatedList.Clear();
+                    sapCoordStatus = "failed";
+                }
+            }
+
+            // No SAP activation occurred (unchanged, held, failed, or AD-only): record report and lifecycle atomically.
+            report = BuildReport(sapCoordStatus, sapActivatedList, sapHeldList, active, reportId);
+            var storedNonActivated = report.DeepClone().AsObject();
+            foreach (var r in storedNonActivated["sources"]!.AsArray().OfType<JsonObject>())
+                if (changes.TryGetValue((string)r["source"]!, out var list)) r["changes"] = list;
+            await services.GetRequiredService<WriteCoordinator>().WriteAsync(async (txDb, token) =>
+            {
+                txDb.RefreshReports.Add(new RefreshReport { Id = reportId, TimestampUtc = clock.GetUtcNow().UtcDateTime, Operation = operation, Status = (string)report["status"]!, Json = storedNonActivated.ToJsonString() });
+                await store.ApplyInTransactionAsync(txDb, null, s => ApplyLifecycleSettings(s, report, reportId, allowSettingsSave: sapCoordStatus is "unchanged" or "skipped", includeSapRefs: sapCoordStatus == "unchanged"), actor, token);
+            }, ct);
+            return report;
+        }
+        finally
+        {
+            // Discard any unactivated Staged datasets if cancelled/aborted mid-flight, and always clean up disposable staging files.
+            var unactivated = allStagedDatasetIds.Where(id => !activatedSapDatasetIds.Contains(id) && !heldAnomalySap.Values.Any(h => h.DatasetId == id)).ToList();
+            if (unactivated.Count > 0)
+                try { await imports.DiscardStagedAsync(unactivated, CancellationToken.None); }
+                catch (Exception error) when (error is not OutOfMemoryException) { }
+            TryDeleteDirectory(stagingDir);
+        }
     }
+
+    private static async Task StageSourceWithBoundedRetryAsync(
+        string source,
+        string resolvedPath,
+        CsvProfile profile,
+        Dataset? current,
+        JsonObject result,
+        ((long Length, long LastWriteTicks)? Signature, bool Unstable) initialObservation,
+        string stagingDir,
+        ImportService imports,
+        ImportCheckSettings importPolicy,
+        JsonObject lifecycle,
+        string stamp,
+        RefreshCoordinationOptions options,
+        DateTimeOffset retryBudgetStart,
+        Action<string, DateTime?> onUnchanged,
+        Action<StagedCandidate> onStaged,
+        CancellationToken ct)
+    {
+        var maxAttempts = Math.Max(1, options.MaxTransientAttempts);
+        var observation = initialObservation;
+
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            result["attempts"] = attempt;
+            var stagedFile = Path.Combine(stagingDir, $"{source}-{attempt}-{Guid.NewGuid():N}.csv");
+            try
+            {
+                if (attempt > 1)
+                {
+                    var batch = await RefreshCoordination.ObserveStabilityBatchAsync(new Dictionary<string, string> { [source] = resolvedPath }, options, attempt, ct);
+                    observation = batch[source];
+                }
+                if (observation.Unstable) throw new SourceChangedException();
+
+                options.OnBeforeStageCopy?.Invoke(source, attempt);
+                await Task.Run(() => V1DataSources.CopyStableSource(resolvedPath, stagedFile, observation.Signature), ct);
+                var mtimeUtc = observation.Signature is { } sig ? new DateTime(sig.LastWriteTicks, DateTimeKind.Utc) : (DateTime?)null;
+                if (mtimeUtc is not null) result["source_modified_at"] = RefreshCoordination.IsoUtc(mtimeUtc);
+
+                // Fast path on the immutable staged copy: stream hash without holding full record lists in memory.
+                var (hash, recordCount, missingIdentifiers) = await Task.Run(() => HashStaged(source, stagedFile, profile, ct), ct);
+                if (current is not null && current.ContentHash == hash)
+                {
+                    var same = new RecordDiffResult(new DiffCounts(0, 0, 0, recordCount, 0), [], missingIdentifiers, recordCount);
+                    result["status"] = "unchanged";
+                    result["records"] = same.Records;
+                    V1DataSources.Counts(result, same);
+                    result["fast_path"] = true;
+                    onUnchanged(current.ContentHash, mtimeUtc);
+                    return;
+                }
+
+                var candidate = await imports.StageCandidateAsync(source, stagedFile, Path.GetFileName(resolvedPath), profile, importPolicy, mtimeUtc, ct);
+                if (candidate.Suspicious)
+                {
+                    var evaluation = JsonNode.Parse(candidate.EvaluationJson)!.AsObject();
+                    result["status"] = "failed"; result["category"] = "needs_confirmation"; result["severity"] = "suspicious"; result["confirmable"] = true;
+                    result["previous_preserved"] = true; result["anomalies"] = evaluation["anomalies"]?.DeepClone() ?? new JsonArray();
+                    result["old"] = evaluation["old"]?.DeepClone(); result["new"] = evaluation["new"]?.DeepClone();
+                    result["message"] = "The new file differs sharply from the active data and needs explicit confirmation. Previous data is retained.";
+                    result["recovery"] = "Review the change report. If the smaller file is correct, import it again and confirm; otherwise export the complete source again.";
+                }
+                onStaged(candidate);
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception error)
+            {
+                var (category, message) = error is OperationCanceledException ? ("read_failed", "The source could not be prepared. Check source access and retry.") : Category(error);
+                var canRetry = RefreshCoordination.IsTransient(category)
+                    && attempt < maxAttempts
+                    && (DateTimeOffset.UtcNow - retryBudgetStart) < options.MaxRetryDuration;
+                if (canRetry)
+                {
+                    if (options.RetryDelay > TimeSpan.Zero)
+                        await Task.Delay(options.RetryDelay, ct);
+                    continue;
+                }
+                Failure(result, category, message);
+                result["severity"] = "invalid"; result["confirmable"] = false; result["previous_preserved"] = current is not null;
+                return;
+            }
+            finally
+            {
+                TryDeleteFile(stagedFile);
+            }
+        }
+    }
+
+    private static void TryDeleteFile(string path) { try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    private static void TryDeleteDirectory(string path) { try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
 
     private static void Failure(JsonObject result, string category, string message)
     {
@@ -223,28 +685,44 @@ public static class V1Refresh
     }
 
     /// <summary>The source reference in data_lifecycle; an unchanged source keeps its import time and records the check.</summary>
-    private static JsonObject Reference(JsonObject lifecycle, string source, string snapshot, string path, string stamp, bool imported)
+    private static JsonObject Reference(JsonObject lifecycle, string source, string snapshot, string path, string stamp, bool imported, DateTime? sourceModifiedUtc = null)
     {
         var previous = lifecycle["sources"]?[source] as JsonObject;
-        return new JsonObject
+        var reference = new JsonObject
         {
             ["snapshot"] = snapshot, ["path"] = path,
             ["imported_at"] = imported ? stamp : previous?["imported_at"]?.DeepClone() ?? stamp, ["checked_at"] = stamp,
         };
+        if (sourceModifiedUtc is not null) reference["source_modified_at"] = RefreshCoordination.IsoUtc(sourceModifiedUtc);
+        else if (previous?["source_modified_at"] is { } prevMod) reference["source_modified_at"] = prevMod.DeepClone();
+        return reference;
     }
 
-    /// <summary>Reads the file with the active profile and hashes its records exactly as the import job does (same order, same serialization).</summary>
-    private static (List<IReadOnlyDictionary<string, string>> Rows, string Hash) Read(string source, string path, CsvProfile profile, CancellationToken ct)
+    /// <summary>Streams the immutable staged copy with the active profile and hashes its records identically to ImportService without holding all records in memory.</summary>
+    private static (string Hash, int Records, int MissingIdentifiers) HashStaged(string source, string stagedPath, CsvProfile profile, CancellationToken ct)
     {
-        var (records, _) = Sources.Read(source, path, ct, profile);
+        var (records, _) = Sources.Read(source, stagedPath, ct, profile);
         using var hasher = new ContentHasher();
-        var rows = new List<IReadOnlyDictionary<string, string>>();
+        var count = 0;
+        var missing = 0;
+        HashSet<string>? sodDistinct = source == Sources.Sod ? new HashSet<string>(StringComparer.Ordinal) : null;
         foreach (var record in records)
         {
             hasher.Add(Sources.Serialize(record));
-            rows.Add(record);
+            if (sodDistinct is not null)
+            {
+                sodDistinct.Add(string.Join('\u001e', CsvSpec.SodHeaders.OrderBy(f => f, StringComparer.Ordinal).Select(f =>
+                    f + "\u001f" + (record.TryGetValue(f, out var v) ? v
+                        : f == "RISK_TYPE" && record.TryGetValue("TYPE", out var lt) ? lt
+                        : f == "RISK_TEXT" && record.TryGetValue("TEXT", out var ltx) ? ltx : ""))));
+            }
+            else
+            {
+                count++;
+                if (RecordDiff.Key(source, record) is null) missing++;
+            }
         }
-        return (rows, hasher.Finish());
+        return (hasher.Finish(), sodDistinct?.Count ?? count, missing * 2);
     }
 
     /// <summary>csv_lifecycle.error_result: the category and safe message of a failed source (never the path or record values).</summary>
@@ -260,6 +738,8 @@ public static class V1Refresh
             case EmptySourceException: return ("empty", error.Message);
             case FileNotFoundException or DirectoryNotFoundException: return ("missing", "The configured CSV is missing. Reconnect the share or choose an existing file.");
             case UnauthorizedAccessException: return ("access_denied", "The CSV could not be read. Check file and network-share permissions.");
+            case IOException io when (io.HResult & 0xffff) is 32 or 33:
+                return ("source_in_use", "The CSV is currently in use by another process (for example, an export in progress). Wait for the export to finish and retry; previous data is retained.");
             case IOException io when (io.HResult & 0xffff) is 53 or 64 or 67 or 121 or 1231:
                 return ("network_unavailable", "The network source is unavailable. Check connectivity, the share and the Windows Service identity; previous data is retained.");
             case System.Text.DecoderFallbackException: return ("encoding", "The CSV encoding is invalid. Review the source encoding and import format.");
@@ -269,6 +749,7 @@ public static class V1Refresh
                 if (text.Contains("no usable records")) return ("empty", "The CSV contains no usable records (empty or header only). Previous data is retained; use Clear source data to remove it intentionally.");
                 if (text.Contains("changed while being read")) return ("source_changed", "The CSV changed during validation. Wait for the external export to finish, then retry.");
                 if (text.Contains("row width") || text.Contains("malformed")) return ("malformed_csv", "CSV records do not match the expected structure. Review quoting, delimiters and row widths.");
+                if (error.Message.StartsWith("A SoD record is missing required column value(s):", StringComparison.Ordinal)) return ("headers", error.Message);
                 if (new[] { "header", "mapped", "column" }.Any(text.Contains)) return ("headers", "Required headers or column mappings are invalid. Review this source’s CSV import format.");
                 if (text.Contains("utf") || text.Contains("encoding")) return ("encoding", "The CSV encoding is invalid. Review the source encoding and import format.");
                 if (text.Contains("date") || text.Contains("validity")) return ("dates", "Assignment or account dates are invalid. Review date formats and reversed validity intervals.");

@@ -4,7 +4,7 @@ import { test, expect } from '@playwright/test'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { headers, postConfiguration } from './support'
+import { headers, postConfiguration, selectSettingsSection } from './support'
 test.beforeEach(async ({ request }) => {
   expect(
     (await request.post('/api/configuration/reset', { headers })).ok()
@@ -17,8 +17,9 @@ test('shared navigation and dropdown geometry retain keyboard access', { tag: '@
   page
 }) => {
   await page.goto('/#session=browser-test-session')
-  const tab = page.getByRole('tab', {
-    name: 'Organization & SAP System',
+  const sidebar = page.getByRole('tablist', { name: 'Settings sections', exact: true })
+  const tab = sidebar.getByRole('tab', {
+    name: 'Organization',
     exact: true
   })
   await tab.click()
@@ -27,17 +28,18 @@ test('shared navigation and dropdown geometry retain keyboard access', { tag: '@
   await tab.focus()
   await page.keyboard.press('ArrowDown')
   await expect(
-    page.getByRole('tab', { name: 'Appearance & Branding', exact: true })
+    sidebar.getByRole('tab', { name: 'Appearance & Branding', exact: true })
   ).toBeFocused()
   await tab.click()
+  const nameBox = await page
+    .getByLabel('Organization name', { exact: true })
+    .boundingBox()
+  await page.getByRole('tab', { name: 'SAP System', exact: true }).click()
   const select = page.getByRole('combobox', {
     name: 'SAP platform',
     exact: true
   })
   await expect(select).toBeVisible()
-  const nameBox = await page
-    .getByLabel('Organization name', { exact: true })
-    .boundingBox()
   const selectBox = await select.boundingBox()
   expect(selectBox!.height).toBe(nameBox!.height)
   expect(selectBox!.height).toBeGreaterThanOrEqual(42)
@@ -162,15 +164,15 @@ test('automatic selection and optional mapping preview preserve manual overrides
   const dir = mkdtempSync(path.join(tmpdir(), 'authlens-auto-columns-'))
   const first = path.join(dir, 'first.csv'),
     second = path.join(dir, 'second.csv')
-  writeFileSync(first, 'AGR_NAME,Role,TCODE\nDEMO_AUTO,DEMO_MANUAL,DEMO_T\n')
-  writeFileSync(second, 'Alternate,TCODE\nDEMO_OTHER,DEMO_T\n')
+  writeFileSync(first, 'ROLE_BASE,Role,ROLE_TEXT\nDEMO_AUTO,DEMO_MANUAL,Demo role\n')
+  writeFileSync(second, 'Alternate,ROLE_TEXT\nDEMO_OTHER,Demo other\n')
   try {
     await page.goto('/#session=browser-test-session')
     await activateCSV(page,'roles',first)
     await page.getByText('Advanced import format and column mapping',{exact:true}).click()
     await expect(page.locator('.preview-metrics > div').filter({has:page.getByText('Catalogue roles',{exact:true})}).locator('dd')).toHaveText('1')
     expect((await (await request.get('/health')).json()).cached_roles).toBe(1)
-    const role = page.getByLabel('AGR_NAME (required)', { exact: true })
+    const role = page.getByLabel('ROLE_BASE (required)', { exact: true })
     await role.click()
     await page.getByRole('option', { name: 'Role', exact: true }).click()
     await page
@@ -186,9 +188,7 @@ test('automatic selection and optional mapping preview preserve manual overrides
     await page
       .getByRole('button', { name: 'Open settings', exact: true })
       .click()
-    await page
-      .getByRole('tab', { name: 'Data Sources', exact: true })
-      .click()
+    await selectSettingsSection(page, 'Data Sources')
     await expect(role).toBeEnabled()
     await expect(role).toHaveValue('Role')
     await page
@@ -196,7 +196,7 @@ test('automatic selection and optional mapping preview preserve manual overrides
       .click()
     await expect(role).toBeEnabled()
     await expect(role).toHaveValue('Role')
-    await page.getByLabel('CSV file location', { exact: true }).fill(second)
+    await page.getByLabel('Role Catalogue CSV location', { exact: true }).fill(second)
     await expect(role).toHaveValue('Role')
     await expect(page.getByRole('status').filter({ hasText: /manual mappings.*(missing|retained)/i })).toBeVisible()
     await expect(role).toBeEnabled()
@@ -212,19 +212,15 @@ test('automatic selection and optional mapping preview preserve manual overrides
     expect(
       saved.settings.import_profiles.find(
         (p: { id: string }) => p.id === saved.settings.active_import
-      ).mapping.AGR_NAME
+      ).mapping.ROLE_BASE
     ).toBe('Role')
     // Clearing a path during inspection must not leave Apply disabled indefinitely.
     await page
       .getByRole('button', { name: 'Open settings', exact: true })
       .click()
-    await page
-      .getByRole('tab', { name: 'Data Sources', exact: true })
-      .click()
-    await page.getByLabel('CSV file location', { exact: true }).fill('')
-    await page
-      .getByRole('tab', { name: 'Organization & SAP System', exact: true })
-      .click()
+    await selectSettingsSection(page, 'Data Sources')
+    await page.getByLabel('Role Catalogue CSV location', { exact: true }).fill('')
+    await selectSettingsSection(page, 'Organization')
     await page
       .getByLabel('Organization name', { exact: true })
       .fill('Synthetic pending organization')
@@ -333,9 +329,7 @@ test('theme preview screenshot changes and cancel restores the original pixels',
   const comparison = await screenshotDifference(page, original, reverted)
   expect(comparison.sameSize).toBeTruthy()
   expect(comparison.changedRatio).toBe(0)
-  await page
-    .getByRole('tab', { name: 'Health & Diagnostics', exact: true })
-    .click()
+  await selectSettingsSection(page, 'Health & Diagnostics')
   await page.getByRole('tab',{name:'Storage & Logs',exact:true}).click()
   await page.getByText('Source locations and storage details',{exact:true}).click()
   await page.getByRole('tab',{name:'Source Health',exact:true}).click()
@@ -367,7 +361,7 @@ test('diagnostics format backend state without changing API evidence', async ({p
   await page.route('**/api/diagnostics',route=>route.fulfill({contentType:'application/json; charset=utf-8',body:JSON.stringify({...snapshot,backend_status})}))
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button',{name:'Open settings',exact:true}).click()
-  await page.getByRole('tab',{name:'Health & Diagnostics',exact:true}).click()
+  await selectSettingsSection(page, 'Health & Diagnostics')
   const card=page.locator('.compact-health').filter({has:page.locator('.status-card-label').filter({hasText:/^Local service$/})})
   await expect(card).toContainText('Running')
   backend_status='loading'

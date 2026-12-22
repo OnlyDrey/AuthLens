@@ -174,7 +174,8 @@ public sealed class EmployeeDirectoryTests : IAsyncLifetime
         int? Metric(string id) => (int?)dashboard["metrics"]!.AsArray().Single(m => (string)m!["id"]! == id)!["value"];
         Assert.Equal((2, 2, 1, 0, 1), (Metric("employees"), Metric("email_matches"), Metric("directory_missing"), Metric("directory_ambiguous"), Metric("unresolved")));
         var health = JsonNode.Parse(await _client.GetStringAsync("/api/data-health"))!;
-        Assert.Equal(2, (int)health["coverage"]![2]!["numerator"]!);
+        var dirCoverage = health["coverage"]!.AsArray().Single(c => (string)c!["label"]! == "SAP identities matched to Employee Directory")!;
+        Assert.Equal(2, (int)dirCoverage["numerator"]!);
 
         // Clear retires the active dataset (kept as history) and resets the source in one transaction.
         var revision = (int)(await Settings())["revision"]!;

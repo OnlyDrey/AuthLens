@@ -20,11 +20,12 @@ async function choose(page:Page,label:string,value:string){const input=page.getB
 test.beforeEach(async({request})=>{
  await request.post('/api/configuration/reset',{headers})
  directory=mkdtempSync(path.join(tmpdir(),'authlens-refinement-'))
- const roles=path.join(directory,'roles.csv'),users=path.join(directory,'users.csv')
- writeFileSync(roles,'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT\n'+`MM,${pattern},Synthetic purchasing investigation,${child},MM - ${'Long synthetic descriptive text '.repeat(8)},MIGO,Goods movement\nMM,${pattern},Synthetic purchasing investigation,ZS:SYN:SECOND,MM - Second description,ME23N,Display purchase order\n`)
+ const roles=path.join(directory,'roles.csv'),tcodes=path.join(directory,'role-tcodes.csv'),users=path.join(directory,'users.csv')
+ writeFileSync(roles,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n'+`MM,${pattern},Synthetic purchasing investigation,${child},MM - ${'Long synthetic descriptive text '.repeat(8)},,${child}\nMM,${pattern},Synthetic purchasing investigation,ZS:SYN:SECOND,MM - Second description,,ZS:SYN:SECOND\n`)
+ writeFileSync(tcodes,'EFFECTIVE_ROLE,TCODE,TTEXT\n'+`${child},MIGO,Goods movement\nZS:SYN:SECOND,ME23N,Display purchase order\n`)
  writeFileSync(users,'USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,USER_LOCKED,ROLE_VALID_FROM,ROLE_VALID_TO\n'+[[actual,'20000101','99991231'],[actual,'20010101','20020101'],[actual,'99980101','99991231'],[actual,'',''],[release,'20000101','99991231']].map(([r,a,b])=>`SYN_A,${r},SYN_GROUP,Alpha,Synthetic,alpha@example.test,20000101,99991231,0,${a},${b}\n`).join('')+`SYN_B,${actual},SYN_GROUP,Beta,Synthetic,beta@example.test,20000101,99991231,X,20000101,99991231\nSYN_B,${release},SYN_GROUP,Beta,Synthetic,beta@example.test,20000101,99991231,X,20000101,99991231\n`)
  const settings=(await(await request.get('/api/configuration',{headers})).json()).settings
- settings.data_csv_path=roles;settings.user_csv_path=users
+ settings.data_csv_path=roles;settings.role_tcode_csv_path=tcodes;settings.user_csv_path=users
  expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async({request})=>{await request.post('/api/configuration/reset',{headers});rmSync(directory,{recursive:true,force:true})})
@@ -70,7 +71,8 @@ test('inline long-role comparison preserves all validity evidence and swap ident
  const table=page.getByRole('table',{name:'User comparison evidence',exact:true})
  const row=table.getByRole('row').filter({has:page.getByRole('cell').filter({hasText:actual})}).first()
  await expect(table).toContainText(actual);await expect(table.getByText('Wildcard match',{exact:true})).toHaveCount(0)
- for(const text of ['Active assignment','Expired assignment','Future assignment','Unknown validity'])await expect(table.getByText(text,{exact:true}).first()).toBeVisible()
+ for(const text of ['Active assignment','Expired assignment','Future assignment'])await expect(table.getByText(text,{exact:true}).first()).toBeVisible()
+ await expect(row.getByText('Active assignment',{exact:true})).toHaveCount(3) // explicit active, open-ended v2.1.0 active, and User B active
  await expect(table.getByRole('button',{name:`Copy role identifier ${actual}`,exact:true})).toHaveCount(1) // the compared role is shown once; its evidence rows no longer repeat it
  await expect(row).toBeVisible();await expect(page.getByRole('button',{name:'Swap users',exact:true})).toBeVisible();await page.getByRole('button',{name:'Swap users',exact:true}).click()
  await expect(page.getByRole('combobox',{name:'User A',exact:true})).toHaveValue(/^SYN_B(\s·|$)/);await expect(page.getByRole('combobox',{name:'User B',exact:true})).toHaveValue(/^SYN_A(\s·|$)/)
@@ -87,7 +89,7 @@ test('release matrix preserves distinct counts with compact keyboard-accessible 
 })
 
 test('validated user preview searches response-only identity fields without changing totals or active data',async({page,request})=>{
- await page.goto('/#session=browser-test-session');await page.getByRole('button',{name:'Open settings',exact:true}).click();await page.getByRole('tab',{name:'Data Sources',exact:true}).click();await page.getByRole('tab',{name:'User Access',exact:true}).click()
+ await page.goto('/#session=browser-test-session');await page.getByRole('button',{name:'Open settings',exact:true}).click();await selectSettingsSection(page,'Data Sources');await page.getByRole('tab',{name:'User Access',exact:true}).click()
  await page.getByText('Advanced import format and column mapping',{exact:true}).click()
  const source=page.getByRole('region',{name:'User access CSV configuration',exact:true});await source.getByRole('button',{name:'Preview user import',exact:true}).click()
  const preview=source.getByRole('region',{name:'Import preview',exact:true});await expect(preview.getByRole('row')).toHaveCount(8)
@@ -133,7 +135,7 @@ test('compact evidence retains exact dates, horizontal identifiers and keyboard 
  const active=evidence.getByRole('button',{name:'Active assignment',exact:true});await active.click()
  const popup=page.getByRole('dialog',{name:`Assignment validity for ${actual}`,exact:true})
  await expect(popup).toContainText('01.01.2000');await expect(popup).toContainText('31.12.9999');await popup.screenshot({path:info.outputPath('assignment-popover.png')});await page.keyboard.press('Escape');await expect(active).toBeFocused()
- const unknown=page.getByRole('button',{name:'Unknown validity',exact:true}).first();await unknown.click();await expect(popup.locator('dd').nth(0)).toHaveText('Unknown');await expect(popup.locator('dd').nth(1)).toHaveText('Unknown');await page.keyboard.press('Escape')
+ const openEnded=page.getByRole('button',{name:'Active assignment',exact:true}).nth(1);await openEnded.click();await expect(popup.locator('dd').nth(0)).toHaveText('Unknown');await expect(popup.locator('dd').nth(1)).toHaveText('Unknown');await page.keyboard.press('Escape')
 })
 test('one matrix shows each strategy key once, PR and PO through the filter, with backend distinct users (NAV-6)',async({page})=>{
  const matrix=[['PR','SH'],['PO','SH'],['PR','ZZ']].map(([document_type,release_group])=>({document_type,user_group:'SYN_GROUP',release_group,release_strategy:'N6',user_count:2}))

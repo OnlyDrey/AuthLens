@@ -104,7 +104,7 @@ public static class UserAccessScope
     public static UserDirectory FilterDirectory(Principal actor, UserDirectory source)
     {
         if (IsUnrestricted(actor)) return source;
-        var scoped = new UserDirectory { InvalidCataloguePatterns = source.InvalidCataloguePatterns };
+        var scoped = new UserDirectory { InvalidCataloguePatterns = source.InvalidCataloguePatterns, SuffixCatalogLoaded = source.SuffixCatalogLoaded };
         if (!string.Equals(actor.AccessScope, "selected", StringComparison.Ordinal) || actor.EffectiveAccessGroups.Count == 0)
             return scoped;
         var seenGroups = new HashSet<string>(StringComparer.Ordinal);
@@ -118,11 +118,19 @@ public static class UserAccessScope
             {
                 scoped.Assignments.Add(a);
                 if (a.Resolved)
-                    foreach (var name in a.CatalogueRoles)
+                {
+                    if (a.CatalogueRoles.Count > 0)
+                        foreach (var name in a.CatalogueRoles)
+                        {
+                            if (!scoped.RoleIndex.TryGetValue(name, out var list)) scoped.RoleIndex[name] = list = [];
+                            list.Add(a);
+                        }
+                    else if (a.Tcodes.Count > 0)
                     {
-                        if (!scoped.RoleIndex.TryGetValue(name, out var list)) scoped.RoleIndex[name] = list = [];
+                        if (!scoped.RoleIndex.TryGetValue(a.RoleName, out var list)) scoped.RoleIndex[a.RoleName] = list = [];
                         list.Add(a);
                     }
+                }
             }
         }
         foreach (var (code, holders) in source.TcodeIndex)
@@ -143,6 +151,8 @@ public static class UserAccessScope
         {
             Ids = snapshot.Ids,
             Catalogue = snapshot.Catalogue,
+            RoleSuffixes = snapshot.RoleSuffixes,
+            RoleTcodes = snapshot.RoleTcodes,
             Users = scopedUsers,
             Sod = snapshot.Sod,
             Directory = snapshot.Directory,

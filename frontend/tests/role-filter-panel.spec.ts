@@ -10,10 +10,12 @@ const longName='Materials Management and International Procurement Coordination'
 test.beforeEach(async({request,page})=>{
   await request.post('/api/configuration/reset',{headers})
   directory=mkdtempSync(path.join(tmpdir(),'authlens-role-panel-'))
-  const catalogue=path.join(directory,'roles.csv')
-  writeFileSync(catalogue,'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:A,Alpha purchasing,ZS:A,MIGO\nMM,ZC:MM:D,Delta purchasing,ZS:D,ME23N\nFI,ZC:FI:B,Beta finance,ZS:B,MIGO\nSD,ZC:SD:C,Gamma sales,ZS:C,VA03\nBC,ZC:BC:E,Basis jobs,ZS:E,SM37\n')
+  const catalogue=path.join(directory,'roles.csv'),tcodes=path.join(directory,'role-tcodes.csv')
+  writeFileSync(catalogue,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:A,Alpha purchasing,ZS:A,Single A,,ZS:A\nMM,ZC:MM:D,Delta purchasing,ZS:D,Single D,,ZS:D\nFI,ZC:FI:B,Beta finance,ZS:B,Single B,,ZS:B\nSD,ZC:SD:C,Gamma sales,ZS:C,Single C,,ZS:C\nBC,ZC:BC:E,Basis jobs,ZS:E,Single E,,ZS:E\n')
+  writeFileSync(tcodes,'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:A,MIGO,Goods movement\nZS:D,ME23N,Display PO\nZS:B,MIGO,Goods movement\nZS:C,VA03,Display sales\nZS:E,SM37,Background jobs\n')
   const settings=(await(await request.get('/api/configuration',{headers})).json()).settings
   settings.data_csv_path=catalogue
+  settings.role_tcode_csv_path=tcodes
   expect((await postConfiguration(request,settings)).ok()).toBeTruthy()
   await page.route('**/api/modules',async route=>{
     const response=await route.fetch(),items=await response.json()

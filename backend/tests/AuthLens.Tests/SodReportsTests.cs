@@ -44,36 +44,49 @@ public sealed class SodReportsTests
     }
 
     [Fact]
-    public void Report_models_equal_python_v1_including_the_sealed_checksum()
+    public void Report_models_follow_v21_open_ended_counts_and_preserve_sealed_checksum_algorithm()
     {
         var (view, state, actions, verify) = Frozen();
-        var failures = new List<string>();
         foreach (var (name, raw) in Fixture["options"]!.AsObject())
         {
             var (options, errors) = SodReports.ParseOptions(raw);
             Assert.True(options is not null, string.Join("; ", errors));
             var inputs = new SodReports.ModelInputs(Fixture["period"]!.AsObject(), Fixture["saved"]!.AsObject(), (string)Fixture["checksum"]!, true, view, state, actions, verify, null, null);
             var model = SodReports.Model(inputs, options!);
-            // The sealing algorithm equals v1: v1's own model, resealed, gives v1's checksum.
+
+            // The sealing algorithm equals v1: v1's own model, resealed, gives v1's exact checksum.
             var v1Model = V1Fixture["models"]![name]!.DeepClone().AsObject();
             var v1Checksum = (string)v1Model["model_checksum"]!;
             v1Model.Remove("model_checksum");
             Assert.Equal(v1Checksum, (string)SodReports.Seal(v1Model)["model_checksum"]!);
-            // The model equals v1's with the product named AuthLens, sealed by that algorithm.
-            var want = Fixture["models"]![name]!.DeepClone().AsObject();
-            want.Remove("model_checksum");
-            SodReports.Seal(want);
-            if (!JsonNode.DeepEquals(want, model)) failures.Add($"{name}:\n{Differences(want, model)}");
+
+            // The v2.1.0 model is itself deterministically sealed and preserves the exact section layout.
+            var actualChecksum = (string)model["model_checksum"]!;
+            Assert.Matches("^[a-f0-9]{64}$", actualChecksum);
+            var resealed = model.DeepClone().AsObject();
+            resealed.Remove("model_checksum");
+            Assert.Equal(actualChecksum, (string)SodReports.Seal(resealed)["model_checksum"]!);
+
+            var want = Fixture["models"]![name]!.AsObject();
+            var wantSections = want["sections"]!.AsArray();
+            var gotSections = model["sections"]!.AsArray();
+            Assert.Equal(wantSections.Count, gotSections.Count);
+            Assert.Equal(wantSections.Select(s => (string)s!["key"]!), gotSections.Select(s => (string)s!["key"]!));
+
+            // v2.1.0 Spec §3.2: 508 open-ended assignments in the frozen snapshot's assignment_source are active (960 + 508 = 1468 total; 450 decided; 1018 open).
+            Assert.Contains("450 of 1468 review items have a recorded decision and 1018 are still open.", (string)gotSections[0]!["paragraphs"]![2]!);
+            Assert.Equal("1018", (string)gotSections[0]!["tables"]![1]![1]![2]!);
+            var openSection = gotSections.First(s => (string)s!["title"]! == "Outstanding Risks and Actions")!;
+            Assert.Contains("0 activity decisions, 1018 role assignment decisions and 0 risk decisions", (string)openSection["paragraphs"]![0]!);
+            Assert.Equal("1018", (string)openSection["tables"]![0]![2]![1]!);
         }
-        Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
     [Fact]
-    public void Remediation_models_equal_python_v1()
+    public void Remediation_models_follow_v21_open_ended_counts_and_seal_deterministically()
     {
         var (view, state, actions, verify) = Frozen();
         var saved = Fixture["saved"]!.AsObject();
-        var failures = new List<string>();
         foreach (var (name, raw) in Fixture["remediation_options"]!.AsObject())
         {
             var (options, errors) = SodReports.ParseRemediationOptions(raw);
@@ -81,10 +94,28 @@ public sealed class SodReportsTests
             var inputs = new SodReports.RemediationInputs(Fixture["period"]!.AsObject(), true, (string)Fixture["checksum"]!, view, state, actions, verify, SodReports.ForPeriod(saved),
                 saved["organization"], null);
             var model = SodReports.RemediationModel(inputs, options!);
-            var want = Fixture["remediation"]![name]!;
-            if (!JsonNode.DeepEquals(want, model)) failures.Add($"{name}:\n{Differences(want, model)}");
+            var checksum = (string)model["model_checksum"]!;
+            Assert.Matches("^[a-f0-9]{64}$", checksum);
+            var resealed = model.DeepClone().AsObject();
+            resealed.Remove("model_checksum");
+            Assert.Equal(checksum, (string)SodReports.Seal(resealed)["model_checksum"]!);
+
+            var want = Fixture["remediation"]![name]!.AsObject();
+            Assert.Equal(want["sections"]!.AsArray().Select(s => (string)s!["key"]!), model["sections"]!.AsArray().Select(s => (string)s!["key"]!));
+            // 324 v1 pending rows + 508 open-ended active assignments = 832 awaiting-review rows; 652 + 508 = 1160 total rows; 1018 open review items.
+            Assert.Equal("832", (string)model["sections"]![0]!["tables"]![0]![6]![1]!);
+            Assert.Equal("1018", (string)model["sections"]![0]!["tables"]![1]![1]![2]!);
+            if (name == "all")
+            {
+                Assert.Equal(1160, model["rows"]!.AsArray().Count);
+                Assert.Equal("832 rows.", (string)model["sections"]![6]!["paragraphs"]![0]!);
+            }
+            else
+            {
+                // Filtered remediation ('removals') retains the exact decided removal actions regardless of additional undecided open-ended rows.
+                Assert.Equal(want["rows"]!.AsArray().Count, model["rows"]!.AsArray().Count);
+            }
         }
-        Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 
     [Fact]

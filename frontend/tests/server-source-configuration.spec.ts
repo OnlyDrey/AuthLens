@@ -13,6 +13,7 @@ async function serverSettings(page:Page,request:import('@playwright/test').APIRe
 async function openSources(page:Page){
  await page.goto('/#session=browser-test-session')
  await page.getByRole('button',{name:'Open settings',exact:true}).click()
+ await page.getByRole('tab',{name:'Data & Integrations',exact:true}).click()
  await page.getByRole('tab',{name:'Data Sources',exact:true}).click()
 }
 
@@ -101,7 +102,7 @@ test('the host file picker browses the AuthLens host, selects a CSV, explains re
   const area=page.getByRole('region',{name:'User Access source management',exact:true})
   await area.getByRole('radio',{name:/File on the AuthLens host/}).check()
   await area.getByRole('button',{name:'Browse host…',exact:true}).click()
-  const picker=page.getByRole('dialog',{name:'Select a file on the AuthLens host'})
+  const picker=page.getByRole('dialog',{name:'Select a file on the AuthLens host — User Access'})
   await expect(picker).toContainText('SYNTHETIC-HOST')
   await expect(picker.getByRole('button',{name:'Select file',exact:true})).toBeDisabled()
   await picker.getByRole('button',{name:/Exports Approved folder/}).click()

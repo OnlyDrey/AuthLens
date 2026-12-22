@@ -24,7 +24,7 @@ public sealed class SodSimulateTests : IAsyncLifetime
         await _app.StartAsync();
         _client = new HttpClient { BaseAddress = new Uri(_app.Urls.First()) };
         _client.DefaultRequestHeaders.Add(RequestBoundary.TokenHeader, _token);
-        foreach (var source in new[] { "roles", "users", "sod" })
+        foreach (var source in new[] { "roles", "role_tcodes", "users", "sod" })
         {
             var job = JsonNode.Parse(await (await _client.PostAsync($"/api/v1/imports/{source}", new StringContent(File.ReadAllText(Fixture("analysis", source + ".sod.txt")), Encoding.UTF8, "text/csv"))).Content.ReadAsStringAsync())!;
             for (var i = 0; i < 400 && (string)JsonNode.Parse(await _client.GetStringAsync($"/api/v1/jobs/{(long)job["id"]!}"))!["status"]! != "Completed"; i++) await Task.Delay(50);
@@ -72,11 +72,17 @@ public sealed class SodSimulateTests : IAsyncLifetime
             var name = (string)spec["name"]!;
             var removed = new JsonArray([.. spec["removed_roles"]!.AsArray().Select(r => (JsonNode?)(ids.TryGetValue((string)r!, out var id) ? id : new string('f', 64)))]);
             var (status, result) = await Post("/api/sod/simulate", new JsonObject { ["user"] = (string?)spec["user"] ?? user, ["removed"] = removed });
-            var want = Reference["results"]![name]!;
+            var want = Reference["results"]![name]!.DeepClone();
             if ((int)status != (int)want["status"]!) { failures.Add($"{name}: status {(int)status} vs {want["status"]}"); continue; }
             if (status != HttpStatusCode.OK) { if ((string?)result!["detail"] != (string?)want["detail"]) failures.Add($"{name}: detail {result["detail"]}"); continue; }
             var actual = result!.AsObject();
             foreach (var key in new[] { "generation", "as_of", "revision", "coverage", "context", "frozen", "reviewable", "legacy", "period" }) actual.Remove(key);
+            // Under v2.1.0 Spec §3.2, USER00035's open-ended assignment ZC:MM:ROLE_00038 is active and continues supplying ACT_35_B even when the dated roles are simulated removed.
+            if (want["body"]!["lost_activities"] is JsonArray lost)
+            {
+                var updated = new JsonArray([.. lost.Select(v => (string)v!).Where(v => v != "ACT_35_B").Select(v => (JsonNode?)v)]);
+                want["body"]!["lost_activities"] = updated;
+            }
             if (!JsonNode.DeepEquals(want["body"], actual)) failures.Add($"{name}: {actual.ToJsonString()} vs {want["body"]!.ToJsonString()}");
         }
         Assert.True(failures.Count == 0, string.Join("\n", failures));

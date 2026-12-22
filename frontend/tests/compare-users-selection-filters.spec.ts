@@ -1,15 +1,24 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
-import { goTo, headers, pickMulti, postConfiguration, seedSources, type SeededSources } from './support'
+import { goTo, headers, postConfiguration, seedSources, type SeededSources } from './support'
 
 /** CMP-01 Compare Users selection filters: SAP user group, Functional Group and Manager on one responsive row above User A / User B. */
 const NL = String.fromCharCode(10)
 const rolesCsv = [
-  'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE',
-  'FI,ZC:FI:SHARED,Shared Finance Role,ZS:FI:S,FB03',
-  'FI,ZC:FI:ONLY_A,User A Finance Role,ZS:FI:A,FB60',
-  'MM,ZC:MM:ONLY_B,User B Procurement Role,ZS:MM:B,ME23N',
-  'MM,ZC:MM:OPS,Operations Role,ZS:MM:O,MIGO',
+  'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE',
+  'FI,ZC:FI:SHARED,Shared Finance Role,ZS:FI:S,S,ZC:FI:SHARED,ZS:FI:S',
+  'FI,ZC:FI:ONLY_A,User A Finance Role,ZS:FI:A,A,ZC:FI:ONLY_A,ZS:FI:A',
+  'MM,ZC:MM:ONLY_B,User B Procurement Role,ZS:MM:B,B,ZC:MM:ONLY_B,ZS:MM:B',
+  'MM,ZC:MM:OPS,Operations Role,ZS:MM:O,O,ZC:MM:OPS,ZS:MM:O',
+  '',
+].join(NL)
+
+const roleTcodesCsv = [
+  'EFFECTIVE_ROLE,TCODE,TTEXT',
+  'ZS:FI:S,FB03,Display Document',
+  'ZS:FI:A,FB60,Enter Invoice',
+  'ZS:MM:B,ME23N,Display PO',
+  'ZS:MM:O,MIGO,Goods Movement',
   '',
 ].join(NL)
 
@@ -66,7 +75,7 @@ async function seedDirectoryAndGroups(request: APIRequestContext) {
 
 test.beforeEach(async ({ request }) => {
   createdGroupIds.length = 0
-  seeded = await seedSources(request, { roles: rolesCsv, users: usersCsv })
+  seeded = await seedSources(request, { roles: rolesCsv, role_tcodes: roleTcodesCsv, users: usersCsv })
   await seedDirectoryAndGroups(request)
 })
 
@@ -168,17 +177,19 @@ test('CMP-01 individual, combined AND, empty population and clearing filters app
   await bothSides(['CMP_U1', 'CMP_U2', 'CMP_U3', 'CMP_U4'])
 
   // 1. Individual SAP user group filter
-  await pickMulti(bar, 'SAP user group', 'FIN', page)
+  await pickOption(bar, page, 'SAP user group', 'FIN')
   await bothSides(['CMP_U1', 'CMP_U2'])
 
   // 2. Combined AND: SAP user group (FIN) AND Functional Group (groupFin = U1, U3) -> U1 only
   await pickOption(bar, page, 'Functional Group', groupFin)
   await bothSides(['CMP_U1'])
 
-  // 3. Combined AND producing empty population: FIN AND groupFin AND Bob Manager (U2, U4) -> empty
-  await pickOption(bar, page, 'Manager', 'Bob Manager')
-  await expect(bar.getByRole('status')).toContainText('No SAP users match the active selection filters.')
-  await bothSides([])
+  // 3. Cascading options (USR-02): under FIN AND groupFin (CMP_U1 only), Manager cascades to Alice Manager and excludes Bob Manager
+  const managerBox = bar.getByRole('combobox', { name: 'Manager', exact: true })
+  await managerBox.click()
+  await expect(page.getByRole('option').filter({ hasText: 'Alice Manager' })).toHaveCount(1)
+  await expect(page.getByRole('option').filter({ hasText: 'Bob Manager' })).toHaveCount(0)
+  await managerBox.press('Escape')
 
   // 4. Clear selection filters restores full population
   await bar.getByRole('button', { name: 'Clear selection filters', exact: true }).click()
@@ -219,7 +230,7 @@ test('CMP-01 selection filters preserve explicitly selected accounts, comparison
   const beforeCsv = readFileSync((await (await beforeDownload).path())!, 'utf8')
 
   // Filter selection population to OPS only — excludes BOTH selected FIN accounts (CMP_U1 and CMP_U2)
-  await pickMulti(bar, 'SAP user group', 'OPS', page)
+  await pickOption(bar, page, 'SAP user group', 'OPS')
   await expect.poll(() => selectorUsernames(page, 'User A')).toEqual(['CMP_U3', 'CMP_U4'])
 
   // Explicitly selected accounts stay selected, visible and identifiable with full details
@@ -259,6 +270,6 @@ test('CMP-01 missing manager mappings degrade gracefully without duplicating not
   const bar = selectionBar(page)
   await expect(bar.getByRole('combobox', { name: 'Manager', exact: true })).toHaveAttribute('placeholder', 'No manager mappings available')
   await expect(bar.locator('p.ui-description')).toHaveCount(1)
-  await pickMulti(bar, 'SAP user group', 'FIN', page)
+  await pickOption(bar, page, 'SAP user group', 'FIN')
   await expect.poll(() => selectorUsernames(page, 'User A')).toEqual(['CMP_U1', 'CMP_U2'])
 })

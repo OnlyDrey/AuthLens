@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { headers, openSettings, postConfiguration } from './support'
 
-const HEAD = 'RISK,CRITICITY,TYPE,TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT'
+const HEAD = 'RISK,CRITICITY,RISK_TYPE,RISK_TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT'
 const GOOD = `${HEAD}\nSYN01,H,S,Synthetic incompatible activities,CREATE,APPROVE,ACTVT1,CREATE,X001,Synthetic creation\nSYN01,H,S,Synthetic incompatible activities,CREATE,APPROVE,ACTVT2,APPROVE,X002,Synthetic approval\nSYN02,M,X,Not evaluated type,CREATE,APPROVE,ACTVT1,CREATE,X003,\nSYN02,M,X,Not evaluated type,CREATE,APPROVE,ACTVT2,APPROVE,X004,\n`
 let directory = '', good = ''
 test.setTimeout(120_000)
@@ -32,7 +32,7 @@ test('the SoD source offers format, column mapping, validation and a preview of 
   await expect(editor.getByLabel('Delimiter')).toHaveValue('auto'); await expect(editor.getByLabel('Encoding')).toHaveValue('auto')
   await expect(editor.getByRole('status').filter({ hasText: 'delimiter' })).toContainText('delimiter ","')
   await expect(editor.getByRole('heading', { name: 'Column mapping' })).toBeVisible()
-  for (const column of ['RISK', 'CRITICITY', 'TYPE', 'TEXT', 'ACTVT1', 'ACTVT2', 'ACTIVITY_SLOT', 'ACTIVITY', 'TCODE', 'TTEXT']) await expect(editor.getByRole('combobox', { name: `SoD column ${column}`, exact: true })).toBeVisible()
+  for (const column of ['RISK', 'CRITICITY', 'RISK_TYPE', 'RISK_TEXT', 'ACTVT1', 'ACTVT2', 'ACTIVITY_SLOT', 'ACTIVITY', 'TCODE', 'TTEXT']) await expect(editor.getByRole('combobox', { name: `SoD column ${column}`, exact: true })).toBeVisible()
   const status = editor.getByRole('table', { name: 'SoD column status' })
   await expect(status.getByRole('row', { name: /^TTEXT / })).toContainText('Optional')
   await expect(status.getByRole('row', { name: /^RISK / })).toContainText('Detected')

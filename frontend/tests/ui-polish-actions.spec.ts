@@ -2,12 +2,16 @@ import { test, expect } from '@playwright/test'
 import { seedGovernance } from './sod-fixture'
 import { headers, openSettings, seedSources, type SeededSources, postConfiguration, goTo } from './support'
 
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-FI,ZC:FI:VIEW:ENP,Finance view,ZS:EX2,FI - Exclusive two,FB03,Display document
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,,ZS:SH
+FI,ZC:FI:VIEW:ENP,Finance view,ZS:EX2,FI - Exclusive two,,ZS:EX2
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
+ZS:EX2,FB03,Display document
 `
 let seeded: SeededSources
-test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles }) })
+test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes }) })
 test.afterEach(async () => { await seeded.cleanup() })
 
 test('role card actions: Compare (Scale) left of Add to access package (Plus), no cart icon', async ({ page }) => {
@@ -39,10 +43,11 @@ test('role card actions: Compare (Scale) left of Add to access package (Plus), n
 })
 
 test('Settings navigation: active item is one filled rounded surface with no underline, in both themes', async ({ page }) => {
+  const sidebar = page.getByRole('tablist', { name: 'Settings sections', exact: true })
   for (const theme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: theme as 'light' | 'dark' })
     await openSettings(page, 'Features')
-    const active = page.getByRole('tab', { name: 'Features', exact: true }), other = page.getByRole('tab', { name: 'SAP Modules', exact: true })
+    const active = sidebar.getByRole('tab', { name: 'System & Maintenance', exact: true }), other = sidebar.getByRole('tab', { name: 'Data & Integrations', exact: true })
     const style = await active.evaluate(el => { const s = getComputedStyle(el); return { bottom: s.borderBottomWidth, top: s.borderTopWidth, left: s.borderLeftWidth, right: s.borderRightWidth, radius: parseFloat(s.borderTopLeftRadius), background: s.backgroundColor, outline: s.outlineStyle } })
     expect([style.bottom, style.top, style.left, style.right], theme).toEqual(['0px', '0px', '0px', '0px'])
     expect(style.radius, theme).toBeGreaterThanOrEqual(6)
@@ -50,16 +55,16 @@ test('Settings navigation: active item is one filled rounded surface with no und
     const idle = await other.evaluate(el => ({ background: getComputedStyle(el).backgroundColor, bottom: getComputedStyle(el).borderBottomWidth }))
     expect(idle.background).toBe('rgba(0, 0, 0, 0)'); expect(idle.bottom).toBe('0px')
     // Equal geometry across items so selection never shifts the list.
-    const heights = await page.getByRole('tab').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().height)))
+    const heights = await sidebar.getByRole('tab').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().height)))
     expect(new Set(heights).size, theme).toBe(1)
   }
   // The geometry must not depend on the installed font: the longest label, selected (bold), stays one line at desktop and at the
   // narrower sidebar breakpoint, and is shown whole at desktop in the brand font. Without Montserrat installed (the Linux runs) the
   // fallback is measured with Montserrat's ~12% extra width, so the check does not depend on the machine's fonts.
-  await page.getByRole('tab', { name: 'Organization & SAP System', exact: true }).click()
+  await sidebar.getByRole('tab', { name: 'Organization', exact: true }).click()
   for (const width of [1280, 1000]) {
     await page.setViewportSize({ width, height: 800 })
-    const items = await page.getByRole('tab').evaluateAll(els => els.map(el => { const label = el.querySelector('span')!, c = document.createElement('canvas').getContext('2d')!, s = getComputedStyle(label)
+    const items = await sidebar.getByRole('tab').evaluateAll(els => els.map(el => { const label = el.querySelector('span')!, c = document.createElement('canvas').getContext('2d')!, s = getComputedStyle(label)
       const measure = (font: string) => { c.font = font; return c.measureText(label.textContent!).width }
       const brand = measure(`600 ${s.fontSize} Montserrat, monospace`) !== measure(`600 ${s.fontSize} monospace`)
       return { height: Math.round(el.getBoundingClientRect().height), room: label.clientWidth, needed: measure(`600 ${s.fontSize} ${s.fontFamily}`) * (brand ? 1 : 1.12), title: el.getAttribute('title') === label.textContent } }))
@@ -71,16 +76,16 @@ test('Settings navigation: active item is one filled rounded surface with no und
 
 test('Settings navigation: keyboard focus is a separate outline and arrow keys move the selection', { tag: '@a11y' }, async ({ page }) => {
   await openSettings(page, 'Features')
-  const active = page.getByRole('tab', { name: 'Features', exact: true })
+  const sidebar = page.getByRole('tablist', { name: 'Settings sections', exact: true })
+  const active = sidebar.getByRole('tab', { name: 'System & Maintenance', exact: true })
   await active.focus()
   await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab')
   await expect(active).toBeFocused()
   expect(await active.evaluate(el => getComputedStyle(el).outlineStyle)).toBe('solid')
   await page.keyboard.press('ArrowDown')
-  // The Settings section list only: the next section (Component Library) renders tablists of its own.
-  const next = page.getByRole('tablist', { name: 'Settings sections', exact: true }).getByRole('tab', { selected: true })
+  const next = sidebar.getByRole('tab', { selected: true })
   await expect(next).toBeFocused()
-  await expect(next).not.toHaveText(/^Features$/)
+  await expect(next).not.toHaveText(/^System & Maintenance$/)
   expect(await next.evaluate(el => getComputedStyle(el).borderBottomWidth)).toBe('0px')
 })
 
@@ -120,7 +125,8 @@ test('no rounded underlines or double borders on Settings sections and main scre
     // NAV-2/3/4: module subpages through the navigation (review pages moved to Reviews, reports to Reports)
     for (const subpage of ['Release Access', 'Work Queue', 'Position Changes', 'Account Review', 'Review Periods', 'Review Reports']) { await goTo(page, subpage); await scan(subpage) }
     await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-    for (const tab of await page.getByRole('tab').evaluateAll(els => els.map(element => element.getAttribute('aria-label')!))) { await page.getByRole('tab', { name: tab, exact: true }).click(); await scan(`Settings ${tab}`) }
+    const sidebar = page.getByRole('tablist', { name: 'Settings sections', exact: true })
+    for (const tab of await sidebar.getByRole('tab').evaluateAll(els => els.map(element => element.getAttribute('aria-label')!))) { await sidebar.getByRole('tab', { name: tab, exact: true }).click(); await scan(`Settings ${tab}`) }
   }
   expect(defects).toEqual([])
 })
@@ -226,10 +232,11 @@ test('selected Settings item and active role card toggles meet 4.5:1 text and 3:
       expect(contrastOf(colors[0], colors[1]), `${theme} ${name}`).toBeGreaterThanOrEqual(3)
     }
     await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-    await page.getByRole('tab', { name: 'Features', exact: true }).click()
+    const sidebar = page.getByRole('tablist', { name: 'Settings sections', exact: true })
+    await sidebar.getByRole('tab', { name: 'System & Maintenance', exact: true }).click()
     await page.mouse.move(2, 2)
-    for (const [name, minimum] of [['Features', 4.5], ['SAP Modules', 4.5]] as const) {
-      const colors = await page.getByRole('tab', { name, exact: true }).evaluate(el => {
+    for (const [name, minimum] of [['System & Maintenance', 4.5], ['Data & Integrations', 4.5]] as const) {
+      const colors = await sidebar.getByRole('tab', { name, exact: true }).evaluate(el => {
         let background = 'rgb(0, 0, 0)'
         for (let node: Element | null = el; node; node = node.parentElement) { const value = getComputedStyle(node).backgroundColor; if (!/rgba\(.*, 0\)$/.test(value) && value !== 'transparent') { background = value; break } }
         return [getComputedStyle(el).color, background]
@@ -241,8 +248,7 @@ test('selected Settings item and active role card toggles meet 4.5:1 text and 3:
 
 test('Component Library shows the production role card and Settings navigation previews', async ({ page }) => {
   await page.goto('/#session=browser-test-session')
-  await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Component Library', exact: true }).click()
+  await page.goto('/#/settings/component-library')
   const card = page.getByRole('article', { name: /Demo finance display role/ })
   await expect(card.locator('svg.lucide-scale')).toHaveCount(1)
   await expect(card.locator('svg.lucide-plus')).toHaveCount(1)

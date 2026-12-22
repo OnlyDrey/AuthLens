@@ -1,10 +1,15 @@
 import { expect, test } from '@playwright/test'
 import { goTo, seedSources, type SeededSources } from './support'
 
-const roles = 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:A,Role A,ZS:A,MIGO\n'
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:A,Role A,ZS:A,,,ZS:A
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:A,MIGO,
+`
 const users = 'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\nDEMO_ONE,ZC:MM:A,G1,20200101,99991231\nDEMO_TWO,ZC:MM:A,G1,20200101,99991231\nDEMO_THREE,ZC:MM:A,G2,20200101,99991231\n'
 let sources: SeededSources
-test.beforeEach(async ({ request }) => { sources = await seedSources(request, { roles, users }) })
+test.beforeEach(async ({ request }) => { sources = await seedSources(request, { roles, role_tcodes, users }) })
 test.afterEach(async () => { await sources.cleanup() })
 
 for (const [width, height] of [[375, 800], [800, 900], [1280, 900], [1600, 900]] as const)

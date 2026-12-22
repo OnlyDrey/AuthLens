@@ -37,6 +37,7 @@ export interface RoleSummary {
 export interface RoleDetail extends RoleSummary {
   relationships?: {child_agr:string|null; parent_agr:string|null; effective_role:string|null}[]
   alternate_descriptions?: string[]
+  suffix_variants?: { role_name: string; role_suffix: string; role_text: string }[]
   analysis?: Record<string,unknown>
   single_roles: SingleRole[]
 }

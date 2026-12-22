@@ -6,10 +6,11 @@ import { headers, postConfiguration, selectSettingsSection, goTo } from './suppo
 let root:string
 test.beforeEach(async({request})=>{
  await request.post('/api/configuration/reset',{headers});root=mkdtempSync(path.join(tmpdir(),'authlens-search-ui-'))
- const roles=path.join(root,'roles.csv'),users=path.join(root,'users.csv')
- writeFileSync(roles,'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:SYN:BUY,Purchasing,ZS:SYN:BUY,ME23N\nMM,ZC:SYN:BUY,Purchasing,ZS:SYN:BUY,MIGO\nFI,ZC:SYN:FI,Finance,ZS:SYN:FI,FB03\n')
+ const roles=path.join(root,'roles.csv'),tcodes=path.join(root,'role-tcodes.csv'),users=path.join(root,'users.csv')
+ writeFileSync(roles,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:SYN:BUY,Purchasing,ZS:SYN:BUY,Single Buy,,ZS:SYN:BUY\nFI,ZC:SYN:FI,Finance,ZS:SYN:FI,Single FI,,ZS:SYN:FI\n')
+ writeFileSync(tcodes,'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:SYN:BUY,ME23N,Display PO\nZS:SYN:BUY,MIGO,Goods movement\nZS:SYN:FI,FB03,Display doc\n')
  writeFileSync(users,'USERNAME,ROLE_NAME,EMAIL,ROLE_VALID_FROM,ROLE_VALID_TO\nSYN_BUY,ZC:SYN:BUY,synthetic@example.test,20000101,99991231\nSYN_FI,ZC:SYN:FI,other@example.test,20000101,99991231\n')
- const settings=(await(await request.get('/api/configuration',{headers})).json()).settings;settings.data_csv_path=roles;settings.user_csv_path=users
+ const settings=(await(await request.get('/api/configuration',{headers})).json()).settings;settings.data_csv_path=roles;settings.role_tcode_csv_path=tcodes;settings.user_csv_path=users
  expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async({request})=>{await request.post('/api/configuration/reset',{headers});rmSync(root,{recursive:true,force:true})})
@@ -17,7 +18,7 @@ for(const theme of ['light','dark'])for(const width of [375,800,1280,1600])test(
  const settings=(await(await request.get('/api/configuration',{headers})).json()).settings;settings.theme=theme;await postConfiguration(request, settings)
  await page.setViewportSize({width,height:900});await page.goto('/#session=browser-test-session')
  await expect(page.getByRole('region',{name:'Assignment Distribution',exact:true})).toBeVisible()
- await expect(page.getByRole('region',{name:'Review Progress',exact:true}).locator('.chart-stack-bar')).toHaveCSS('height','14px')
+ await expect(page.getByRole('region',{name:'Account Review',exact:true}).locator('.chart-stack-bar')).toHaveCSS('height','14px')
  await page.screenshot({path:info.outputPath(`dashboard-${theme}-${width}.png`)})
  await page.getByRole('button',{name:'Investigate users with 0–5 currently valid roles',exact:true}).click()
  await expect(page.getByRole('button',{name:'Remove assignment count filter',exact:true})).toBeVisible()
@@ -36,7 +37,7 @@ for(const theme of ['light','dark'])for(const width of [375,800,1280,1600])test(
  await page.screenshot({path:info.outputPath(`modules-${theme}-${width}.png`)});expect((await grid.evaluate(element=>getComputedStyle(element).gridTemplateColumns.split(' ').length))).toBe(width<=600?1:width<=1100?2:3)
  await expect(page.getByLabel('Module availability',{exact:true})).toHaveCount(0)
  await page.getByRole('searchbox').first().fill('zzzz-no-module');await expect(grid.getByText('No areas match your search.',{exact:true})).toBeVisible()
- await selectSettingsSection(page,'Appearance & Branding');await expect(page.getByAltText('Header logo preview',{exact:true})).toBeVisible()
+ await selectSettingsSection(page,'Appearance & Branding');await expect(page.getByAltText('Header logo preview',{exact:true})).toBeVisible();await page.getByRole('tab',{name:'Branding',exact:true}).click();await expect(page.getByAltText('Selected header logo preview',{exact:true})).toBeVisible()
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
  await page.screenshot({path:info.outputPath(`appearance-${theme}-${width}.png`)})
 })

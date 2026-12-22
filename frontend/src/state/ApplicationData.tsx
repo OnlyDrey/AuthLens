@@ -16,7 +16,7 @@ import type { RefreshSummary } from '@/components/Shared/RefreshReport'
 /** Source snapshot identity is separate from the SAP refresh timestamp. */
 function datasetRevision(data:Awaited<ReturnType<typeof fetchConfiguration>>) {
  const sources=data.settings.data_lifecycle?.sources as Record<string,{snapshot?:string}>|undefined
- return JSON.stringify([data.instance_id??null,data.data_revision??data.analysis,...['roles','users','sod'].map(source=>sources?.[source]?.snapshot||null),data.settings.employee_snapshot_id||null])
+ return JSON.stringify([data.instance_id??null,data.data_revision??data.analysis,...['roles','role_suffixes','role_tcodes','users','sod'].map(source=>sources?.[source]?.snapshot||null),data.settings.employee_snapshot_id||null])
 }
 const Context = createContext<{
   loading: boolean
@@ -90,11 +90,8 @@ export function ApplicationDataProvider({ children }: { children: ReactNode }) {
     try {
       const result=await refreshData()
       setReport(result.refresh || {id:null,timestamp:new Date().toISOString(),status:'unchanged',checked:0,updated:0,unchanged:0,failed:0,skipped:0,sources:[]})
-      const data = await qc.fetchQuery({
-        queryKey: ['configuration'],
-        queryFn: fetchConfiguration,
-        staleTime: 0,
-      })
+      const data = await fetchConfiguration()
+      qc.setQueryData(['configuration'], data)
       await synchronize(datasetRevision(data))
       await qc.invalidateQueries({predicate:q=>['dashboard','diagnostics','refresh-history','employee-status','data-health'].includes(String(q.queryKey[0]))||String(q.queryKey[0]).startsWith('sod')})
     } finally {
@@ -110,7 +107,8 @@ export function ApplicationDataProvider({ children }: { children: ReactNode }) {
     try{
       const result=await (file?uploadSource(source,selection,file):selectSource(source,selection))
       setImportPhase('Updating dependent views')
-      const data=await qc.fetchQuery({queryKey:['configuration'],queryFn:fetchConfiguration,staleTime:0})
+      const data=await fetchConfiguration()
+      qc.setQueryData(['configuration'],data)
       const revision=datasetRevision(data)
       // Directory-only publications intentionally retain the SAP generation.
       if(observed.current===revision)await qc.invalidateQueries({predicate:isDatasetQuery})

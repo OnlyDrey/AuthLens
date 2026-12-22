@@ -2,11 +2,13 @@ import { test, expect } from "@playwright/test";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import { headers, backendFixture, saveConfiguration, recordClipboard, copiedText, goTo } from './support'
+import { headers, backendFixture, saveConfiguration, recordClipboard, copiedText, goTo, selectSettingsSection } from './support'
 import { DEFAULT_THEME_ONLY } from './matrix'
 const fixture = backendFixture("user-access.csv");
 const catalogue =
-  "FUNCTION_KEY,AGR_NAME,CHILD_AGR,TCODE,CHILD_AGR_TEXT,TTEXT\nMM,ZC:MM:BUY:EN*,ZS:BUY,ME23N,Synthetic purchasing display role,Display purchase order\nFI,ZC:FI:VIEW:*,ZS:VIEW,ME23N,Synthetic accounting display role with a longer description that remains readable when the window is narrow,Display purchase order\nFI,ZC:FI:VIEW:*,ZS:VIEW,FB03,Synthetic accounting display role with a longer description that remains readable when the window is narrow,Display accounting document\n";
+  "FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:EN*,,ZS:BUY,Synthetic purchasing display role,,ZS:BUY\nFI,ZC:FI:VIEW:*,,ZS:VIEW,Synthetic accounting display role with a longer description that remains readable when the window is narrow,,ZS:VIEW\n";
+const roleTcodes =
+  "EFFECTIVE_ROLE,TCODE,TTEXT\nZS:BUY,ME23N,Display purchase order\nZS:VIEW,ME23N,Display purchase order\nZS:VIEW,FB03,Display accounting document\n";
 let directory = "";
 test.beforeEach(async ({ request }) => {
   expect(
@@ -14,11 +16,14 @@ test.beforeEach(async ({ request }) => {
   ).toBeTruthy();
   directory = mkdtempSync(path.join(tmpdir(), "authlens-access-"));
   const file = path.join(directory, "catalogue.csv");
+  const tcodeFile = path.join(directory, "role-tcodes.csv");
   writeFileSync(file, catalogue);
+  writeFileSync(tcodeFile, roleTcodes);
   const settings = (
     await (await request.get("/api/configuration", { headers })).json()
   ).settings;
   settings.data_csv_path = file;
+  settings.role_tcode_csv_path = tcodeFile;
   settings.user_csv_path = fixture;
   await saveConfiguration(request, settings);
 });
@@ -210,9 +215,7 @@ test("user CSV detection preview and independent custom preset create rename dup
   await page
     .getByRole("button", { name: "Open settings", exact: true })
     .click();
-  await page
-    .getByRole("tab", { name: "Data Sources", exact: true })
-    .click();
+  await selectSettingsSection(page, "Data Sources");
   await page.getByRole("tab", { name: "User Access", exact: true }).click();
   await page.getByText("Advanced import format and column mapping",{exact:true}).click();
   const user = page.getByRole("region", {

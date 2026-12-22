@@ -19,8 +19,13 @@ $script:AuthLensBuildIdPattern='^\d{4}-\d{2}-\d{2}_\d{4}-[0-9a-f]{7}(-\d{2})?$'
 # build-manifest.json (rev-parse --abbrev-ref HEAD), so the identities agree. A clean detached HEAD (an isolated release worktree of one
 # commit) reports Git's own name 'HEAD'; no branch name is invented.
 function Get-AuthLensBranch([string]$Root) {
-    $name = & git -C $Root rev-parse --abbrev-ref HEAD 2>$null
-    if ($LASTEXITCODE -or -not $name) { throw 'Cannot identify the Git branch or detached HEAD.' }
+    $saved = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $name = & git -C $Root rev-parse --abbrev-ref HEAD 2>$null
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $saved }
+    if ($code -or -not $name) { throw 'Cannot identify the Git branch or detached HEAD.' }
     ([string]$name).Trim()
 }
 function Get-AuthLensBuildId([datetime]$Timestamp, [string]$Commit) {

@@ -18,12 +18,8 @@ public static class SodViews
         return result;
     }
 
-    /// <summary>Organizational suffix token: the text after the last ':', '_' or '-' ('' without one).</summary>
-    public static string RoleSuffix(string name)
-    {
-        var cut = name.LastIndexOfAny([':', '_', '-']);
-        return cut >= 0 ? name[(cut + 1)..] : "";
-    }
+    /// <summary>Organizational suffix token following section 4 of the SAP CSV extract rule (3+ colons, text after final ':', empty when ending with ':').</summary>
+    public static string RoleSuffix(string name) => Roles.RoleNames.SplitSuffix(name).RoleSuffix;
 
     /// <summary>Assignments that pass the assignment-level filters; all of them when none apply.</summary>
     public static IEnumerable<SodAssignment> Shown(SodUserEntry entry) =>

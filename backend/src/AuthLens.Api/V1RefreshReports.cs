@@ -12,7 +12,7 @@ namespace AuthLens.Api;
 /// only the five retained ones (settings `data_lifecycle.history`) are served, and they are never part of diagnostics.</summary>
 public static partial class V1RefreshReports
 {
-    [GeneratedRegex("^(roles|users|employees|sod)?$")]
+    [GeneratedRegex("^(roles|role_suffixes|role_tcodes|users|employees|sod)?$")]
     private static partial Regex SourcePattern();
     [GeneratedRegex("^(added|removed|modified)?$")]
     private static partial Regex KindPattern();
@@ -94,7 +94,7 @@ public static partial class V1RefreshReports
         var source = Text("source");
         var kind = Text("kind");
         var search = Text("search");
-        if (!SourcePattern().IsMatch(source)) errors.Add(V1Validation.At("string_pattern_mismatch", "String should match pattern '^(roles|users|employees|sod)?$'", "query", "source"));
+        if (!SourcePattern().IsMatch(source)) errors.Add(V1Validation.At("string_pattern_mismatch", "String should match pattern '^(roles|role_suffixes|role_tcodes|users|employees|sod)?$'", "query", "source"));
         if (!KindPattern().IsMatch(kind)) errors.Add(V1Validation.At("string_pattern_mismatch", "String should match pattern '^(added|removed|modified)?$'", "query", "kind"));
         if (V1Validation.Length(search) > 256) errors.Add(V1Validation.At("string_too_long", "String should have at most 256 characters", "query", "search"));
         int Number(string name, int fallback, int min, int? max)

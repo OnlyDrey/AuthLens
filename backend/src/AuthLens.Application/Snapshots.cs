@@ -8,12 +8,14 @@ using AuthLens.Persistence;
 
 namespace AuthLens.Application;
 
-public sealed record ActiveIds(long? Roles, long? Users, long? Sod, long? Employees = null);
+public sealed record ActiveIds(long? Roles, long? Users, long? Sod, long? Employees = null, long? RoleSuffixes = null, long? RoleTcodes = null);
 
 public sealed class Snapshot
 {
     public required ActiveIds Ids { get; init; }
     public required RoleCatalogue Catalogue { get; init; }
+    public RoleSuffixCatalog RoleSuffixes { get; init; } = RoleSuffixCatalog.Empty;
+    public RoleTcodeCatalog RoleTcodes { get; init; } = RoleTcodeCatalog.Empty;
     public required UserDirectory Users { get; init; }
     public SodDataset? Sod { get; init; }
     /// <summary>The active Employee Directory dataset, when one was imported (independent of the feature switch, which callers apply).</summary>
@@ -34,7 +36,7 @@ public sealed class SnapshotService(IDbContextFactory<AuthLensDb> factory)
     {
         var active = await db.Datasets.AsNoTracking().Where(d => d.Status == DatasetStatus.Active).Select(d => new { d.Source, d.Id }).ToListAsync(ct);
         long? Of(string source) => active.FirstOrDefault(a => a.Source == source)?.Id;
-        return new ActiveIds(Of(Sources.Roles), Of(Sources.Users), Of(Sources.Sod), Of(Sources.Employees));
+        return new ActiveIds(Of(Sources.Roles), Of(Sources.Users), Of(Sources.Sod), Of(Sources.Employees), Of(Sources.RoleSuffixes), Of(Sources.RoleTcodes));
     }
 
     public static async Task<List<IReadOnlyDictionary<string, string>>> RecordsAsync(AuthLensDb db, long? datasetId, CancellationToken ct)
@@ -74,12 +76,14 @@ public sealed class SnapshotService(IDbContextFactory<AuthLensDb> factory)
             }
             // A directory-only change keeps the SAP analysis objects (and the SAP data revision), as v1 does.
             if (_current is { } previous && previous.Ids with { Employees = ids.Employees } == ids && previous.ModuleNames == names.Key)
-                return _current = new Snapshot { Ids = ids, Catalogue = previous.Catalogue, Users = previous.Users, Sod = previous.Sod, AssignmentKeys = previous.AssignmentKeys, Directory = directory, ModuleNames = names.Key };
-            var catalogue = CatalogueBuilder.Build(await RecordsAsync(db, ids.Roles, cancellation), id => names.Map.GetValueOrDefault(id) ?? ModuleRegistry.Name(id));
-            var users = UserDirectoryBuilder.Build(await RecordsAsync(db, ids.Users, cancellation), catalogue);
+                return _current = new Snapshot { Ids = ids, Catalogue = previous.Catalogue, RoleSuffixes = previous.RoleSuffixes, RoleTcodes = previous.RoleTcodes, Users = previous.Users, Sod = previous.Sod, AssignmentKeys = previous.AssignmentKeys, Directory = directory, ModuleNames = names.Key };
+            var roleSuffixes = ids.RoleSuffixes is null ? RoleSuffixCatalog.Empty : RoleSuffixCatalog.Build(await RecordsAsync(db, ids.RoleSuffixes, cancellation));
+            var roleTcodes = ids.RoleTcodes is null ? RoleTcodeCatalog.Empty : RoleTcodeCatalog.Build(await RecordsAsync(db, ids.RoleTcodes, cancellation));
+            var catalogue = CatalogueBuilder.Build(await RecordsAsync(db, ids.Roles, cancellation), roleTcodes, id => names.Map.GetValueOrDefault(id) ?? ModuleRegistry.Name(id));
+            var users = UserDirectoryBuilder.Build(await RecordsAsync(db, ids.Users, cancellation), catalogue, roleSuffixes, roleTcodes);
             var sodRecords = await RecordsAsync(db, ids.Sod, cancellation);
             var sod = ids.Sod is null ? null : SodSource.Build(sodRecords);
-            return _current = new Snapshot { Ids = ids, Catalogue = catalogue, Users = users, Sod = sod, AssignmentKeys = Sources.AssignmentKeys(users), Directory = directory, ModuleNames = names.Key };
+            return _current = new Snapshot { Ids = ids, Catalogue = catalogue, RoleSuffixes = roleSuffixes, RoleTcodes = roleTcodes, Users = users, Sod = sod, AssignmentKeys = Sources.AssignmentKeys(users), Directory = directory, ModuleNames = names.Key };
         }
         finally
         {

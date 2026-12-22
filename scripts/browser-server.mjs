@@ -1,6 +1,6 @@
 // Disposable .NET browser/dev host. No operator configuration or production data is inherited.
-import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,16 +36,27 @@ async function stop(code = 0) {
 const watch = setInterval(() => { try { process.kill(parent, 0) } catch { void stop(1) } }, 1000)
 process.on('SIGTERM', () => void stop())
 process.on('SIGINT', () => void stop())
+process.on('SIGHUP', () => void stop())
+process.on('exit', () => {
+  if (child?.pid && child.exitCode === null && process.platform === 'win32') {
+    try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }) } catch { /* best effort */ }
+  }
+})
 async function run(args, env) {
   child = spawn(process.env.DOTNET || 'dotnet', args, { cwd: root, env, stdio: 'inherit', windowsHide: true })
   return new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0))) })
 }
 try {
+  const skipBuild = process.env.AUTHLENS_BROWSER_SKIP_BUILD === '1'
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('AUTHLENS_') && name !== 'DATA_CSV_PATH'))
   const env = { ...inherited, AUTHLENS_BROWSER_DATA: directory, AUTHLENS_BROWSER_TOKEN: token,
-    AUTHLENS_BROWSER_TEST_PORT: String(port), DOTNET_CLI_TELEMETRY_OPTOUT: '1', MSBUILDDISABLENODEREUSE: '1' }
+    AUTHLENS_BROWSER_TEST_PORT: String(port), AUTHLENS_BROWSER_PARENT_PID: String(process.pid),
+    DOTNET_CLI_TELEMETRY_OPTOUT: '1', MSBUILDDISABLENODEREUSE: '1' }
   const project = 'backend/tests/AuthLens.BrowserHost/AuthLens.BrowserHost.csproj'
-  let code = await run(['build', project, '-c', 'Release', '--nologo', '-v', 'quiet', '-nodeReuse:false', '-p:UseSharedCompilation=false'], env)
-  if (!code && !stopping) code = await run(['backend/tests/AuthLens.BrowserHost/bin/Release/net10.0/AuthLens.BrowserHost.dll'], env)
+  const dll = 'backend/tests/AuthLens.BrowserHost/bin/Release/net10.0/AuthLens.BrowserHost.dll'
+  let code = (skipBuild && existsSync(path.join(root, dll)))
+    ? 0
+    : await run(['build', project, '-c', 'Release', '--nologo', '-v', 'quiet', '-nodeReuse:false', '-p:UseSharedCompilation=false'], env)
+  if (!code && !stopping) code = await run([dll], env)
   await stop(code)
 } catch (error) { console.error('Disposable .NET host failed:', error.message); await stop(1) }

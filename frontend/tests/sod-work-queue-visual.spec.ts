@@ -30,7 +30,7 @@ test('Dashboard and Work Queue agree after bulk role assessment without formal r
  const result=await request.post('/api/sod/decisions/assignment/bulk',{headers,data:{context:'current',expected_revision:selection.revision,expected_generation:selection.generation,items:selection.items.map(({key,user,ref,evidence_version})=>({key,user,ref,evidence_version})),action:'Keep',atomic:true,reviewer:'Synthetic Reviewer',justification:'Synthetic full assignment assessment'}})
  expect(result.ok()).toBeTruthy()
  await page.goto('/#session=browser-test-session');await page.getByRole('link',{name:'Dashboard',exact:true}).click()
- const metric=page.getByRole('button',{name:'SoD reviews pending',exact:true});await expect(metric.locator('strong')).toHaveText('0')
+ const metric=page.locator('[data-metric="sod_reviews_pending"]');await expect(metric.locator('.ui-kpi-value')).toHaveText('0')
  const overview=await(await request.get('/api/sod/overview',{headers})).json();expect(overview.governance.acceptance.Pending).toBe(3)
  await metric.click();const queue=page.getByRole('table',{name:'SoD review work queue',exact:true});await expect(queue).toContainText('9/9');await expect(queue).toContainText('4/4')
 })

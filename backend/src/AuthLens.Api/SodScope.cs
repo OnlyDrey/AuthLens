@@ -337,8 +337,10 @@ public static class SodScope
     {
         var names = (b.AssignmentSource ?? []).SelectMany(s => s.Assignments).Select(a => a.RoleName).Where(n => n.Length > 0).ToHashSet(Ordinal);
         var known = AccessPackage.NamingEvidence(names.Concat(b.CatalogueNames));
-        var explicitFamilies = b.CatalogueNames.Where(n => n.EndsWith(":*", StringComparison.Ordinal) && n.Count(c => c == '*') == 1 && RoleNames.Scope(n) == "business")
-            .Select(RoleNames.Normalize).ToHashSet(Ordinal);
+        var explicitFamilies = b.CatalogueNames
+            .Where(n => RoleNames.Scope(n) == "business" && ((n.EndsWith(":*", StringComparison.Ordinal) && n.Count(c => c == '*') == 1) || (n.EndsWith(':') && n.Count(c => c == ':') >= 3)))
+            .Select(n => RoleNames.Normalize(n.EndsWith(':') ? n + "*" : n))
+            .ToHashSet(Ordinal);
         var result = new Dictionary<string, string>(Ordinal);
         foreach (var name in names)
         {

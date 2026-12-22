@@ -38,8 +38,8 @@ export function backendFixture(name: string): string {
   return resolved
 }
 
-const SOURCE_PATHS = [['roles', 'data_csv_path'], ['sod', 'sod_csv_path'], ['users', 'user_csv_path'], ['employees', 'employee_csv_path']] as const
-const DEFAULT_SOURCE_MODES: Record<string, string> = { roles: 'dynamic', users: 'dynamic', employees: 'static', sod: 'static' }
+const SOURCE_PATHS = [['roles', 'data_csv_path'], ['role_suffixes', 'role_suffix_csv_path'], ['role_tcodes', 'role_tcode_csv_path'], ['sod', 'sod_csv_path'], ['users', 'user_csv_path'], ['employees', 'employee_csv_path']] as const
+const DEFAULT_SOURCE_MODES: Record<string, string> = { roles: 'dynamic', role_suffixes: 'dynamic', role_tcodes: 'dynamic', users: 'dynamic', employees: 'static', sod: 'static' }
 
 /** Saves settings the way the application does. AuthLens never changes a source file through a settings save, so ordinary fields go to
  *  POST /api/configuration with the saved source paths, and every changed source path is then activated through Data Sources
@@ -137,10 +137,10 @@ export interface SeededSources { directory: string; cleanup: () => Promise<void>
  * Reset the server, write synthetic role and/or user CSV text to a temp directory and point the settings at them.
  * Call `cleanup()` (usually in afterEach) to reset again and remove the files.
  */
-export async function seedSources(request: APIRequestContext, sources: { roles?: string; users?: string }): Promise<SeededSources> {
+export async function seedSources(request: APIRequestContext, sources: { roles?: string; role_suffixes?: string; role_tcodes?: string; users?: string; sod?: string }): Promise<SeededSources> {
   await resetConfiguration(request)
   const directory = mkdtempSync(path.join(tmpdir(), 'authlens-test-'))
-  for (const name of ['roles', 'users'] as const) {
+  for (const name of ['roles', 'role_suffixes', 'role_tcodes', 'users', 'sod'] as const) {
     const text = sources[name]
     if (text === undefined) continue
     const file = path.join(directory, `${name}.csv`)

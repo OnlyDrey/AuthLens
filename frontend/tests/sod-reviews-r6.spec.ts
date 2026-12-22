@@ -46,15 +46,16 @@ test('Work Queue and Remediation filter tiles are the same shared KPI control wi
   expect(await queueTiles.nth(1).evaluate((element) => { const style = getComputedStyle(element); return [style.outlineStyle, parseFloat(style.outlineWidth) >= 2, parseFloat(style.borderTopLeftRadius) > 0] })).toEqual(['solid', true, true])
 })
 
-test('both pages keep the shared SoD filters', async ({ page }) => {
+test('RC-BUG-22: navigating to Work Queue and Remediation resets transient filters, while same-page tiles keep sidebar filters', async ({ page }) => {
   await openSod(page, 'Risk Matrix')
   await pickMulti(page.getByRole('complementary', { name: 'Filters', exact: true }), 'SAP user group', 'P2P', page)
   for (const open of [workQueue, remediation]) {
     await open(page)
-    await expect(page.getByRole('complementary', { name: 'Filters', exact: true }).getByRole('group', { name: 'Selected SAP user group' })).toContainText('P2P')
+    await expect(page.getByRole('complementary', { name: 'Filters', exact: true }).getByRole('group', { name: 'Selected SAP user group' })).toHaveCount(0)
   }
   await workQueue(page)
-  await page.getByRole('region', { name: 'Review progress' }).locator('.ui-kpi').nth(1).click() // a tile changes the list, the shared filter stays
+  await pickMulti(page.getByRole('complementary', { name: 'Filters', exact: true }), 'SAP user group', 'P2P', page)
+  await page.getByRole('region', { name: 'Review progress' }).locator('.ui-kpi').nth(1).click() // a same-page tile changes the list while keeping the page's sidebar filter
   await expect(page.getByRole('complementary', { name: 'Filters', exact: true }).getByRole('group', { name: 'Selected SAP user group' })).toContainText('P2P')
 })
 

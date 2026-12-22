@@ -2,14 +2,22 @@ import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { goTo, seedSources, type SeededSources, recordClipboard, copiedText } from './support'
 let seeded: SeededSources
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:EX1,MM - Exclusive one,ME21N,Create purchase order
-FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-FI,ZC:FI:VIEW:ENP,Finance view,ZS:EX2,FI - Exclusive two,FB03,Display document
-FI,ZC:FI:VIEW:ENK,Finance view ENK,ZS:EX3,FI - Exclusive three,FB03,Display document
-SD,ZC:SD:ORD:ENK,Orders ENK,ZS:EX4,SD - Exclusive four,VA03,Display sales
-MM,ZC:MM:BUY:*,Buyer wildcard,ZS:W,MM - Wildcard,ME23N,Display purchase order
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,ZC:MM:BUY:ENP,ZS:SH
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:EX1,MM - Exclusive one,ZC:MM:BUY:ENP,ZS:EX1
+FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,ZC:FI:VIEW:ENP,ZS:SH
+FI,ZC:FI:VIEW:ENP,Finance view,ZS:EX2,FI - Exclusive two,ZC:FI:VIEW:ENP,ZS:EX2
+FI,ZC:FI:VIEW:ENK,Finance view ENK,ZS:EX3,FI - Exclusive three,ZC:FI:VIEW:ENK,ZS:EX3
+SD,ZC:SD:ORD:ENK,Orders ENK,ZS:EX4,SD - Exclusive four,ZC:SD:ORD:ENK,ZS:EX4
+MM,ZC:MM:BUY:*,Buyer wildcard,ZS:W,MM - Wildcard,ZC:MM:BUY:*,ZS:W
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
+ZS:EX1,ME21N,Create purchase order
+ZS:EX2,FB03,Display document
+ZS:EX3,FB03,Display document
+ZS:EX4,VA03,Display sales
+ZS:W,ME23N,Display purchase order
 `
 const users = `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO
 U1,ZC:MM:BUY:ENP,G1,20200101,99991231
@@ -18,7 +26,7 @@ U3,ZC:FI:VIEW:ENP,G2,20200101,99991231
 U3,ZC:MM:BUY:ENP,G2,20200101,99991231
 U4,ZC:SD:ORD:ENK,G2,20200101,99991231
 `
-test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, users }) })
+test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes, users }) })
 test.afterEach(async () => { await seeded.cleanup() })
 
 const tile = (page: Page, title: string) => page.getByRole('article', { name: new RegExp(title) })
@@ -58,7 +66,7 @@ test('package: default suffix, per-role override, validation, copy, CSV, persist
   await panel.getByRole('combobox', { name: 'Package default suffix' }).fill('enk')
   await expect(row('ZC:MM:BUY:ENP')).toContainText('ZC:MM:BUY:ENK')
   await expect(row('ZC:MM:BUY:*')).toContainText('Invalid'); await expect(row('ZC:MM:BUY:*')).toContainText('Same name as another role')
-  await row('ZC:MM:BUY:*').getByRole('textbox', { name: 'Suffix for ZC:MM:BUY:*' }).fill('eno')
+  await row('ZC:MM:BUY:*').getByRole('combobox', { name: 'Suffix for ZC:MM:BUY:*' }).fill('eno')
   await expect(row('ZC:MM:BUY:*')).toContainText('ZC:MM:BUY:ENO')
   await expect(row('ZC:MM:BUY:*')).toContainText('Pattern match')
   await panel.getByRole('combobox', { name: 'Package default suffix' }).fill('ens')

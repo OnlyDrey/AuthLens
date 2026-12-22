@@ -15,10 +15,10 @@ public static class V1SodInspection
     private static readonly Dictionary<string, string> Meaning = new(StringComparer.Ordinal)
     {
         ["RISK"] = "Risk identifier (case-sensitive); groups the rows of one risk definition", ["CRITICITY"] = "Source criticality label, kept and shown literally as evidence",
-        ["TYPE"] = "Risk type; only S risks are evaluated, others are kept but not evaluated", ["TEXT"] = "Source description of the risk",
+        ["RISK_TYPE"] = "Risk type; only S risks are evaluated, others are kept but not evaluated", ["RISK_TEXT"] = "Source description of the risk",
         ["ACTVT1"] = "Name of the first required activity of the risk", ["ACTVT2"] = "Name of the second required activity of the risk",
         ["ACTIVITY_SLOT"] = "ACTVT1 or ACTVT2: the activity side this transaction mapping belongs to", ["ACTIVITY"] = "Activity that the transaction supplies on that side",
-        ["TCODE"] = "Transaction code that supplies the activity", ["TTEXT"] = "Transaction description (optional; an empty value is only a warning)",
+        ["TCODE"] = "Transaction code that supplies the activity", ["TTEXT"] = "Transaction description (optional; empty or literal NULL is treated as missing)",
     };
     private static readonly Dictionary<string, string> SourceMetadata = new(StringComparer.Ordinal)
     {
@@ -49,9 +49,9 @@ public static class V1SodInspection
         JsonObject Check(string name, bool warning, string detail) => new() { ["name"] = name, ["status"] = warning ? "warning" : "passed", ["detail"] = detail };
         var checks = new JsonArray(
             Check("Documented columns", false, $"{present} of {headers.Length} documented columns were found; the schema is fixed; a mapping only chooses the source header of each column."),
-            Check("Required values", false, "Every row has RISK, CRITICITY, TYPE, TEXT, ACTVT1, ACTVT2, ACTIVITY_SLOT, ACTIVITY and TCODE."),
+            Check("Required values", false, "Every row has RISK, CRITICITY, RISK_TYPE, RISK_TEXT, ACTVT1, ACTVT2, ACTIVITY_SLOT, ACTIVITY and TCODE."),
             Check("Activity sides", false, "Every risk has transaction mappings for both activity sides."),
-            Check("Evaluated risk types", unsupported > 0, unsupported > 0 ? $"{unsupported} risks have a TYPE other than S and are kept but not evaluated." : "Every risk has an evaluated TYPE (S)."),
+            Check("Evaluated risk types", unsupported > 0, unsupported > 0 ? $"{unsupported} risks have a RISK_TYPE other than S and are kept but not evaluated." : "Every risk has an evaluated RISK_TYPE (S)."),
             Check("Duplicate rows", duplicates > 0, duplicates > 0 ? $"{duplicates} identical rows were deduplicated." : "No duplicate rows."),
             Check("Transaction descriptions", missingText > 0, missingText > 0 ? $"{missingText} mappings have no TTEXT." : "Every mapping has a TTEXT."),
             Check("Overlapping transactions", overlapping > 0, overlapping > 0 ? $"{overlapping} risks share a transaction code between their two activity sides; the definition needs review." : "No risk shares a transaction code between its activity sides."));

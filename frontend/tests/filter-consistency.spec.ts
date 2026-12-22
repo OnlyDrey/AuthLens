@@ -30,7 +30,7 @@ async function choose(scope:Page|Locator,page:Page,label:string,value:string){
  await page.getByRole('option').filter({hasText:value}).first().click();await input.press('Escape')
 }
 
-test('organizational and exact filters combine, follow SoD views and constrain exports',async({page})=>{
+test('organizational and exact filters combine, reset cleanly across SoD views (RC-BUG-22) and constrain exports',async({page})=>{
  await openSod(page,'Risk Matrix')
  const filters=page.getByRole('complementary',{name:'Filters',exact:true})
  await choose(filters,page,'Functional Group',groupName)
@@ -43,10 +43,12 @@ test('organizational and exact filters combine, follow SoD views and constrain e
  for(const destination of ['Activity Matrix','Access Explorer','Reviews']){
   if(destination==='Reviews'){await page.getByRole('navigation',{name:'Main navigation',exact:true}).getByRole('link',{name:'Reviews',exact:true}).click();await page.getByRole('navigation',{name:'Review views',exact:true}).getByRole('link',{name:'Work Queue',exact:true}).click()}
   else await page.getByRole('link',{name:destination,exact:true}).click()
-  await expect(filters.getByRole('textbox',{name:'Exact usernames',exact:true})).toHaveValue(names.a)
-  await expect(filters.getByRole('group',{name:'Selected Functional Group',exact:true})).toContainText(groupName)
-  await expect(filters.getByRole('group',{name:'Selected Functional Group',exact:true})).toContainText(otherName)
+  await expect(filters.getByRole('textbox',{name:'Exact usernames',exact:true})).toHaveValue('')
+  await expect(filters.getByRole('group',{name:'Selected Functional Group',exact:true})).toHaveCount(0)
   if(destination==='Access Explorer'){
+   await choose(filters,page,'Functional Group',groupName)
+   await filters.getByRole('textbox',{name:'Exact usernames',exact:true}).fill(names.a)
+   await filters.getByRole('button',{name:'Apply exact usernames',exact:true}).click()
    const downloading=page.waitForEvent('download');await page.getByRole('button',{name:/Export CSV/}).first().click()
    const text=readFileSync((await(await downloading).path())!,'utf8')
    expect(text).toContain(names.a);expect(text).not.toContain(names.b)
@@ -55,7 +57,7 @@ test('organizational and exact filters combine, follow SoD views and constrain e
  await page.getByRole('navigation',{name:'Review views',exact:true}).getByRole('link',{name:'Remediation',exact:true}).click()
  await expect(filters.getByRole('combobox',{name:'Functional Group',exact:true})).toBeVisible()
  await expect(filters.getByRole('combobox',{name:'Manager',exact:true})).toBeVisible()
- await expect(filters.getByRole('textbox',{name:'Exact usernames',exact:true})).toHaveValue(names.a)
+ await expect(filters.getByRole('textbox',{name:'Exact usernames',exact:true})).toHaveValue('')
 })
 
 test('population filters are available across user views and fit the narrow layout',async({page})=>{

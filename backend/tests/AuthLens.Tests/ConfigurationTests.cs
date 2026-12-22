@@ -67,10 +67,20 @@ public sealed class ConfigurationTests : IAsyncLifetime
         Assert.True(status == HttpStatusCode.OK, body?.ToJsonString());
     }
 
-    private static JsonObject WithoutRevisionFields(JsonNode node)
+    private static JsonObject WithoutAdditiveFields(JsonNode node)
     {
         var copy = node.DeepClone().AsObject();
-        copy["settings"]!.AsObject().Remove("schema_version");
+        var settings = copy["settings"]!.AsObject();
+        settings.Remove("schema_version");
+        settings.Remove("role_suffix_csv_path");
+        settings.Remove("role_tcode_csv_path");
+        settings.Remove("role_suffix_import");
+        settings.Remove("role_tcode_import");
+        if (settings["source_modes"] is JsonObject modes)
+        {
+            modes.Remove("role_suffixes");
+            modes.Remove("role_tcodes");
+        }
         return copy;
     }
 
@@ -83,7 +93,14 @@ public sealed class ConfigurationTests : IAsyncLifetime
         {
             var (status, body) = await Post("/api/configuration/export" + query);
             Assert.Equal(HttpStatusCode.OK, status);
-            Assert.True(JsonNode.DeepEquals(WithoutRevisionFields(expected[key]!), WithoutRevisionFields(body!)), $"{key}: {body!.ToJsonString()}");
+            var exportedSettings = body!["settings"]!.AsObject();
+            Assert.Equal("", (string?)exportedSettings["role_suffix_csv_path"]);
+            Assert.Equal("", (string?)exportedSettings["role_tcode_csv_path"]);
+            Assert.NotNull(exportedSettings["role_suffix_import"]);
+            Assert.NotNull(exportedSettings["role_tcode_import"]);
+            Assert.Equal("dynamic", (string?)exportedSettings["source_modes"]?["role_suffixes"]);
+            Assert.Equal("dynamic", (string?)exportedSettings["source_modes"]?["role_tcodes"]);
+            Assert.True(JsonNode.DeepEquals(WithoutAdditiveFields(expected[key]!), WithoutAdditiveFields(body!)), $"{key}: {body!.ToJsonString()}");
         }
         var redacted = (await Post("/api/configuration/export")).Body!;
         Assert.DoesNotContain("Example Org", redacted.ToJsonString());
@@ -132,7 +149,7 @@ public sealed class ConfigurationTests : IAsyncLifetime
     [Fact]
     public async Task Reset_restores_defaults_unloads_datasets_and_keeps_history()
     {
-        var csv = "AGR_NAME;AGR_TEXT;TCODE;TTEXT\nZ_ROLE_A;Role A;SU01;User maintenance\n";
+        var csv = "FUNCTION_KEY;ROLE_BASE;ROLE_TEXT;CHILD_BASE;CHILD_TEXT;PARENT_ROLE;EFFECTIVE_ROLE\nFI;Z_ROLE_A;Role A;ZS:A;Single A;;ZS:A\n";
         var job = JsonNode.Parse(await (await _client.PostAsync("/api/v1/imports/roles", new StringContent(csv, Encoding.UTF8, "text/csv"))).Content.ReadAsStringAsync())!;
         for (var i = 0; i < 400 && (string)JsonNode.Parse(await _client.GetStringAsync($"/api/v1/jobs/{(long)job["id"]!}"))!["status"]! != "Completed"; i++) await Task.Delay(50);
         Assert.NotEmpty(JsonNode.Parse(await _client.GetStringAsync("/api/roles"))!.AsArray());

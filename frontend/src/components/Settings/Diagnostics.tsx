@@ -3,7 +3,7 @@ import { SourceBadge } from '@/components/Shared/SourceBadge'
 import { EnabledBadge } from '@/components/Shared/StatusBadges'
 import { StatusBadge } from '@/components/Shared/Presentation'
 import { StatusCard } from '@/components/Shared/InvestigationPatterns'
-import { RefreshHistory } from '@/components/Shared/RefreshReport'
+import { RefreshHistory, type CoordinatedSapRefresh } from '@/components/Shared/RefreshReport'
 import { Button } from '@/components/Shared/Button'
 import { DirectoryDiagnostics } from './EmployeeDirectory'
 import { formatTimestamp } from '@/lib/dateFormat'
@@ -11,9 +11,17 @@ import { useId, useState, type ReactNode } from 'react'
 import { ContentTabs } from '@/components/Shared/Navigation'
 import { DisclosureChevron } from '@/components/Shared/DisclosureChevron'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, BookUser, Database, Download, FileText, FolderOpen, Library, RotateCcw, ShieldCheck, UsersRound, Eye } from 'lucide-react'
+import { Activity, BookUser, Database, Download, FileText, FolderOpen, Library, RotateCcw, ShieldCheck, Tag, Terminal, UsersRound, Eye } from 'lucide-react'
 import { apiRequest } from '@/api/client'
-const SOURCE_ICONS: Record<string, React.ReactNode> = { roles: <Library size={18} aria-hidden="true"/>, users: <UsersRound size={18} aria-hidden="true"/>, employees: <BookUser size={18} aria-hidden="true"/>, sod: <ShieldCheck size={18} aria-hidden="true"/> }
+import type { CSVSource } from '@/api/sources'
+const SOURCE_ICONS: Record<string, React.ReactNode> = {
+  roles: <Library size={18} aria-hidden="true"/>,
+  role_suffixes: <Tag size={18} aria-hidden="true"/>,
+  role_tcodes: <Terminal size={18} aria-hidden="true"/>,
+  users: <UsersRound size={18} aria-hidden="true"/>,
+  employees: <BookUser size={18} aria-hidden="true"/>,
+  sod: <ShieldCheck size={18} aria-hidden="true"/>,
+}
 interface DataSource {
   last_checked?: string|null
   mode?: string
@@ -49,6 +57,7 @@ interface Snapshot {
   last_failed_load?: string | null
   storage_available?: boolean
   platform: string
+  coordinated_refresh?: CoordinatedSapRefresh
 }
 const availabilityLabel = (value: string) =>
   (
@@ -64,6 +73,10 @@ const availabilityLabel = (value: string) =>
       validation: 'Validation failed on last attempt',
       headers: 'Header validation failed on last attempt',
       encoding: 'Encoding validation failed on last attempt',
+      source_in_use: 'File in use on last attempt',
+      source_changed: 'File changed during read on last attempt',
+      timestamp_skew: 'Held due to timestamp skew',
+      coordinated_hold: 'Held by coordinated SAP refresh',
       snapshot: 'Durable snapshot unavailable',
       failed: 'Read failed on last attempt',
     }) as Record<string, string>
@@ -76,7 +89,7 @@ export function Diagnostics({
 }: {
   /** Configuration export, import and reset, owned by Settings (it holds the saved configuration). */
   recovery?: ReactNode
-  onSource?: (source: 'roles' | 'users' | 'employees' | 'sod') => void
+  onSource?: (source: CSVSource) => void
   onEmployeeFeatures?: () => void
   onEmployeeSettings?: () => void
 }) {
@@ -139,7 +152,46 @@ export function Diagnostics({
           </Button>
         </div>
         <div className="diagnostic-health-grid"><StatusCard label="Source health" value={query.isError?'Unavailable':!query.data?'Checking…':query.data.sources.some(source=>source.enabled!==false&&source.error)?'Warnings':query.data.sources.some(source=>source.enabled!==false&&source.loaded)?'Ready':'Not configured'} tone={query.isError?'error':query.data?.sources.some(source=>source.enabled!==false&&source.error)?'warning':query.data?.sources.some(source=>source.enabled!==false&&source.loaded)?'success':'neutral'}/><StatusCard label="Local service" value={query.isError?'Unavailable':query.data?.backend_status?availabilityLabel(query.data.backend_status):'Checking…'} tone={query.isError?'error':query.data?.backend_status==='loading'?'info':query.data?'success':'neutral'}/><StatusCard label="Last successful refresh" value={formatTimestamp(query.data?.last_successful_refresh,'No successful refresh yet')}/><StatusCard label="Application storage" value={query.data?.storage_available?'Available':'Not created'} tone={query.data?.storage_available?'success':'neutral'}/></div>
-        <p className="ui-description">Imports activate validated datasets; Global Refresh checks Dynamic sources. A successful import does not imply a successful Global Refresh. Static sources retain their snapshots.</p>
+        <p className="ui-description">Imports activate validated datasets; Global Refresh checks Dynamic SAP sources as a coordinated batch and refreshes Active Directory independently. Static sources retain their snapshots.</p>
+        {query.data?.coordinated_refresh && (() => {
+          const coord = query.data.coordinated_refresh
+          const coordTone = coord.status === 'failed' ? 'error'
+            : coord.status === 'held' || coord.skew_status === 'warning' || coord.skew_status === 'blocked' ? 'warning'
+            : coord.status === 'activated' || coord.status === 'unchanged' ? 'success'
+            : 'neutral'
+          const coordLabel = coord.status === 'activated' ? 'Activated atomically'
+            : coord.status === 'unchanged' ? 'Up to date'
+            : coord.status === 'held' ? 'Held — previous dataset retained'
+            : coord.status === 'failed' ? 'Failed — previous dataset retained'
+            : coord.status === 'unverified_individual_change' ? 'Individual SAP source change'
+            : 'Not run yet'
+          const consistencyLabel = coord.generation_consistency === 'inferred_within_window' ? 'Inferred within skew window'
+            : coord.generation_consistency === 'warning_timestamp_skew' ? 'Timestamp skew warning'
+            : coord.generation_consistency === 'mixed_static_dynamic' ? 'Mixed Static & Dynamic'
+            : coord.generation_consistency === 'held_previous_retained' ? 'Held — previous active retained'
+            : 'Unknown (unverified)'
+          const skewText = coord.timestamp_skew_seconds != null ? `${Math.round(coord.timestamp_skew_seconds)}s (${coord.skew_status || 'ok'})` : 'Not applicable'
+          return (
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface2)] p-3 space-y-2" aria-label="Coordinated SAP refresh status">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-sm">Coordinated SAP refresh</strong>
+                <StatusBadge tone={coordTone}>{coordLabel}</StatusBadge>
+              </div>
+              <dl className="settings-status-list">
+                <dt>Last successful coordinated SAP refresh</dt>
+                <dd>{formatTimestamp(coord.last_successful_at, 'Not run yet')}</dd>
+                <dt>Extraction-generation consistency</dt>
+                <dd>{consistencyLabel}</dd>
+                <dt>Dynamic SAP timestamp skew</dt>
+                <dd>{skewText}</dd>
+                <dt>Employee Directory (AD, independent)</dt>
+                <dd>{coord.employees_independent?.status ? `${coord.employees_independent.status} (${coord.employees_independent.mode || 'static'})` : 'Independent'}</dd>
+              </dl>
+              {coord.skew_message && <p role="status" className="text-xs text-[var(--warning)]">{coord.skew_message}</p>}
+              {coord.limitation_note && <p className="text-xs text-[var(--muted)]">{coord.limitation_note}</p>}
+            </div>
+          )
+        })()}
 
         <details className="settings-advanced">
           <summary>Health details and refresh history</summary>
@@ -242,7 +294,7 @@ export function Diagnostics({
 }
 
 /** One source card (BUG-07): full-width title, dedicated status row (Enabled + Loaded together), aligned essentials and actions. */
-function SourceHealthCard({ source, onDetail, onSource }: { source: SourceEvidence; onDetail: () => void; onSource?: (source: 'roles' | 'users' | 'employees' | 'sod') => void }) {
+function SourceHealthCard({ source, onDetail, onSource }: { source: SourceEvidence; onDetail: () => void; onSource?: (source: CSVSource) => void }) {
   const [open, setOpen] = useState(false), id = useId()
   return (
     <section className="settings-card source-health-card" aria-label={source.name}>
@@ -258,7 +310,7 @@ function SourceHealthCard({ source, onDetail, onSource }: { source: SourceEviden
       <SourceEssentials source={source} hideStatus />
       <div className="source-health-actions">
         <Button aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><DisclosureChevron open={open} />Technical details</Button>
-        <Button onClick={() => onSource?.(source.id as 'roles' | 'users' | 'employees' | 'sod')}><Eye size={16} aria-hidden="true"/>Review source</Button>
+        <Button onClick={() => onSource?.(source.id as CSVSource)}><Eye size={16} aria-hidden="true"/>Review source</Button>
       </div>
       {open && <div id={id} className="source-health-technical space-y-2">
         <SourceTechnicalFacts source={source}/>

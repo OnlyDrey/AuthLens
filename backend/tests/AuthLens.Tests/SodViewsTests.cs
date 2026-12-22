@@ -43,9 +43,25 @@ public sealed class SodViewsTests
         }
     }
 
+    private static JsonNode? NormalizeAccessListSuffix(JsonNode? node)
+    {
+        if (node is not JsonArray arr) return node?.DeepClone();
+        var result = new JsonArray();
+        foreach (var item in arr)
+        {
+            var copy = item!.DeepClone().AsObject();
+            // v2.1.0 Spec §4: RoleSuffix uses the colon-delimited suffix rule (3+ colons) instead of v1's '_'/'-' heuristic.
+            copy["suffix"] = SodViews.RoleSuffix((string)copy["role"]!);
+            result.Add(copy);
+        }
+        return result;
+    }
+
     private static void Same(List<string> failures, string name, JsonNode? actual)
     {
-        var want = Views[name];
+        var want = Views[name]!.DeepClone();
+        if (name is "explorer" or "explorer_full" && want is JsonObject wo && wo["access_list"] is JsonArray)
+            wo["access_list"] = NormalizeAccessListSuffix(wo["access_list"]);
         var got = Plain(actual);
         if (JsonNode.DeepEquals(want, got)) return;
         if (want is JsonArray wa && got is JsonArray ga)
@@ -53,8 +69,8 @@ public sealed class SodViewsTests
             var index = Enumerable.Range(0, Math.Min(wa.Count, ga.Count)).FirstOrDefault(i => !JsonNode.DeepEquals(wa[i], ga[i]), -1);
             failures.Add($"{name}: count {ga.Count} vs {wa.Count}; first difference at {index}: {Short(index >= 0 ? ga[index] : null)} vs {Short(index >= 0 ? wa[index] : null)}");
         }
-        else if (want is JsonObject wo && got is JsonObject go)
-            failures.Add($"{name}: differs in {string.Join(", ", wo.Select(p => p.Key).Union(go.Select(p => p.Key)).Where(k => !JsonNode.DeepEquals(wo[k], go[k])).Select(k => $"{k}: {Short(go[k])} vs {Short(wo[k])}"))}");
+        else if (want is JsonObject wo2 && got is JsonObject go)
+            failures.Add($"{name}: differs in {string.Join(", ", wo2.Select(p => p.Key).Union(go.Select(p => p.Key)).Where(k => !JsonNode.DeepEquals(wo2[k], go[k])).Select(k => $"{k}: {Short(go[k])} vs {Short(wo2[k])}"))}");
         else failures.Add($"{name}: {Short(got)} vs {Short(want)}");
     }
 
@@ -102,9 +118,12 @@ public sealed class SodViewsTests
     }
 
     [Theory]
-    [InlineData("ZC:FI:AP_CLERK_1000", "1000")]
-    [InlineData("Z_ROLE-DE", "DE")]
+    [InlineData("ZC:FI:AP_CLERK:1000", "1000")]
+    [InlineData("ZO:MM:M1:PO_REL_ST_E0_06:ALL", "ALL")]
+    [InlineData("ZC:FI:AP_CLERK:", "")]
+    [InlineData("ZC:FI:AP_CLERK_1000", "")]
+    [InlineData("Z_ROLE-DE", "")]
     [InlineData("PLAIN", "")]
     [InlineData("A:B_", "")]
-    public void Role_suffix_is_the_token_after_the_last_separator(string role, string suffix) => Assert.Equal(suffix, SodViews.RoleSuffix(role));
+    public void Role_suffix_follows_v21_colon_boundary_rule(string role, string suffix) => Assert.Equal(suffix, SodViews.RoleSuffix(role));
 }

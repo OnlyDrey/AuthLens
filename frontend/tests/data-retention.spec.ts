@@ -101,7 +101,7 @@ test('restore holds keep previews available, block approval and retain expandabl
   await expect(dialog.getByRole('button',{name:'Approve source cleanup',exact:true})).toBeDisabled()
   expect(approved).toBe(0)
   await dialog.getByRole('button',{name:'Close',exact:true}).click()
-  await panel.getByText('Retention history',{exact:true}).click()
+  await panel.locator('summary',{hasText:'Retention history'}).click()
   await expect(panel.getByText(/Hold applied; previous approvals are void/)).toBeVisible()
 })
 

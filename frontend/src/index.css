@@ -55,7 +55,7 @@
 /* Persistent header application shell: vertical scrollbar begins immediately below the main navigation header. */
 .app-shell { height:100dvh; overflow:hidden; display:flex; min-width:0; flex-direction:column; background:var(--bg); }
 .app-header { border-bottom:1px solid color-mix(in srgb,var(--on-primary) 14%,transparent); }
-.app-scroll-region { flex:1 1 0%; min-height:0; min-width:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior-y:contain; scrollbar-gutter:stable; display:flex; flex-direction:column; }
+.app-scroll-region { flex:1 1 0%; min-height:0; min-width:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior-y:contain; scrollbar-gutter:stable; scroll-padding:8px; display:flex; flex-direction:column; }
 .app-brand { display:flex; min-width:0; align-items:center; gap:var(--space-3); color:inherit; }
 .app-brand-logo-link { display:inline-flex; align-items:center; flex-shrink:0; border-radius:var(--radius-control); text-decoration:none; color:inherit; background:transparent; cursor:pointer; }
 .app-brand-logo-link:hover { background:transparent; }
@@ -71,7 +71,7 @@
 .settings-nav-item.active,.settings-nav-item.active:hover { background:color-mix(in srgb,var(--accent2) 14%,var(--surface)); color:var(--text); font-weight:600; }
 .settings-nav-item.active svg { color:var(--accent2); }
 .settings-main { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
-.settings-scroll { overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-gutter:stable; flex:1 1 0%; min-height:0; }
+.settings-scroll { overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-gutter:stable; scroll-padding:8px; flex:1 1 0%; min-height:0; }
 .settings-content { width:100%; min-width:0; max-width:1200px; padding:32px 40px; margin:0 auto; }
 .settings-actions { flex-shrink:0; display:flex; align-items:center; gap:var(--space-3); padding:16px 40px; background:var(--surface); border-top:1px solid var(--border); }
 .settings-subheading { padding-top:14px; font-size:16px; font-weight:600; display:flex; align-items:center; gap:var(--space-2); }

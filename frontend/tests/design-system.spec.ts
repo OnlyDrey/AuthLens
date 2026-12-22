@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { headers, goTo, openFilters, postConfiguration, selectSettingsSection } from './support'
@@ -19,10 +19,12 @@ test.beforeEach(async ({ request }) => {
     users,
     'USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,USER_LOCKED,USER_TYPE,ROLE_VALID_FROM,ROLE_VALID_TO\nDEMO_A,ZC:FI:VIEW,DEMO,Alpha,Example,a@example.test,20000101,99991231,0,A,20000101,99991231\nDEMO_B,ZC:FI:VIEW,DEMO,Beta,Example,b@example.test,20000101,99991231,0,A,20000101,99991231\n',
   )
+  const roles = path.join(directory, 'roles.csv')
+  writeFileSync(roles, readFileSync(path.resolve('tests/fixtures/role-catalogue-minimal.csv')))
   const settings = (
     await (await request.get('/api/configuration', { headers })).json()
   ).settings
-  settings.data_csv_path = path.resolve('tests/fixtures/role-catalogue-minimal.csv')
+  settings.data_csv_path = roles
   settings.user_csv_path = users
   expect(
     (
@@ -466,11 +468,11 @@ for(const theme of ['light','dark']) for(const width of [375,800,1280])
   const narrow=width<768
   if(narrow)await page.getByRole('button',{name:/^Settings sections:/}).click()
   const drawer=page.getByRole('dialog',{name:'Settings sections',exact:true})
-  const tabs=narrow?drawer.getByRole('navigation',{name:'Settings pages',exact:true}).getByRole('button'):page.getByRole('tab')
+  const tabs=narrow?drawer.getByRole('navigation',{name:'Settings pages',exact:true}).getByRole('button'):page.getByRole('tablist',{name:'Settings sections',exact:true}).getByRole('tab')
   await expect(tabs.filter({hasText:'About AuthLens'})).toBeVisible() // the list renders after the dialog opens; read it once it is there
   const names=(await tabs.allTextContents()).map(name=>name.trim())
-  expect(names).toContain('Component Library')
-  expect(names.indexOf('Component Library')).toBeLessThan(names.indexOf('About AuthLens'))
+  expect(names).toEqual(['Organization','Appearance & Branding','Data & Integrations','Access Governance','System & Maintenance','About AuthLens'])
+  expect(names).not.toContain('Component Library') // R5-11: hidden from ordinary sidebar, reachable via developer route
   if(narrow){await page.keyboard.press('Escape');await expect(drawer).toHaveCount(0)}
   await selectSettingsSection(page,'Data Sources')
   for(const source of ['Role Catalogue','User Access','Employee Directory']){
@@ -481,7 +483,7 @@ for(const theme of ['light','dark']) for(const width of [375,800,1280])
    await expect(upload).toBeVisible()
    await expect(manager.getByRole('button',{name:'Browse CSV',exact:true})).toHaveCount(0)
    await expect(manager.locator('summary',{hasText:'Advanced server source path'})).toHaveCount(0) // WP33 (906f16e): the path field is shown directly, not in a collapsed section
-   const location=manager.getByRole('textbox',{name:source==='Role Catalogue'?'CSV file location':source==='User Access'?'User CSV file location':'Employee Directory CSV location',exact:true})
+   const location=manager.getByRole('textbox',{name:source==='Role Catalogue'?'Role Catalogue CSV location':source==='User Access'?'User CSV file location':'Employee Directory CSV location',exact:true})
    await location.scrollIntoViewIfNeeded();await expect(location).toBeVisible()
    expect((await location.boundingBox())!.width).toBeGreaterThan(width<1000?180:300)
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy()

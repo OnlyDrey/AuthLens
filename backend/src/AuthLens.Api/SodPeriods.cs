@@ -725,12 +725,15 @@ public static class SodPeriods
         return result;
     }
 
-    private static async Task<Dictionary<(string, string, string), string>> DecisionRowsAsync(IServiceProvider services, string id, CancellationToken ct, Principal? actor = null)
+    private static async Task<Dictionary<(string Kind, string User, string Key), (string Ref, string Lifecycle)>> DecisionRowsAsync(IServiceProvider services, string id, CancellationToken ct, Principal? actor = null)
     {
         var b = await SodScope.LoadAsync(services, id, "active", null, ct, actor);
         var model = SodScope.ReviewModel(b);
         var state = await SodScope.StatesAsync(services, b, model, ct);
-        return SodViews.QueueItems(model, state).ToDictionary(i => ((string)i["kind"]!, (string)i["user"]!, (string)i["ref"]!), i => (string)i["lifecycle"]!);
+        var rows = new Dictionary<(string Kind, string User, string Key), (string Ref, string Lifecycle)>();
+        foreach (var i in SodViews.QueueItems(model, state))
+            rows[((string)i["kind"]!, (string)i["user"]!, (string)i["key"]!)] = ((string)i["ref"]!, (string)i["lifecycle"]!);
+        return rows;
     }
 
     public static async Task<JsonObject> CompareAsync(IServiceProvider services, string leftId, string rightId, CancellationToken ct, Principal? actor = null)
@@ -803,9 +806,12 @@ public static class SodPeriods
         if ((int?)leftSaved["model"] == 2 && (int?)rightSaved["model"] == 2)
         {
             var (before, after) = (await DecisionRowsAsync(services, leftId, ct, actor), await DecisionRowsAsync(services, rightId, ct, actor));
-            result["decision_changes"] = new JsonArray([.. before.Keys.Concat(after.Keys).Distinct().OrderBy(k => k.Item1, StringComparer.Ordinal).ThenBy(k => k.Item2, StringComparer.Ordinal).ThenBy(k => k.Item3, StringComparer.Ordinal)
-                .Where(k => before.GetValueOrDefault(k) != after.GetValueOrDefault(k)).Take(2000)
-                .Select(k => (JsonNode?)new JsonObject { ["kind"] = k.Item1, ["user"] = k.Item2, ["ref"] = k.Item3, ["before"] = before.GetValueOrDefault(k), ["after"] = after.GetValueOrDefault(k) })]);
+            string RefOf((string Kind, string User, string Key) k) => after.TryGetValue(k, out var aRow) ? aRow.Ref : before[k].Ref;
+            string? LifecycleOf(Dictionary<(string Kind, string User, string Key), (string Ref, string Lifecycle)> map, (string Kind, string User, string Key) k) => map.TryGetValue(k, out var row) ? row.Lifecycle : null;
+            result["decision_changes"] = new JsonArray([.. before.Keys.Concat(after.Keys).Distinct()
+                .OrderBy(k => k.Kind, StringComparer.Ordinal).ThenBy(k => k.User, StringComparer.Ordinal).ThenBy(RefOf, StringComparer.Ordinal).ThenBy(k => k.Key, StringComparer.Ordinal)
+                .Where(k => LifecycleOf(before, k) != LifecycleOf(after, k)).Take(2000)
+                .Select(k => (JsonNode?)new JsonObject { ["kind"] = k.Kind, ["user"] = k.User, ["ref"] = RefOf(k), ["before"] = LifecycleOf(before, k), ["after"] = LifecycleOf(after, k) })]);
         }
         return result;
     }

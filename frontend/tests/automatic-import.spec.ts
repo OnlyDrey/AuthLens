@@ -2,17 +2,17 @@ import {test,expect,type APIRequestContext} from '@playwright/test'
 import {mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import path from 'node:path'
-import { activateSourcePath, headers } from './support'
+import { activateSourcePath, headers, selectSettingsSection } from './support'
 let root:string,roles:string,users:string,employees:string
 const settings=async(request:APIRequestContext)=>(await(await request.get('/api/configuration',{headers})).json()).settings
 const directoryColumns='Site;Name;SamAccountName;UserPrincipalName;Mail;Department;Title;Enabled;DistinguishedName;ManagerDN;ManagerName;ManagerSamAccountName;ManagerMail;ManagerDepartment;ManagerTitle;ManagerLookupStatus'
 test.beforeEach(async({request,page})=>{
  expect((await request.post('/api/configuration/reset',{headers})).ok()).toBeTruthy()
  root=mkdtempSync(path.join(tmpdir(),'authlens-auto-import-'));roles=path.join(root,'roles.csv');users=path.join(root,'users.csv');employees=path.join(root,'employees.csv')
- writeFileSync(roles,'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nFI,ZC:SYN:A,Synthetic Alpha,ZS:SYN:A,FB03\n')
+ writeFileSync(roles,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nFI,ZC:SYN:A,Synthetic Alpha,ZS:SYN:A,Single Alpha,,ZS:SYN:A\n')
  writeFileSync(users,'USERNAME,ROLE_NAME,FIRST_NAME,LAST_NAME,EMAIL,ROLE_VALID_FROM,ROLE_VALID_TO\nSYN_A,ZC:SYN:A,Åse,Synthetic,synthetic@example.test,20000101,99991231\n')
  writeFileSync(employees,directoryColumns+'\n;Synthetic Identity;synthetic_ad;;synthetic@example.test;Synthetic Department;Analyst;True;CN=Synthetic,DC=example,DC=test;;;;;;;Missing\n')
- await page.goto('/#session=browser-test-session');await page.getByRole('button',{name:'Open settings',exact:true}).click();await page.getByRole('tab',{name:'Data Sources',exact:true}).click()
+ await page.goto('/#session=browser-test-session');await page.getByRole('button',{name:'Open settings',exact:true}).click();await selectSettingsSection(page, 'Data Sources')
 })
 test.afterEach(async({request})=>{await request.post('/api/configuration/reset',{headers});rmSync(root,{recursive:true,force:true})})
 test('file selection activates all three sources without confirmation and keeps disabled modules disabled', { tag: ['@smoke', '@workflow'] },async({page,request})=>{
@@ -33,25 +33,25 @@ test('same-file reselection replaces data; invalid and empty replacements preser
  const area=page.getByRole('region',{name:'Role Catalogue source management',exact:true})
  const browse=()=>activateSourcePath(area,roles)
  await browse();await expect(area.getByRole('status').filter({hasText:'Completed · 1 source records'})).toBeVisible()
- writeFileSync(roles,'AGR_NAME,TCODE\nZC:SYN:REPLACED,MIGO\n')
+ writeFileSync(roles,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:SYN:REPLACED,Replaced role,ZS:SYN:REPLACED,Replaced child,,ZS:SYN:REPLACED\n')
  await browse();await expect(area.getByRole('status').filter({hasText:'1 added, 1 removed'})).toBeVisible()
  const previous=await settings(request)
- for(const contents of ['AGR_NAME,TCODE\n','INVALID\nSynthetic\n']){
+ for(const contents of ['FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n','INVALID\nSynthetic\n']){
   writeFileSync(roles,contents);await browse();await expect(area.getByRole('alert')).toContainText('No source data was replaced.')
   expect((await settings(request)).revision).toBe(previous.revision)
   expect((await settings(request)).data_lifecycle.sources.roles.snapshot).toBe(previous.data_lifecycle.sources.roles.snapshot)
  }
 })
 test('automatic activation preserves unrelated Settings drafts and opening source settings does not reimport',async({page,request})=>{
- await page.getByRole('tab',{name:'Organization & SAP System',exact:true}).click()
+ await selectSettingsSection(page, 'Organization & SAP System')
  const name=page.getByLabel('Organization name',{exact:true});await name.fill('Synthetic unsaved organization')
- await page.getByRole('tab',{name:'Data Sources',exact:true}).click()
+ await selectSettingsSection(page, 'Data Sources')
  const area=page.getByRole('region',{name:'Role Catalogue source management',exact:true})
  await activateSourcePath(area,roles)
  await expect(area.getByRole('status').filter({hasText:'Completed · 1 source records'})).toBeVisible()
  const revision=(await settings(request)).revision;expect((await settings(request)).organization.name).not.toBe('Synthetic unsaved organization')
- await page.getByRole('tab',{name:'Organization & SAP System',exact:true}).click();await expect(name).toHaveValue('Synthetic unsaved organization')
- await page.getByRole('tab',{name:'Data Sources',exact:true}).click();await expect(area).toBeVisible()
+ await selectSettingsSection(page, 'Organization & SAP System');await expect(name).toHaveValue('Synthetic unsaved organization')
+ await selectSettingsSection(page, 'Data Sources');await expect(area).toBeVisible()
  expect((await settings(request)).revision).toBe(revision)
  await page.getByRole('button',{name:'Apply settings',exact:true}).click();await expect(page.getByRole('status').filter({ hasText: 'Settings saved successfully.' })).toBeVisible()
  expect((await settings(request)).organization.name).toBe('Synthetic unsaved organization')

@@ -6,12 +6,21 @@ import { goTo, headers, postConfiguration, seedSources, type SeededSources } fro
 const EVIDENCE_DIR = process.env.RC_ROUND3_EVIDENCE_DIR || ''
 
 const ROLES_CSV = [
-  'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE',
-  'FI,ZC:FI:ACT1_A,Accounts Payable Invoice Entry Role A,ZS:FI:1A,FB60',
-  'FI,ZC:FI:ACT1_B,Accounts Payable Invoice Entry Role B,ZS:FI:1B,FB60',
-  'FI,ZC:FI:ACT2,Accounts Payable Payment Execution,ZS:FI:2,F110',
-  'MM,ZC:MM:ACT3,Purchase Order Maintenance,ZS:MM:3,ME21N',
-  'MM,ZO:MM:M:PO_REL_ST_E1_S1:ALL,Release PO S1,ZS:MM:R1,ME29N',
+  'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE',
+  'FI,ZC:FI:ACT1_A,Accounts Payable Invoice Entry Role A,ZS:FI:1A,1A,ZC:FI:ACT1_A,ZS:FI:1A',
+  'FI,ZC:FI:ACT1_B,Accounts Payable Invoice Entry Role B,ZS:FI:1B,1B,ZC:FI:ACT1_B,ZS:FI:1B',
+  'FI,ZC:FI:ACT2,Accounts Payable Payment Execution,ZS:FI:2,2,ZC:FI:ACT2,ZS:FI:2',
+  'MM,ZC:MM:ACT3,Purchase Order Maintenance,ZS:MM:3,3,ZC:MM:ACT3,ZS:MM:3',
+  'MM,ZO:MM:M:PO_REL_ST_E1_S1:ALL,Release PO S1,ZS:MM:R1,R1,ZO:MM:M:PO_REL_ST_E1_S1:ALL,ZS:MM:R1',
+].join('\n') + '\n'
+
+const ROLE_TCODES_CSV = [
+  'EFFECTIVE_ROLE,TCODE,TTEXT',
+  'ZS:FI:1A,FB60,Enter Vendor Invoice',
+  'ZS:FI:1B,FB60,Enter Vendor Invoice',
+  'ZS:FI:2,F110,Automatic Payment',
+  'ZS:MM:3,ME21N,Create Purchase Order',
+  'ZS:MM:R1,ME29N,Release Purchase Order',
 ].join('\n') + '\n'
 
 const USERS_CSV = [
@@ -27,7 +36,7 @@ const USERS_CSV = [
 ].join('\n') + '\n'
 
 const SOD_CSV = [
-  'RISK;CRITICITY;TYPE;TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT',
+  'RISK;CRITICITY;RISK_TYPE;RISK_TEXT;ACTVT1;ACTVT2;ACTIVITY_SLOT;ACTIVITY;TCODE;TTEXT',
   'R001;High;S;Create Vendor Invoice and Execute Automatic Payment Run;AP_INV;AP_PAY;ACTVT1;AP_INV;FB60;Enter Vendor Invoice',
   'R001;High;S;Create Vendor Invoice and Execute Automatic Payment Run;AP_INV;AP_PAY;ACTVT2;AP_PAY;F110;Automatic Payment',
   'R002;Medium;S;Create Vendor Invoice and Maintain Purchase Orders;AP_INV;MM_PO;ACTVT1;AP_INV;FB60;Enter Vendor Invoice',
@@ -73,7 +82,7 @@ let seeded: SeededSources
 test.afterEach(async () => { await seeded?.cleanup() })
 
 test('RC-BUG-14 & RC-BUG-15 & RC-BUG-16: header logo-only link, dashboard filters closed by default, and KPI numeric column alignment', async ({ page, request }) => {
-  seeded = await seedSources(request, { roles: ROLES_CSV, users: USERS_CSV })
+  seeded = await seedSources(request, { roles: ROLES_CSV, role_tcodes: ROLE_TCODES_CSV, users: USERS_CSV })
   await selectExtraSource(request, seeded.directory, 'sod', 'sod.csv', SOD_CSV)
   await selectExtraSource(request, seeded.directory, 'employees', 'employees.csv', EMPLOYEES_V1)
   await enableFeatures(request, { sod: true, user_role_mapping: true, employee_directory: true })
@@ -175,7 +184,7 @@ test('RC-BUG-14 & RC-BUG-15 & RC-BUG-16: header logo-only link, dashboard filter
 })
 
 test('RC-BUG-18 & RC-UX-04 & RC-UX-05: heatmap mode sync, Findings column & totals, and improved SoD Overview layout', async ({ page, request }) => {
-  seeded = await seedSources(request, { roles: ROLES_CSV, users: USERS_CSV })
+  seeded = await seedSources(request, { roles: ROLES_CSV, role_tcodes: ROLE_TCODES_CSV, users: USERS_CSV })
   await selectExtraSource(request, seeded.directory, 'sod', 'sod.csv', SOD_CSV)
   await enableFeatures(request, { sod: true, user_role_mapping: true })
 
@@ -263,7 +272,7 @@ test('RC-BUG-18 & RC-UX-04 & RC-UX-05: heatmap mode sync, Findings column & tota
 
 test('RC-BUG-17 & RC-UX-06: integrated top table scrollbar frame and redesigned Review Account dialog with formatted timestamp', async ({ page, request }) => {
   const wideUsers = USERS_CSV + Array.from({ length: 24 }, (_, i) => `U_W${i},ZO:MM:M:PO_REL_ST_E1_S${i}:ALL,GRP_WIDE,Wide${i},User,20200101,99991231,w${i}@example.test`).join('\n') + '\n'
-  seeded = await seedSources(request, { roles: ROLES_CSV, users: wideUsers })
+  seeded = await seedSources(request, { roles: ROLES_CSV, role_tcodes: ROLE_TCODES_CSV, users: wideUsers })
   await enableFeatures(request, { employee_directory: true, user_role_mapping: true })
   await selectExtraSource(request, seeded.directory, 'employees', 'employees-v1.csv', EMPLOYEES_V1)
 

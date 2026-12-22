@@ -1,6 +1,6 @@
 # Versioning and build identity
 
-The product is **AuthLens**. The development target is `2.0.0` (**NOT APPROVED for production**); `backend/product-version.json` is its authoritative source.
+The product is **AuthLens**. The active development target on branch `v2.1.0` is `2.1.0` (**NOT APPROVED for production**); `backend/product-version.json` is its authoritative source.
 Frontend package metadata mirrors that value. Builds do not increment the product version.
 
 ## Canonical identities
@@ -40,7 +40,7 @@ These identifiers keep an earlier name on purpose; they are compatibility contra
 
 Product versions use `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.PATCH-alpha.N`, `-beta.N`, `-rc.N`. The pre-release number starts at 1.
 The Windows file version is `MAJOR.MINOR.PATCH.N`, with 0 as its last component for a stable version.
-The current assembly version is `2.0.0.0` and file version `2.0.0.0`.
+The current assembly version is `2.1.0.0` and file version `2.1.0.0`.
 
 Build identity is separate: source commit, UTC build timestamp, platform and SHA-256 checksums are recorded by the release scripts in
 `build-manifest.json` and `SHA256SUMS`. A release build records whether the working tree was dirty. Versioned release directories are never overwritten.

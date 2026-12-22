@@ -2,7 +2,7 @@
 
 ## Sources and compatibility
 
-AuthLens has four independent local CSV sources: Role Catalogue, User–Role Mapping, Employee Directory and the [SoD Matrix](SOD_MATRIX.md). Role catalogue and user assignments default to **Dynamic**, preserving the existing refresh behavior. Employee Directory and the SoD Matrix default to **Static**, retaining snapshots until explicit replacement. Older schema-3 settings receive these additive defaults without losing feature preferences, profiles or paths.
+AuthLens 2.1.0 has **six independent local CSV sources**: five SAP extracts — **Role Catalogue** (`sap_role_catalog.csv`), **Role Suffixes** (`sap_role_suffix.csv`), **Role Transactions** (`sap_role_tcode.csv`), **User–Role Mapping / User Access** (`sap_user_role.csv`), and the **[SoD Matrix](SOD_MATRIX.md)** (`sap_sod_risk_tcode.csv`) — plus the **Employee Directory** (Active Directory CSV). Role Catalogue, Role Suffixes, Role Transactions, and User Access default to **Dynamic**; Employee Directory and the SoD Matrix default to **Static**, retaining snapshots until explicit replacement. Older settings and SQLite databases receive additive defaults without losing feature preferences, profiles, paths, or historical evidence.
 
 Settings → Data Sources offers a source mode selector. Use the existing **Apply settings** action to persist mode changes; no second Save action is needed. Changing a mode does not delete imported records. Existing CSV mappings, delimiter/encoding controls and validation remain authoritative.
 
@@ -31,9 +31,32 @@ Logical records are compared independently of row order. Exact duplicate represe
 
 | Source | Stable grouping key | Important limitation |
 |---|---|---|
-| Catalogue | AGR_NAME, CHILD_AGR, PARENT_AGR, Effective_Role, TCODE | Multiple relationship observations are retained. |
-| User assignments | Normalized USERNAME, exact-role identity, USER_GROUP | Exact intervals cancel first; multiple remaining observations are not arbitrarily paired. |
-| Employees | DistinguishedName, otherwise SamAccountName | Email and display name are never universal record identifiers. |
+| Role Catalogue (`roles`) | `ROLE_BASE`, `CHILD_BASE`, `PARENT_ROLE`, `EFFECTIVE_ROLE` | Structural relationships only (no inline T-codes); multiple relationship observations are retained. |
+| Role Suffixes (`role_suffixes`) | `ROLE_NAME` | Unique per assigned role name; conflicting duplicate `ROLE_NAME` rows fail validation. |
+| Role Transactions (`role_tcodes`) | `EFFECTIVE_ROLE`, `TCODE` | Unique per `(EFFECTIVE_ROLE, TCODE)` pair; conflicting duplicate pairs fail validation. |
+| User assignments (`users`) | Normalized `USERNAME`, exact-role identity, `USER_GROUP` | Exact intervals cancel first; multiple remaining observations (including Direct/Inherited rows) are not arbitrarily paired. |
+| Employees (`employees`) | `DistinguishedName`, otherwise `SamAccountName` | Email and display name are never universal record identifiers. |
+| SoD Matrix (`sod`) | `RISK`, `ACTIVITY_SLOT`, `ACTIVITY`, `TCODE` | Identical duplicate rows are deduplicated with a warning. |
+
+## Multi-source refresh behavior, guarantees and synchronization risks (v2.1.0)
+
+External SAP extract automation delivers five interrelated CSV files (`roles`, `role_suffixes`, `role_tcodes`, `users`, `sod`; reference names `sap_role_catalog.csv`, `sap_role_suffix.csv`, `sap_role_tcode.csv`, `sap_user_role.csv`, `sap_sod_risk_tcode.csv` — filenames are installation-configurable) directly to their final filenames, while the Active Directory Employee Directory (`employees`) remains independent. `POST /api/refresh` and `RefreshScheduler` handle multi-source updates as a **coordinated SAP refresh with atomic activation**:
+
+- **Single-flight serialization:** Both manual and scheduled refreshes acquire `DataLoadGate.Loading` (returning HTTP `409 Conflict` on overlapping manual refresh and `skipped` on overlapping scheduled runs; `/api/data/cancel` cancels an active coordinated refresh cleanly).
+- **Pre-read stability check (`RefreshCoordinationOptions.StabilityInterval`, default `500 ms`):** Before staging, AuthLens captures file length and `LastWriteTimeUtc` across all configured Dynamic SAP sources in one shared observation window and verifies the signatures remain unchanged. Each file is then staged into a disposable `uploads/coord-<id>/` directory using `CopyStableSource` (re-verifying length, `LastWriteTimeUtc`, and copied byte count before and after copying).
+- **Bounded transient retries (`MaxTransientAttempts = 3`, `RetryDelay = 1 s`, `MaxRetryDuration = 30 s`):** Transient failures (`source_in_use`, `source_changed`, `network_unavailable`, transient `missing`) are retried up to the bounded limit while respecting cancellation. Deterministic failures (`headers`, `malformed_csv`, `encoding`, `dates`, `validation`, `empty`, `access_denied`, `policy_prohibited`, `needs_confirmation`) fail immediately on attempt 1 without wasted retries.
+- **Content-hash fast path (idempotency):** Each immutable staged copy is parsed and hashed (`ContentHasher`). When the parsed record hash equals the active dataset's `ContentHash`, the source is reported as `unchanged` (`fast_path: true`) and reuses its active dataset without staging new SQLite rows.
+- **Coordinated SAP staging and atomic SQLite activation:** Changed Dynamic SAP sources are staged as `DatasetStatus.Staged` (never prematurely `Active`), evaluated against `ImportChecks`, and cross-validated together (`ImportService.ValidateCoordinatedSetAsync`) against unchanged and Static SAP sources. If **all** required SAP sources pass validation, AuthLens activates **all** changed SAP datasets, writes `ReviewInvalidation` entries, saves the `RefreshReport`, and updates `SettingsDocument` (`data_lifecycle` and `coordinated_sap`) inside **one atomic SQLite `BEGIN IMMEDIATE` transaction**. Concurrent readers (`SnapshotService`) see either 100% of the previous generation or 100% of the new generation — never a partial mix.
+- **Fail-closed coordinated hold:** If **any** Dynamic SAP source fails validation, exhausts transient retries, triggers an anomaly hold (`needs_confirmation`), or exceeds a configured blocking skew policy, **zero** SAP candidates activate (`coordinated_sap.status = "held"` or `"failed"`, `previous_preserved: true`), non-Held staged candidates are marked `DatasetStatus.Discarded`, and the previously active SAP dataset remains intact.
+- **Independent AD Employee Directory (`employees`):** Employee Directory stays outside the coordinated SAP group and refreshes independently (an SAP hold or failure does not prevent a valid Dynamic AD refresh, and vice versa).
+- **Static and Dynamic SAP combinations:** A Static SAP source participates in cross-source validation through its active snapshot without being re-read, is excluded from dynamic timestamp-skew calculation, and is explicitly surfaced as `generation_consistency: "mixed_static_dynamic"`.
+- **Individual source operations:** Manual single-source `select`, `upload`, or `clear` operations preserve onboarding and maintenance workflows, while marking `coordinated_sap.status = "unverified_individual_change"` (`generation_consistency = "unknown"`) until the next coordinated SAP refresh verifies all Dynamic SAP sources together.
+- **Timestamp-skew detection (`SkewWarningTolerance = 15 min` default, optional `SkewBlockTolerance = null`):** AuthLens computes the `LastWriteTimeUtc` spread across Dynamic SAP sources (`timestamp_skew_seconds`). Within tolerance it reports `skew_status: "ok"` (`generation_consistency: "inferred_within_window"`); above warning tolerance it surfaces a non-blocking warning (`skew_status: "warning"`, `generation_consistency: "warning_timestamp_skew"`), or holds activation (`skew_status: "blocked"`) only when an explicit blocking tolerance is configured.
+- **Evidence and decision preservation:** Refresh runs never rewrite historical review decisions, audit logs, or frozen review periods.
+- **Explicit remaining limitations (documented honestly):**
+  1. *Atomic activation vs. external extraction generation:* Atomic activation guarantees AuthLens publishes the accepted candidate source-version set together, but without an external SAP batch manifest it cannot cryptographically prove all five files came from the same SAP export cycle (`generation_consistency` is reported as `inferred_within_window`, never `verified`).
+  2. *Stability is not guaranteed completeness:* A writer that pauses at a valid CSV row boundary can produce a stable, syntactically valid partial export; large drops are caught by `ImportChecks` (`> 30%`), while small drops within the anomaly threshold cannot be proven complete from file stability alone.
+- **Recommended operational scheduling buffer:** Schedule AuthLens `RefreshScheduler` **15–30 minutes after** the expected completion of all five SAP export jobs (adjusted to actual SAP export duration). No changes to SAP export jobs, manifest files, or CSV schemas are required.
 
 Exact observations cancel as multisets. Only one remaining old/new record for a stable key is reported as modified. Ambiguous groups and records without usable identifiers remain additions/removals with an explicit identity limitation. Modified records retain field-level before/after values. Original display values remain available; normalization does not rewrite imported identity attributes.
 
@@ -128,7 +151,8 @@ session. Outcomes (`category`; the last valid dataset is always kept, `previous_
 | `network_unavailable` | The share or server is unreachable, or its name does not resolve |
 | `malformed_csv`, `encoding`, `headers`, `dates`, `validation` | Invalid CSV format, encoding, missing required columns or mappings, invalid dates, other validation |
 | `empty` | No usable records (empty or header only) |
-| `source_changed` | The file changed while it was read or after validation |
+| `source_in_use` | The CSV is currently locked/in use by another process (for example, a direct-to-final-filename export in progress); previous data is retained |
+| `source_changed` | The file changed while it was read, copied, or after validation |
 
 An unconfigured source shows its setup state (`authorization: none`, `configured: false`) and is counted separately by Global Refresh.
 
@@ -358,10 +382,7 @@ Start-up (Dynamic sources) and every refresh evaluate each source on its own:
 3. **Changed:** only that source is staged as a new revision, compared with the previous active revision of the same source, anomaly-checked
    and activated (or held for confirmation). Users are mapped against the catalogue that is active after the refresh.
 
-Activation is atomic. The candidate rows are streamed into a `Staged` revision in bounded batches (invisible to readers); a suspicious import
-stays `Held` until an administrator confirms it; activation is one transaction that marks the revision `Active`, retires the previous one and
-records the settings reference. A failed or cancelled job leaves its revision `Failed` or `Discarded`, never active. Readers switch to the new
-revision as one object after the commit. SQLite's integrity check runs at every start and gates readiness (`/health/ready`).
+Activation is atomic. On Global Refresh, unchanged files are verified via a single-pass streaming content hash without holding full record lists in memory. Changed candidates are validated and anomaly-evaluated before SQLite staging so invalid files write zero `Dataset`/`DatasetRecords` rows, and repeated identical anomaly-held refreshes against the same active revision reuse the existing `Held` revision rather than accumulating duplicate `DatasetRecords`. Valid candidates are streamed into a `Staged` revision in bounded batches (invisible to readers); a suspicious import stays `Held` until an administrator confirms it; coordinated SAP activation is one `BEGIN IMMEDIATE` transaction that marks all changed SAP revisions `Active`, retires the previous ones and records the settings reference. If a staged candidate is abandoned or held by a cross-source failure or timestamp-skew block, `DiscardStagedAsync` marks the `Staged` row `Discarded` and deletes its unactivated `DatasetRecords` while leaving `Active`, `Retired`, and `Held` evidence untouched. Readers switch to the new revision as one object after the commit. SQLite's integrity check runs at every start and gates readiness (`/health/ready`).
 
 ## Data retention
 

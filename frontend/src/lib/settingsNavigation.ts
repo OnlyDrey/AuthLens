@@ -22,7 +22,7 @@ export type SettingsTarget =
   | 'organization/organization' | 'organization/sap-system' | 'sap-system'
   | 'appearance/appearance' | 'appearance/branding' | 'branding'
   | 'data-integrations/data-sources' | 'data-integrations/sap-modules' | 'data-integrations/runtime'
-  | 'data-sources' | 'data-sources/roles' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod'
+  | 'data-sources' | 'data-sources/roles' | 'data-sources/role_suffixes' | 'data-sources/role_tcodes' | 'data-sources/users' | 'data-sources/employees' | 'data-sources/sod'
   | 'sap-modules' | 'runtime' | 'runtime-scheduling'
   | 'users-security/users' | 'users-security/session' | 'users-security/audit'
   | 'user-management' | 'session-management' | 'security-audit'
@@ -31,7 +31,7 @@ export type SettingsTarget =
   | 'system-maintenance/backup' | 'system-maintenance/diagnostics' | 'system-maintenance/features'
   | 'backup' | 'backup-restore' | 'diagnostics' | 'health-diagnostics' | 'features'
   // Legacy CSV source targets preserved for backwards compatibility
-  | 'roles' | 'users' | 'employees' | 'sod'
+  | 'roles' | 'role_suffixes' | 'role_tcodes' | 'users' | 'employees' | 'sod'
 
 export interface ResolvedSettingsRoute {
   destination: SettingsDestination
@@ -57,7 +57,7 @@ const VALID_TABS: Partial<Record<SettingsDestination, readonly string[]>> = {
   'system-maintenance': ['backup', 'diagnostics', 'features'],
 }
 
-const CSV_SOURCES = new Set<string>(['roles', 'users', 'employees', 'sod'])
+const CSV_SOURCES = new Set<string>(['roles', 'role_suffixes', 'role_tcodes', 'users', 'employees', 'sod'])
 
 export function isSettingsDestination(value?: string): value is SettingsDestination {
   return (

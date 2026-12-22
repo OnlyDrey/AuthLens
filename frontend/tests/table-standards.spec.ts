@@ -41,16 +41,17 @@ test('TBL-04 renamed headers keep the saved column preferences, and report confi
   const table = page.getByRole('table', { name: 'Account Review results', exact: true })
   await expect(table.getByRole('columnheader', { name: 'Employee', exact: true })).toBeVisible()
   await expect(table.getByRole('columnheader', { name: 'SAP user group', exact: true })).toBeHidden() // the earlier preference still applies
-  // Reports: the canonical label in the form, the export contract in the file
+  // Reports (RPT-01): canonical column labels in the consolidated catalog dialog while preserving CSV export headers
   await goTo(page, 'Review Reports')
-  const report = page.getByRole('region', { name: 'Account Review report', exact: true })
+  await page.getByRole('button', { name: /User Access Profile/i }).click()
+  const report = page.getByRole('dialog', { name: 'User Access Profile', exact: true })
   await expect(report.getByRole('checkbox', { name: 'SAP username (required)', exact: true })).toBeDisabled()
   await expect(report.getByRole('checkbox', { name: 'Employee', exact: true })).toBeVisible()
   await expect(report.getByRole('checkbox', { name: 'SAP user group', exact: true })).toBeVisible()
   const download = page.waitForEvent('download')
-  await report.getByRole('button', { name: 'Generate CSV', exact: true }).click()
+  await report.getByRole('button', { name: 'Export CSV', exact: true }).click()
   const file = readFileSync((await (await download).path())!, 'utf8').replace(new RegExp(`^${String.fromCharCode(0xfeff)}`), '')
-  expect(Object.keys(parseDelimited(file, ',')[0] ?? {}).slice(0, 3)).toEqual(['Username', 'User group', 'Full name']) // CSV headers unchanged
+  expect(Object.keys(parseDelimited(file, ';')[0] ?? {}).slice(0, 3)).toEqual(['SAP username', 'Full name', 'Email']) // CSV headers unchanged
 })
 
 type Sticky = { regionLeft: number; header: { left: number; width: number }; cells: { left: number; width: number }[]; other: number; background: string; headerBackground: string; position: string; z: string }

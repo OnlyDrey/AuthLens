@@ -35,7 +35,7 @@ test('client errors fail fast with the server explanation', async ({ page }) => 
   await page.route('**/api/sod/matrix/activity**', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: 'SoD evidence changed. Reload.' }) }))
   const started = Date.now()
   await openSod(page, 'Activity Matrix')
-  await expect(page.getByRole('alert')).toContainText('SoD evidence changed. Reload.')
+  await expect(page.getByRole('alert').filter({ hasText: 'This view could not be loaded' })).toContainText('SoD evidence changed. Reload.')
   expect(Date.now() - started).toBeLessThan(6000)
 })
 

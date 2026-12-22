@@ -57,6 +57,8 @@ import {
   FolderCheck,
   Server,
   SlidersHorizontal,
+  Tag,
+  Terminal,
   type LucideIcon,
 } from 'lucide-react'
 import { ModuleEditor } from './ModuleEditor'
@@ -154,25 +156,21 @@ const FOOTER_DESTINATION: SettingsDestination = 'about'
 
 const fieldLabels: Record<string, string> = {
   FUNCTION_KEY: 'SAP module or area',
-  AGR_NAME: 'Role name (required)',
-  TEXT: 'Role description',
-  CHILD_AGR: 'Child role',
-  CHILD_AGR_TEXT: 'Child role description',
-  PARENT_AGR: 'Parent role',
-  Effective_Role: 'Effective role',
-  TCODE: 'Transaction code',
-  TTEXT: 'Transaction description',
+  ROLE_BASE: 'Composite role base (required)',
+  ROLE_TEXT: 'Composite role description',
+  CHILD_BASE: 'Child role base',
+  CHILD_TEXT: 'Child role description',
+  PARENT_ROLE: 'Parent role',
+  EFFECTIVE_ROLE: 'Effective role',
 }
 const fields = [
   'FUNCTION_KEY',
-  'AGR_NAME',
-  'TEXT',
-  'CHILD_AGR',
-  'CHILD_AGR_TEXT',
-  'PARENT_AGR',
-  'Effective_Role',
-  'TCODE',
-  'TTEXT',
+  'ROLE_BASE',
+  'ROLE_TEXT',
+  'CHILD_BASE',
+  'CHILD_TEXT',
+  'PARENT_ROLE',
+  'EFFECTIVE_ROLE',
 ]
 const inputClass = controlClass
 const buttonClass = 'ui-button ui-button-secondary ui-button-default'
@@ -334,7 +332,7 @@ export function SettingsView({
           settingsTab: invalidNotice ? 'diagnostics' : 'data-sources',
           settingsTarget: undefined,
         },
-        true
+        false
       )
     } else if (open && !settingsTarget && !view.settingsSection && (config.data.error || invalidNotice)) {
       changeView(
@@ -549,11 +547,15 @@ export function SettingsView({
       [result.source]:
         result.source === 'roles'
           ? result.settings.data_csv_path
-          : result.source === 'users'
-            ? result.settings.user_csv_path
-            : result.source === 'sod'
-              ? result.settings.sod_csv_path || ''
-              : result.settings.employee_csv_path || '',
+          : result.source === 'role_suffixes'
+            ? result.settings.role_suffix_csv_path || ''
+            : result.source === 'role_tcodes'
+              ? result.settings.role_tcode_csv_path || ''
+              : result.source === 'users'
+                ? result.settings.user_csv_path
+                : result.source === 'sod'
+                  ? result.settings.sod_csv_path || ''
+                  : result.settings.employee_csv_path || '',
     }))
     setDraft((previous) => (previous ? rebaseSourceDraft(previous, result.settings, result.source) : previous))
   }
@@ -565,11 +567,11 @@ export function SettingsView({
         path: current.settings.employee_csv_path || '',
         revision: current.settings.revision,
       })
-    else
-      await saveConfiguration({
-        ...current.settings,
-        [source === 'roles' ? 'data_csv_path' : source === 'sod' ? 'sod_csv_path' : 'user_csv_path']: '',
+    else {
+      await apiRequest(`/api/data-sources/${source}/clear`, 'POST', {
+        revision: current.settings.revision,
       })
+    }
     const saved = await fetchConfiguration()
     setCandidatePaths((previous) => ({ ...previous, [source]: '' }))
     qc.setQueryData(['configuration'], saved)
@@ -1072,6 +1074,8 @@ export function SettingsView({
                           ...(
                             [
                               ['roles', 'Role Catalogue', LibraryBig],
+                              ['role_suffixes', 'Role Suffixes', Tag],
+                              ['role_tcodes', 'Role Transactions', Terminal],
                               ['users', 'User Access', UsersRound],
                               ['employees', 'Employee Directory', BookUser],
                               ['sod', 'SoD Matrix', ShieldCheck],
@@ -1111,6 +1115,8 @@ export function SettingsView({
                                         ...previous,
                                         source_modes: {
                                           roles: 'dynamic',
+                                          role_suffixes: 'dynamic',
+                                          role_tcodes: 'dynamic',
                                           users: 'dynamic',
                                           employees: 'static',
                                           sod: 'static',
@@ -1160,9 +1166,10 @@ export function SettingsView({
                                 setDraft((previous) => (previous ? { ...previous, import_checks: value } : previous))
                               }
                             />
-                            {(importSource === 'roles' || importSource === 'users' || importSource === 'sod') && (
+                            {(importSource === 'roles' || importSource === 'role_suffixes' || importSource === 'role_tcodes' || importSource === 'users' || importSource === 'sod') && (
                               <details
                                 className="settings-advanced"
+                                open={advancedSource}
                                 onToggle={(event) => setAdvancedSource(event.currentTarget.open)}
                               >
                                 <summary>Advanced import format and column mapping</summary>
@@ -1170,6 +1177,41 @@ export function SettingsView({
                                   Optional inspection and mapping. Selecting a file imports automatically using the
                                   selected format. Apply settings to save format-only changes.
                                 </p>
+                                {advancedSource && (importSource === 'role_suffixes' || importSource === 'role_tcodes') && (() => {
+                                  const key = importSource === 'role_suffixes' ? 'role_suffix_import' : 'role_tcode_import'
+                                  const current = draft[key] ?? { id: 'default', name: importSource === 'role_suffixes' ? 'Standard SAP role suffix CSV' : 'Standard SAP role TCode CSV', version: 1, delimiter: 'auto', encoding: 'auto', mapping: {} }
+                                  const updateProfile = (patch: Partial<typeof current>) =>
+                                    setDraft((previous) => (previous ? { ...previous, [key]: { ...current, ...patch } } : previous))
+                                  return (
+                                    <div className="grid sm:grid-cols-2 gap-3 mt-2">
+                                      <Field label="Delimiter">
+                                        <SettingsSelect
+                                          className={inputClass}
+                                          value={current.delimiter}
+                                          onChange={(e) => updateProfile({ delimiter: e.target.value })}
+                                        >
+                                          <option value="auto">Auto-detect</option>
+                                          <option value=",">Comma (,)</option>
+                                          <option value=";">Semicolon (;)</option>
+                                          <option value={'\t'}>Tab</option>
+                                          <option value="|">Pipe (|)</option>
+                                        </SettingsSelect>
+                                      </Field>
+                                      <Field label="Encoding">
+                                        <SettingsSelect
+                                          className={inputClass}
+                                          value={current.encoding}
+                                          onChange={(e) => updateProfile({ encoding: e.target.value })}
+                                        >
+                                          <option value="auto">Auto-detect</option>
+                                          <option value="utf-8-sig">UTF-8</option>
+                                          <option value="utf-16">UTF-16</option>
+                                          <option value="cp1252">Windows-1252</option>
+                                        </SettingsSelect>
+                                      </Field>
+                                    </div>
+                                  )
+                                })()}
                                 {advancedSource && importSource === 'sod' && (
                                   <SodImportEditor
                                     draft={draft}
@@ -1273,7 +1315,7 @@ export function SettingsView({
                                         Detect columns
                                       </button>
                                       <p className="text-xs">
-                                        AGR_NAME is required. Other fields are optional with warnings; preserve
+                                        ROLE_BASE is required. Other fields are optional with warnings; preserve
                                         parent/effective fields when present. Blank mappings auto-detect standard
                                         headers.
                                       </p>
@@ -1283,8 +1325,8 @@ export function SettingsView({
                                             key={field}
                                             field={field}
                                             label={fieldLabels[field]}
-                                            accessibleLabel={field === 'AGR_NAME' ? 'AGR_NAME (required)' : field}
-                                            required={field === 'AGR_NAME'}
+                                            accessibleLabel={field === 'ROLE_BASE' ? 'ROLE_BASE (required)' : field}
+                                            required={field === 'ROLE_BASE'}
                                             value={imports.mapping[field] || ''}
                                             columns={columns}
                                             disabled={busy || inspecting}

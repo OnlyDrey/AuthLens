@@ -3,15 +3,18 @@ import { readFileSync } from 'node:fs'
 import { goTo, headers, mainNavigation, seedSources, type SeededSources } from './support'
 
 /** RPT-01 / NAV-4: the Reports module. Availability comes from the backend per report; SoD off still offers Access Reports and Saved Templates. */
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,ZC:MM:BUY:ENP,ZS:SH
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
 `
 const users = `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO
 SYN_REP_A,ZC:MM:BUY:ENP,G1,20200101,99991231
 SYN_REP_B,ZC:MM:BUY:ENP,G2,20200101,99991231
 `
 let seeded: SeededSources
-test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, users }) })
+test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes, users }) })
 test.afterEach(async () => { await seeded.cleanup() })
 
 test('Reports opens its first available page and generates configurable reports with preview', { tag: '@workflow' }, async ({ page, request }) => {

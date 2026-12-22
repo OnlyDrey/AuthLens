@@ -12,8 +12,8 @@ public sealed class ManagedSourceFilesTests
     public async Task Successful_imports_keep_one_immutable_copy_and_failed_imports_preserve_it()
     {
         await using var env = await CoreEnv.StartAsync();
-        const string first = "FUNCTION_KEY,AGR_NAME,TCODE\nFI,Z_FIRST,FB03\n";
-        const string next = "FUNCTION_KEY,AGR_NAME,TCODE\nFI,Z_NEXT,FB02\n";
+        const string first = "FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nFI,Z_FIRST,First,ZS:FIRST,First child,,ZS:FIRST\n";
+        const string next = "FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nFI,Z_NEXT,Next,ZS:NEXT,Next child,,ZS:NEXT\n";
         await env.RunImportAsync(Sources.Roles, first);
         var original = Assert.Single(ManagedSourceFiles.References(env.Options.DatabasePath)).Key;
         Assert.Equal(first, File.ReadAllText(ManagedSourceFiles.Resolve(env.Options.DataDirectory, original)));
@@ -44,7 +44,7 @@ public sealed class ManagedSourceFilesTests
         await using var env = await CoreEnv.StartAsync();
         Assert.Throws<IOException>(() => ManagedSourceFiles.Resolve(env.Options.DataDirectory, "sources/../secret.csv"));
         Assert.Throws<IOException>(() => ManagedSourceFiles.Resolve(env.Options.DataDirectory, "C:/outside.csv"));
-        await env.RunImportAsync(Sources.Roles, "FUNCTION_KEY,AGR_NAME,TCODE\nFI,Z_FIRST,FB03\n");
+        await env.RunImportAsync(Sources.Roles, "FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nFI,Z_FIRST,First,ZS:FIRST,First child,,ZS:FIRST\n");
         var copy = ManagedSourceFiles.Resolve(env.Options.DataDirectory, Assert.Single(ManagedSourceFiles.References(env.Options.DatabasePath)).Key);
         File.WriteAllText(copy, "deliberately corrupted synthetic file");
         var archive = Path.Combine(env.Root, "refused.slbak");

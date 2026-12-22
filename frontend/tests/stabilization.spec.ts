@@ -4,20 +4,26 @@ import {tmpdir} from 'node:os'
 import path from 'node:path'
 import { headers, postConfiguration, goTo, selectSettingsSection } from './support'
 let directory:string
-const csv='FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT\n'+[
-'BC,ZC:SYN:A,Synthetic Alpha,ZS:SYN:SHARED,BC - Batch Input Management,SOST,Mail',
-'BC,ZC:SYN:A,Synthetic Alpha,ZS:SYN:SHARED,BC - Batch Input Management,SO20,Mail settings',
-'BC,ZC:SYN:A,Synthetic Alpha,ZS:SYN:SHARED,BC - Batch Input Management,SM35,Batch',
-'BC,ZC:SYN:A,Synthetic Alpha,ZD:SYN:ONLY,BC - Exclusive component,SM35,Batch',
-'MM,ZC:SYN:B,Synthetic Beta,ZS:SYN:SHARED,BC - Batch Input Management,SOST,Mail',
-'MM,ZC:SYN:B,Synthetic Beta,ZS:SYN:SHARED,BC - Batch Input Management,SO20,Mail settings',
-'MM,ZC:SYN:B,Synthetic Beta,ZS:SYN:SHARED,BC - Batch Input Management,SO99,Other source mail',
-'MM,ZC:SYN:B,Synthetic Beta,ZS:SYN:OTHER,MM - Other component,ME23N,Purchase order',
+const csv='FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n'+[
+'BC,ZC:SYN:A,Synthetic Alpha,ZS:SYN:SHARED,BC - Batch Input Management,ZS:SYN:SHARED_A,ZS:SYN:SHARED_A',
+'BC,ZC:SYN:A,Synthetic Alpha,ZD:SYN:ONLY,BC - Exclusive component,,ZD:SYN:ONLY',
+'MM,ZC:SYN:B,Synthetic Beta,ZS:SYN:SHARED,BC - Batch Input Management,ZS:SYN:SHARED_B,ZS:SYN:SHARED_B',
+'MM,ZC:SYN:B,Synthetic Beta,ZS:SYN:OTHER,MM - Other component,,ZS:SYN:OTHER',
+].join('\n')+'\n'
+const tcodesCsv='EFFECTIVE_ROLE,TCODE,TTEXT\n'+[
+'ZS:SYN:SHARED_A,SOST,Mail',
+'ZS:SYN:SHARED_A,SO20,Mail settings',
+'ZS:SYN:SHARED_A,SM35,Batch',
+'ZD:SYN:ONLY,SM35,Batch',
+'ZS:SYN:SHARED_B,SOST,Mail',
+'ZS:SYN:SHARED_B,SO20,Mail settings',
+'ZS:SYN:SHARED_B,SO99,Other source mail',
+'ZS:SYN:OTHER,ME23N,Purchase order',
 ].join('\n')+'\n'
 test.beforeEach(async({request})=>{
  await request.post('/api/configuration/reset',{headers});directory=mkdtempSync(path.join(tmpdir(),'authlens-stabilization-'))
- const roles=path.join(directory,'roles.csv'),users=path.join(directory,'users.csv');writeFileSync(roles,csv);writeFileSync(users,'USERNAME,ROLE_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,ROLE_VALID_FROM,ROLE_VALID_TO\nSYN_VIEW,ZC:SYN:A,synthetic@example.test,20000101,99991231,20000101,99991231\n')
- const settings=(await(await request.get('/api/configuration',{headers})).json()).settings;settings.data_csv_path=roles;settings.user_csv_path=users;expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
+ const roles=path.join(directory,'roles.csv'),tcodes=path.join(directory,'role-tcodes.csv'),users=path.join(directory,'users.csv');writeFileSync(roles,csv);writeFileSync(tcodes,tcodesCsv);writeFileSync(users,'USERNAME,ROLE_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,ROLE_VALID_FROM,ROLE_VALID_TO\nSYN_VIEW,ZC:SYN:A,synthetic@example.test,20000101,99991231,20000101,99991231\n')
+ const settings=(await(await request.get('/api/configuration',{headers})).json()).settings;settings.data_csv_path=roles;settings.role_tcode_csv_path=tcodes;settings.user_csv_path=users;expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async({request})=>{await request.post('/api/configuration/reset',{headers});rmSync(directory,{recursive:true,force:true})})
 test('sidebar wildcard filters rows as well as roles and restores the original collapsed state', { tag: '@smoke' },async({page,request})=>{
@@ -89,6 +95,7 @@ test('theme colors are an editable grid that shows every color together and edit
  await colors.getByRole('button',{name:'Reset Secondary color',exact:true}).click();await expect(page.getByText(/WCAG AA text contrast passes/)).toBeVisible()
  await colors.getByLabel('Primary color',{exact:true}).fill('not-a-color');await expect(colors.getByLabel('Primary color',{exact:true})).toHaveAttribute('aria-invalid','true')
  await colors.getByRole('button',{name:'Reset Primary color',exact:true}).click()
+ await page.getByRole('tab',{name:'Branding',exact:true}).click()
  const live=page.getByAltText('Header logo preview',{exact:true}),local=page.getByAltText('Selected header logo preview',{exact:true});await local.scrollIntoViewIfNeeded();await expect(local).toBeVisible();expect(await local.getAttribute('src')).toBe(await live.getAttribute('src'));expect((await(await request.get('/api/configuration',{headers})).json()).settings.theme_colors).toEqual(before.theme_colors)
 })
 for(const theme of ['light','dark'])for(const width of [375,800,1280,1600])test(`stabilization visual ${theme} ${width}`,{ tag: '@visual' }, async({page,request},info)=>{
@@ -98,7 +105,7 @@ for(const theme of ['light','dark'])for(const width of [375,800,1280,1600])test(
  await goTo(page,'Role Lookup');await page.getByRole('button',{name:'View details for Synthetic Alpha',exact:true}).click();await page.getByRole('textbox',{name:'Find transaction code',exact:true}).fill('SO*');await expect(page.getByRole('dialog').locator('.single-role-entry:visible')).toHaveCount(1);await expect(page.getByRole('dialog').locator('.single-role-entry:visible tbody tr')).toHaveCount(2);await capture('wildcard-sidebar');await page.getByRole('button',{name:'Close role details',exact:true}).click()
  for(const name of ['Synthetic Alpha','Synthetic Beta'])await page.getByRole('article',{name,exact:true}).getByRole('button',{name:'Add to comparison',exact:true}).click();await page.getByRole('button',{name:'Compare now',exact:true}).click();await page.getByRole('textbox',{name:'Search comparison transactions',exact:true}).fill('SO*');const comparison=page.getByRole('region',{name:'Role comparison',exact:true});await expect(comparison).toHaveAttribute('aria-busy','false');await expect(comparison.locator('tbody tr')).toHaveCount(3);await capture('comparison')
  await goTo(page, 'Account Review');await expect(page.getByRole('link', { name: 'SYN_VIEW',exact:true})).toBeVisible();await capture('review');await goTo(page, 'Release Access');await expect(page.getByRole('table',{name:'release matrix',exact:true})).toBeVisible();await capture('release-matrix')
- await page.getByRole('button',{name:'Open settings',exact:true}).click();await selectSettingsSection(page,'Appearance & Branding');await capture('branding');const carousel=page.getByRole('region',{name:'Theme color settings',exact:true});await carousel.scrollIntoViewIfNeeded();await capture('colors');await page.getByAltText('Selected header logo preview',{exact:true}).scrollIntoViewIfNeeded();await capture('logo')
+ await page.getByRole('button',{name:'Open settings',exact:true}).click();await selectSettingsSection(page,'Appearance & Branding');await capture('branding');const carousel=page.getByRole('region',{name:'Theme color settings',exact:true});await carousel.scrollIntoViewIfNeeded();await capture('colors');await page.getByRole('tab',{name:'Branding',exact:true}).click();await page.getByAltText('Selected header logo preview',{exact:true}).scrollIntoViewIfNeeded();await capture('logo')
  await selectSettingsSection(page,'Component Library');const panel=page.locator('.component-library>.ui-tabs>[role=tabpanel]');await expect(panel).toHaveCSS('row-gap','16px');await capture('library')
  const pagination=page.getByRole('navigation',{name:'Demo pagination',exact:true});await pagination.scrollIntoViewIfNeeded();await expect(pagination).toHaveCSS('justify-content','center');await expect(pagination.getByRole('button',{name:'Next',exact:true})).toBeVisible();expect(Math.abs((await pagination.getByRole('button',{name:'Previous',exact:true}).boundingBox())!.y-(await pagination.getByRole('button',{name:'Next',exact:true}).boundingBox())!.y)).toBeLessThanOrEqual(1);await capture('pagination')
 })

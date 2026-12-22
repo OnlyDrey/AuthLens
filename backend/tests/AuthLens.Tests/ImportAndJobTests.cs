@@ -9,6 +9,8 @@ public sealed class ImportAndJobTests
 {
     [Theory]
     [InlineData("roles", "no usable records")]
+    [InlineData("role_suffixes", "no usable records")]
+    [InlineData("role_tcodes", "no usable records")]
     [InlineData("users", "no usable records")]
     [InlineData("sod", "no usable records")]
     [InlineData("employees", "no employee records")]
@@ -18,7 +20,11 @@ public sealed class ImportAndJobTests
         var headers = AuthLens.Domain.Directory.EmployeeDirectory.Headers;
         var csv = source switch
         {
-            "roles" => Csv.Roles(5), "users" => Csv.Users([("SYNTHETIC", "ZC:SYN")]), "sod" => Csv.Sod(),
+            "roles" => Csv.Roles(5),
+            "role_suffixes" => Csv.RoleSuffixesHeader + "\nZC;FI;ZC:FI:ROLE_0000;;ZC:FI:ROLE_0000;;Role 0\n",
+            "role_tcodes" => Csv.RoleTcodes(5),
+            "users" => Csv.Users([("SYNTHETIC", "ZC:SYN")]),
+            "sod" => Csv.Sod(),
             _ => string.Join(';', headers) + "\n" + string.Join(';', headers.Select(h => h == "Name" ? "Synthetic" : h == "Mail" ? "synthetic@example.test" : "")) + "\n",
         };
         var good = await env.RunImportAsync(source, csv);
@@ -101,10 +107,10 @@ public sealed class ImportAndJobTests
     }
 
     [Theory]
-    [InlineData("FUNCTION_KEY;AGR_NAME\nFI;ZC:A\nFI;ZC:B\nFI;ZC:C\nFI;ZC:D\nFI;ZC:E\nFI;ZC:F\nFI;ZC:G\nFI;ZC:H\nFI;ZC:I\nFI;ZC:J\nFI;ZC:K;extra\n", "row width")]
-    [InlineData("FUNCTION_KEY;AGR_NAME\nFI;ZC:A\nFI;ZC:B;extra\n", "AGR_NAME field is not mapped")] // v1 behaviour: too few rows to sniff the delimiter
-    [InlineData("FUNCTION_KEY;TEXT\nFI;x\n", "AGR_NAME")]
-    [InlineData("FUNCTION_KEY;AGR_NAME\nFI;\"unterminated\n", "")]
+    [InlineData("FUNCTION_KEY;ROLE_BASE\nFI;ZC:A\nFI;ZC:B\nFI;ZC:C\nFI;ZC:D\nFI;ZC:E\nFI;ZC:F\nFI;ZC:G\nFI;ZC:H\nFI;ZC:I\nFI;ZC:J\nFI;ZC:K;extra\n", "row width")]
+    [InlineData("FUNCTION_KEY;ROLE_BASE\nFI;ZC:A\nFI;ZC:B;extra\n", "ROLE_BASE field is not mapped")] // v1 behaviour: too few rows to sniff the delimiter
+    [InlineData("FUNCTION_KEY;ROLE_TEXT\nFI;x\n", "ROLE_BASE")]
+    [InlineData("FUNCTION_KEY;ROLE_BASE\nFI;\"unterminated\n", "")]
     public async Task Malformed_csv_fails_permanently_and_leaves_active_data_untouched(string csv, string message)
     {
         await using var env = await CoreEnv.StartAsync();

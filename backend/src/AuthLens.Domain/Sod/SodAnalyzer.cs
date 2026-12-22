@@ -97,7 +97,7 @@ public static class SodAnalyzer
             if (selected.Any(n => !cataloguePaths.ContainsKey(n))) throw new ArgumentException("A selected catalogue role is unavailable in the current dataset.");
             if (selected.Count > 1) roleResults.AddRange(Findings(selected.Cast<object?>().ToList(), "role_combination", selected.SelectMany(n => cataloguePaths[n])));
         }
-        var available = users.Users.Count > 0 && catalogue.Roles.Count > 0 && sod is not null;
+        var available = users.Users.Count > 0 && (catalogue.Roles.Count > 0 || users.Assignments.Any(a => a.Tcodes.Count > 0)) && sod is not null;
         var userResults = new List<SodFinding>();
         int eligible = 0, mapped = 0;
         // v1: the directory is used only when the Employee Directory feature is on; an enabled feature without a directory reads as unavailable.
@@ -117,6 +117,17 @@ public static class SodAnalyzer
                     eligible++;
                     if (!assignment.Resolved) continue;
                     var assignmentPaths = assignment.CatalogueRoles.SelectMany(n => cataloguePaths.GetValueOrDefault(n) ?? []).ToList();
+                    if (assignmentPaths.Count == 0 && assignment.Tcodes.Count > 0)
+                    {
+                        var effective = string.IsNullOrEmpty(assignment.EffectiveRole) ? assignment.RoleName : assignment.EffectiveRole;
+                        var pattern = string.IsNullOrEmpty(assignment.RoleBase) ? assignment.RoleName : assignment.RoleBase;
+                        foreach (var code in assignment.Tcodes)
+                            assignmentPaths.Add(new Dictionary<string, object?>
+                            {
+                                ["matched_catalogue_pattern"] = pattern, ["single_role"] = effective, ["assignment_kind"] = "direct", ["tcode"] = code,
+                                ["source_provenance"] = CanonicalJson.Unique([new Dictionary<string, object?> { ["child_agr"] = null, ["parent_agr"] = null, ["effective_role"] = effective }]),
+                            });
+                    }
                     if (assignmentPaths.Count > 0) mapped++;
                     foreach (var path in assignmentPaths)
                         paths.Add(new Dictionary<string, object?>(path)

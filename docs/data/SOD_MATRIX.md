@@ -10,18 +10,18 @@ or approvals.
 
 ## Schema and policy
 
-Required headers are `RISK`, `CRITICITY`, `TYPE`, `TEXT`, `ACTVT1`, `ACTVT2`,
+Required headers (`sap_sod_risk_tcode.csv`, Q01) are `RISK`, `CRITICITY`, `RISK_TYPE`, `RISK_TEXT`, `ACTVT1`, `ACTVT2`,
 `ACTIVITY_SLOT`, `ACTIVITY`, `TCODE` and `TTEXT`. The shared importer detects
-supported encoding and delimiter formats. `TTEXT` values may be empty, with a
+supported encoding and delimiter formats and trims header whitespace/line breaks. `TTEXT` values may be empty or the literal `NULL`, with a
 warning. Other values are required. Identical records deduplicate; conflicting
-risk definitions or activity/transaction descriptions reject the replacement.
+risk definitions or activity/transaction descriptions reject the replacement. Already-stored legacy SQLite records using `TYPE` and `TEXT` remain readable until re-imported.
 
 `ACTIVITY_SLOT` must be literally `ACTVT1` or `ACTVT2`; `ACTIVITY` must equal the
 corresponding activity identifier. Each risk requires two distinct, complete
 activity sides. Transaction overlap between sides remains intact and generates
 a definition-review warning.
 
-`TYPE` is the source risk-type value. The named two-sided policy supports
+`RISK_TYPE` is the source risk-type value. The named two-sided policy supports
 observed `S` definitions with both sides; this is an explicit application policy,
 not a claim that `S` universally defines two-sided SAP risk semantics. Other types
 are retained and flagged as unsupported for evaluation. Criticality is preserved

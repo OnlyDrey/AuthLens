@@ -2,17 +2,25 @@ import { test, expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { goTo, seedSources, type SeededSources, recordClipboard, copiedText } from './support'
 
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,MIGO,Goods movement
-FI,ZC:FI:VIEW:ENK,Finance view ENK,ZS:EX3,FI - Exclusive three,FB03,Display document
-HR,ZC:HR:MISC:XYZ,Human resources exact,ZS:EX5,HR - Exclusive five,PA20,Display HR master data
-SD,ZC:SD:LONG_ROLE_NAME_FOR_SAP:ENP,Long sales role,ZS:EX6,SD - Exclusive six,VA03,Display sales
-MM,ZC:MM:BUY:*,Buyer wildcard,ZS:W,MM - Wildcard,ME23N,Display purchase order
-BC,ZC:BC:S4_COMMON_USERS_____MGT:,Common users stem,ZS:EX7,BC - Exclusive seven,SU01,Maintain users
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MM - Shared purchasing,ZC:MM:BUY:ENP,ZS:SH
+FI,ZC:FI:VIEW:ENP,Finance view,ZS:SH,MM - Shared purchasing,ZC:FI:VIEW:ENP,ZS:SH
+FI,ZC:FI:VIEW:ENK,Finance view ENK,ZS:EX3,FI - Exclusive three,ZC:FI:VIEW:ENK,ZS:EX3
+HR,ZC:HR:MISC:XYZ,Human resources exact,ZS:EX5,HR - Exclusive five,ZC:HR:MISC:XYZ,ZS:EX5
+SD,ZC:SD:LONG_ROLE_NAME_FOR_SAP:ENP,Long sales role,ZS:EX6,SD - Exclusive six,ZC:SD:LONG_ROLE_NAME_FOR_SAP:ENP,ZS:EX6
+MM,ZC:MM:BUY:*,Buyer wildcard,ZS:W,MM - Wildcard,ZC:MM:BUY:*,ZS:W
+BC,ZC:BC:S4_COMMON_USERS_____MGT:,Common users stem,ZS:EX7,BC - Exclusive seven,ZC:BC:S4_COMMON_USERS_____MGT:,ZS:EX7
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,Goods movement
+ZS:EX3,FB03,Display document
+ZS:EX5,PA20,Display HR master data
+ZS:EX6,VA03,Display sales
+ZS:W,ME23N,Display purchase order
+ZS:EX7,SU01,Maintain users
 `
 let seeded: SeededSources
-test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles }) })
+test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes }) })
 test.afterEach(async () => { await seeded.cleanup() })
 
 const open = async (page: Page, titles: string[]) => {
@@ -33,7 +41,7 @@ test('package rows show one codeblock, the suffix field right of it and a compac
   await expect(item).toContainText('Needs attention'); await expect(item).toContainText('Needs suffix')
   await panel.getByRole('combobox', { name: 'Package default suffix' }).fill('ens')
   const code = item.locator('code'); await expect(code).toHaveText('ZC:MM:BUY:ENS') // the codeblock shows the generated name once a suffix applies
-  const field = item.getByRole('textbox', { name: 'Suffix for ZC:MM:BUY:ENP' })
+  const field = item.getByRole('combobox', { name: 'Suffix for ZC:MM:BUY:ENP' })
   const [a, b] = [await code.boundingBox(), await field.boundingBox()]
   expect(b!.x).toBeGreaterThan(a!.x + a!.width - 1) // right of the codeblock
   expect(Math.abs((b!.y + b!.height / 2) - (a!.y + a!.height / 2))).toBeLessThan(a!.height) // on the same line
@@ -56,7 +64,7 @@ test('exact roles without suffix variants keep their name and disable suffix edi
   await expect(exact).toContainText('Exact role name')
   await expect(exact).toContainText('Confirmed')
   const eligible = row(panel, page, 'ZC:MM:BUY:ENP')
-  await expect(eligible.getByRole('textbox', { name: 'Suffix for ZC:MM:BUY:ENP' })).toBeEnabled()
+  await expect(eligible.getByRole('combobox', { name: 'Suffix for ZC:MM:BUY:ENP' })).toBeEnabled()
   await expect(eligible.locator('code')).toHaveText('ZC:MM:BUY:ENS')
 })
 

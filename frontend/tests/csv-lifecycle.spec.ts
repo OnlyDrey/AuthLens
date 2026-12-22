@@ -52,7 +52,7 @@ test.beforeEach(async ({ request }) => {
   writeFileSync(sod, sodMatrix) // reset preserves lifecycle history; establish the optional source explicitly
   writeFileSync(
     roles,
-    'FUNCTION_KEY,AGR_NAME,TEXT,TCODE\nMM,ZC:DEMO,Example role,MIGO\n',
+    'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:DEMO,Example role,ZS:DEMO,Demo child,ZC:DEMO,ZS:DEMO\n',
   )
   writeFileSync(
     users,
@@ -183,16 +183,18 @@ test('unchanged and skipped sources are neutral, while partial errors preserve s
   await expect(banner).toContainText('All data is up to date')
   await expect(banner).toContainText('2 CSV sources checked')
   await expect(banner).toContainText('2 unchanged')
-  await expect(banner).toContainText('2 skipped') // disabled SoD and static Employee Directory; both remain outside the refresh
+  await expect(banner).toContainText('4 skipped') // disabled SoD, static Employee Directory, and unconfigured v2.1.0 Role Suffixes & Role Transactions
   await expect(
     banner.getByRole('button', { name: 'View Changes' }),
   ).toHaveCount(0)
   writeFileSync(directory, directoryCsv(1)) // static source must remain at 31.
-  writeFileSync(roles, 'AGR_NAME,TEXT,TCODE\nZC:DEMO,Changed role,ME21N\n')
+  writeFileSync(roles, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:DEMO,Changed role,ZS:DEMO,Demo child,ZC:DEMO,ZS:DEMO\n')
   rmSync(users)
   await refresh(page)
   banner = page.getByLabel('Refresh result', { exact: true })
-  await expect(banner).toContainText('Refresh completed with errors')
+  await expect(banner).toContainText('Coordinated SAP refresh held — previous dataset retained')
+  await expect(banner).toContainText('1 held')
+  await expect(banner).toContainText('1 failed')
   await expect(
     banner.getByRole('button', { name: 'View Changes' }),
   ).toHaveCount(0)

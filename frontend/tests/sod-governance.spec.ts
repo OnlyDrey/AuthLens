@@ -283,7 +283,7 @@ test('overview shows actionable counts and links into the matrices', async ({ pa
   const figures = page.getByRole('region', { name: 'SoD key figures' })
   await expect(figures).toContainText('Users with potential conflicts')
   await expect(figures.getByText('Users with potential conflicts', { exact: true }).locator('xpath=following-sibling::strong[1]')).toHaveText('2')
-  await figures.getByRole('button', { name: 'Risks rejected', exact: true }).click()
+  await page.getByRole('region', { name: 'Reviews', exact: true }).getByRole('button', { name: 'Risks rejected', exact: true }).click()
   await expect(page).toHaveURL(/#\/sod\/risk-matrix/)
   await expect(page.getByText('No users match this scope.', { exact: false })).toBeVisible()
 })

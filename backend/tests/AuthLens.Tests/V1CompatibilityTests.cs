@@ -103,6 +103,7 @@ public sealed class V1CompatibilityTests : IAsyncLifetime
     public async Task Role_lookup_routes_return_the_domain_results_in_v1_shape()
     {
         await Import("roles", Csv.Roles(30));
+        await Import("role_tcodes", Csv.RoleTcodes(30));
         var revisionBefore = (await _client.GetAsync("/api/version")).Headers.GetValues("X-Data-Revision").Single();
         var modules = await Get("/api/modules");
         var module = Assert.Single(modules.EnumerateArray());

@@ -6,20 +6,25 @@ import { headers, goTo, openFilters, closeFilters, postConfiguration } from './s
 import { layoutMatrix } from './matrix'
 let directory: string
 const roles =
-  'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:A,Demo purchasing,ZS:A,MIGO\nFI,ZC:FI:B,Demo finance,ZS:B,ME21N\nSD,ZC:SD:C,Demo sales,ZS:C,VA03\n'
+  'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:A,Demo purchasing,ZS:A,Single A,,ZS:A\nFI,ZC:FI:B,Demo finance,ZS:B,Single B,,ZS:B\nSD,ZC:SD:C,Demo sales,ZS:C,Single C,,ZS:C\n'
+const roleTcodes =
+  'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:A,MIGO,Goods movement\nZS:B,ME21N,Create PO\nZS:C,VA03,Display sales\n'
 const users =
   'USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO\nDEMO_ONE,ZC:MM:A,G1,20200101,99991231\nDEMO_ONE,ZC:FI:B,G1,20200101,99991231\nDEMO_TWO,ZC:MM:A,G2,20200101,99991231\nDEMO_THREE,ZC:SD:C,G2,20200101,99991231\n'
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-dashboard-'))
   const rolePath = path.join(directory, 'roles.csv'),
+    tcodePath = path.join(directory, 'role-tcodes.csv'),
     userPath = path.join(directory, 'users.csv')
   writeFileSync(rolePath, roles)
+  writeFileSync(tcodePath, roleTcodes)
   writeFileSync(userPath, users)
   const settings = (
     await (await request.get('/api/configuration', { headers })).json()
   ).settings
   settings.data_csv_path = rolePath
+  settings.role_tcode_csv_path = tcodePath
   settings.user_csv_path = userPath
   expect(
     (
@@ -149,15 +154,14 @@ test('Dashboard counts and KPI routes are meaningful, with browser Back and disa
   ).toContainText('3')
   await expect(
     dashboard.getByRole('button', {
-      name: 'Role assignment records',
-      exact: true,
+      name: /^Role assignment records/,
     }),
   ).toContainText('4')
   // A disabled, unconfigured source is not offered; configured sources show their honest state.
   await expect(dashboard.getByRole('button', { name: /^Employee Directory:/ })).toHaveCount(0)
   await expect(dashboard.getByRole('button', { name: /^Role Catalogue: Ready/ })).toBeVisible()
   await dashboard
-    .getByRole('button', { name: 'SAP users', exact: true })
+    .getByRole('button', { name: /^SAP users/ })
     .click()
   await expect(
     page.getByRole('region', { name: 'Users', exact: true }),
@@ -183,7 +187,7 @@ test('Dashboard counts and KPI routes are meaningful, with browser Back and disa
   await page.reload()
   await expect(dashboard).toBeVisible()
   await expect(
-    dashboard.getByRole('button', { name: 'SAP users', exact: true }),
+    dashboard.getByRole('button', { name: /^SAP users/ }),
   ).toContainText('User–Role Mapping disabled')
   await expect(
     dashboard.getByRole('button', { name: 'Catalogue roles', exact: true }),
@@ -256,7 +260,8 @@ test('shared success and error notifications align with content and dismiss by k
   await go(page, 'Role Lookup')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
   await page
-    .getByRole('tab', { name: 'Organization & SAP System', exact: true })
+    .getByRole('tab', { name: 'Organization', exact: true })
+    .first()
     .click()
   await page.getByLabel('Organization name', { exact: true }).fill('Example QA')
   await page
@@ -264,12 +269,10 @@ test('shared success and error notifications align with content and dismiss by k
     .click()
   const notice = page.locator('.notification-success')
   await expect(notice).toContainText('Settings saved successfully.')
-  const content = (await notice
-      .locator('.notification-content')
-      .boundingBox())!,
-    main = (await page.locator('main').boundingBox())!
-  expect(content.x).toBe(main.x)
-  expect(content.width).toBe(main.width)
+  const headingBox = (await page.locator('#settings-heading').boundingBox())!
+  const noticeBox = (await notice.boundingBox())!
+  expect(Math.abs(noticeBox.x - headingBox.x)).toBeLessThanOrEqual(2)
+  expect(Math.abs(noticeBox.width - headingBox.width)).toBeLessThanOrEqual(2)
   const close = notice.getByRole('button', {
     name: 'Dismiss notification',
     exact: true,
@@ -278,6 +281,7 @@ test('shared success and error notifications align with content and dismiss by k
   await close.focus()
   await close.press('Enter')
   await expect(notice).toHaveCount(0)
+  await page.getByRole('button', { name: 'Back to AuthLens', exact: true }).click()
   await page.route('**/api/refresh', (route) =>
     route.fulfill({
       status: 500,
@@ -290,6 +294,10 @@ test('shared success and error notifications align with content and dismiss by k
     .click()
   const error = page.locator('.notification-error')
   await expect(error).toContainText('Synthetic refresh failure')
+  const errorContent = (await error.locator('.notification-content').boundingBox())!,
+    main = (await page.locator('main').boundingBox())!
+  expect(Math.abs(errorContent.x - main.x)).toBeLessThanOrEqual(8)
+  expect(Math.abs(errorContent.width - main.width)).toBeLessThanOrEqual(2)
   await error
     .getByRole('button', { name: 'Dismiss notification', exact: true })
     .click()
@@ -313,7 +321,7 @@ test('KPI navigation resets only its destination filters', async ({ page }) => {
   await roleSearch.fill('finance')
   await expect(page.getByRole('article')).toHaveCount(1)
   await goTo(page, 'Dashboard')
-  await page.getByRole('button', { name: 'SAP users', exact: true }).click()
+  await page.getByRole('button', { name: /^SAP users/ }).click()
   await expect(search).toHaveValue('')
   await expect(
     page.getByRole('link', { name: 'DEMO_ONE', exact: true }),

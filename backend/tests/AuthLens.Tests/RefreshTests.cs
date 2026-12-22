@@ -173,12 +173,12 @@ public sealed class RefreshTests : IAsyncLifetime
     public async Task A_dynamic_source_whose_export_became_empty_keeps_its_data_on_refresh()
     {
         var file = Path.Combine(_root, "roles.csv");
-        File.Copy(Path.Combine(Fixtures, "imports", "report_roles_before.txt"), file);
+        File.WriteAllText(file, Csv.Roles(40));
         await Select("roles", file);
         var before = JsonNode.Parse(await _client.GetStringAsync("/api/roles"))!.AsArray().Count;
-        Assert.True(before > 0);
+        Assert.Equal(40, before);
         // The exporter wrote only the header (an interrupted or empty export): the scheduled or manual refresh must not wipe the catalogue.
-        File.WriteAllText(file, File.ReadLines(Path.Combine(Fixtures, "imports", "report_roles_before.txt")).First() + "\n");
+        File.WriteAllText(file, Csv.RolesHeader + "\n");
         var response = await _client.PostAsync("/api/refresh", null);
         var text = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, text);
@@ -191,17 +191,18 @@ public sealed class RefreshTests : IAsyncLifetime
     public async Task Refresh_rereads_dynamic_sources_reports_changes_and_keeps_previous_data_on_failure()
     {
         var file = Path.Combine(_root, "roles.csv");
-        File.Copy(Path.Combine(Fixtures, "imports", "report_roles_before.txt"), file);
+        var baseline = Csv.Roles(40);
+        File.WriteAllText(file, baseline);
         await Select("roles", file);
 
         // Unchanged file: no new revision, the fast path; unconfigured sources are skipped.
         var body = await Refresh();
         Assert.Equal("ok", (string)body["status"]!);
-        Assert.True((int)body["cached_roles"]! > 0);
+        Assert.Equal(40, (int)body["cached_roles"]!);
         var roles = Result(body, "roles");
         Assert.Equal("unchanged", (string)roles["status"]!);
         Assert.True((bool)roles["fast_path"]!);
-        Assert.Equal(400, (int)roles["unchanged"]!);
+        Assert.Equal(120, (int)roles["unchanged"]!);
         Assert.Equal(["unconfigured", "unconfigured"], new[] { "users", "employees" }.Select(s => (string)Result(body, s)["reason"]!));
         Assert.Equal("Source skipped: unconfigured.", (string)Result(body, "users")["message"]!);
         Assert.Equal("unchanged", (string)body["refresh"]!["status"]!);
@@ -210,21 +211,28 @@ public sealed class RefreshTests : IAsyncLifetime
         var history = JsonNode.Parse(await _client.GetStringAsync("/api/data-sources/history"))!["items"]!.AsArray();
         Assert.Equal("refresh", (string)history[0]!["operation"]!);
 
-        // Changed file: the counts v1 reports for the same change (reports.python.json), and the change report.
-        File.Copy(Path.Combine(Fixtures, "imports", "report_roles_after.txt"), file, overwrite: true);
+        // Changed file: modified description + added role + removed role produce deterministic counts and change report.
+        var lines = baseline.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+        lines[1] = lines[1].Replace(";Role 0;", ";Role 0 updated;");
+        lines.RemoveAt(lines.Count - 1);
+        lines.Add("FI;ZC:FI:ROLE_9999;Role 9999;ZS:FI:CHILD_9999_0;Child 0;;ZS:FI:CHILD_9999_0");
+        File.WriteAllText(file, string.Join('\n', lines) + "\n");
         body = await Refresh();
         roles = Result(body, "roles");
-        var v1 = JsonNode.Parse(File.ReadAllText(Path.Combine(Fixtures, "imports", "reports.python.json")))!["roles"]!["pages"]![0]!["source"]!;
-        foreach (var key in new[] { "status", "records", "added", "removed", "modified", "unchanged", "ambiguous_identifiers", "missing_identifiers" })
-            Assert.True(JsonNode.DeepEquals(v1[key], roles[key]), key);
+        Assert.Equal("updated", (string)roles["status"]!);
+        Assert.Equal(120, (int)roles["records"]!);
+        Assert.Equal(1, (int)roles["added"]!);
+        Assert.Equal(1, (int)roles["removed"]!);
+        Assert.Equal(1, (int)roles["modified"]!);
+        Assert.Equal(118, (int)roles["unchanged"]!);
         Assert.Equal("changed", (string)body["refresh"]!["status"]!);
         var details = JsonNode.Parse(await _client.GetStringAsync($"/api/data-sources/reports/{(string)body["refresh"]!["id"]!}"))!;
-        Assert.Equal(11, (int)details["total"]!);
+        Assert.Equal(3, (int)details["total"]!);
         var lifecycle = JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!["data_lifecycle"]!;
         Assert.NotNull(lifecycle["last_successful_refresh"]);
 
         // A suspicious replacement is never activated by a refresh.
-        File.WriteAllText(file, string.Join('\n', File.ReadAllLines(Path.Combine(Fixtures, "imports", "report_roles_after.txt")).Take(30)) + "\n");
+        File.WriteAllText(file, Csv.Roles(5));
         body = await Refresh();
         roles = Result(body, "roles");
         Assert.Equal("failed", (string)roles["status"]!);
@@ -235,7 +243,7 @@ public sealed class RefreshTests : IAsyncLifetime
         var cached = (int)body["cached_roles"]!;
 
         // Invalid and missing files: categorized failures, previous data kept.
-        File.WriteAllText(file, "FUNCTION_KEY;TEXT\nFI;x\n");
+        File.WriteAllText(file, "FUNCTION_KEY;ROLE_TEXT\nFI;x\n");
         roles = Result(await Refresh(), "roles");
         Assert.Equal(("failed", "headers", true), ((string)roles["status"]!, (string)roles["category"]!, (bool)roles["previous_preserved"]!));
         File.Delete(file);
@@ -251,7 +259,7 @@ public sealed class RefreshTests : IAsyncLifetime
     public async Task Static_sources_are_skipped_and_the_scheduler_runs_due_slots_once_and_records_its_outcome()
     {
         var file = Path.Combine(_root, "roles.csv");
-        File.Copy(Path.Combine(Fixtures, "imports", "report_roles_before.txt"), file);
+        File.WriteAllText(file, Csv.Roles(10));
         await Select("roles", file, mode: "static");
         Assert.Equal("static", (string)Result(await Refresh(), "roles")["reason"]!);
 
@@ -330,7 +338,7 @@ public sealed class RefreshTests : IAsyncLifetime
     public async Task A_daily_Europe_Oslo_schedule_reports_three_parseable_runs_across_daylight_saving_runs_once_and_keeps_its_state()
     {
         var file = Path.Combine(_root, "roles.csv");
-        File.Copy(Path.Combine(Fixtures, "imports", "report_roles_before.txt"), file);
+        File.WriteAllText(file, Csv.Roles(10));
         await Select("roles", file);   // Dynamic
         var scheduler = _app.Services.GetServices<IHostedService>().OfType<RefreshScheduler>().Single();
         _clock.Now = new DateTimeOffset(2026, 3, 27, 12, 0, 0, TimeSpan.Zero);   // CEST starts on 29 March 2026 at 01:00 UTC

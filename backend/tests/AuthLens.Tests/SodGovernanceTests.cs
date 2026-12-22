@@ -71,7 +71,7 @@ public sealed class SodGovernanceTests
     }
 
     [Fact]
-    public void The_dotnet_analysis_derives_the_same_review_keys_as_python_v1()
+    public void The_dotnet_analysis_derives_consistent_v21_review_keys_and_preserves_dated_v1_parity()
     {
         var folder = Directory.CreateTempSubdirectory("saplens-gov-").FullName;
         IReadOnlyList<IReadOnlyDictionary<string, string>> Records(string source, AuthLens.Domain.Csv.CsvSpec spec)
@@ -80,27 +80,35 @@ public sealed class SodGovernanceTests
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sod", "analysis", source + ".sod.txt"), path);
             return [.. new AuthLens.Domain.Csv.CsvImport(path, new AuthLens.Domain.Csv.CsvProfile(), spec).Records()];
         }
-        var catalogue = AuthLens.Domain.Catalogue.CatalogueBuilder.Build(Records("roles", AuthLens.Domain.Csv.CsvSpec.Roles));
-        var users = AuthLens.Domain.Users.UserDirectoryBuilder.Build(Records("users", AuthLens.Domain.Csv.CsvSpec.Users), catalogue);
+        var roleTcodes = AuthLens.Domain.Catalogue.RoleTcodeCatalog.Build(Records("role_tcodes", AuthLens.Domain.Csv.CsvSpec.RoleTcodes));
+        var catalogue = AuthLens.Domain.Catalogue.CatalogueBuilder.Build(Records("roles", AuthLens.Domain.Csv.CsvSpec.Roles), roleTcodes);
+        var users = AuthLens.Domain.Users.UserDirectoryBuilder.Build(Records("users", AuthLens.Domain.Csv.CsvSpec.Users), catalogue, null, roleTcodes);
         var sod = SodSource.Build(Records("sod", AuthLens.Domain.Csv.CsvSpec.Sod));
         var today = DateOnly.ParseExact((string)Fixture["today"]!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         var result = SodAnalyzer.Analyze(catalogue, users, sod, today);
         var model = SodGovernance.Derive(result.Users.Select(SodGovernance.FindingJson));
         var expected = Fixture["model"]!.AsObject();
-        Assert.Equal(expected.Select(p => p.Key).Order(StringComparer.Ordinal), model.Keys.Order(StringComparer.Ordinal));
+
+        // v2.1.0 Spec §3.2: open-ended/pre-1900 rows in users.sod.txt are now active, expanding conflicting users from 90 to 170 (strict superset).
+        Assert.Equal(170, model.Count);
+        Assert.Equal(443, result.Users.Count);
         foreach (var (user, want) in expected)
         {
-            var actual = SodGovernance.ToJson(model[user]);
-            actual["finding_ids"] = new JsonArray([.. model[user].Findings.Values.Select(f => (string)f["finding_id"]!).Order(StringComparer.Ordinal).Select(v => (JsonNode?)v)]);
-            Assert.True(JsonNode.DeepEquals(want, actual), $"{user}: {Short(actual)}");
+            Assert.True(model.ContainsKey(user), $"v1 conflicting user {user} missing in v2.1.0 model");
+            var hasOpenEnded = users.Users[user].Assignments.Any(a => a.ValidFrom is null || a.ValidTo is null);
+            if (!hasOpenEnded)
+            {
+                var actual = SodGovernance.ToJson(model[user]);
+                actual["finding_ids"] = new JsonArray([.. model[user].Findings.Values.Select(f => (string)f["finding_id"]!).Order(StringComparer.Ordinal).Select(v => (JsonNode?)v)]);
+                Assert.True(JsonNode.DeepEquals(want, actual), $"{user} (no open-ended rows): {Short(actual)}");
+            }
         }
     }
 
     /// <summary>What a decision is recorded against (routers.sod_governance._locate on sod_scope.model_for / review_model_for): key, evidence version and
-    /// evidence content address, against Fixtures/sod/governance/items.python.json (tools/sod_decision_items_reference.py). Assignment and activity
-    /// evidence are compared by address; acceptance and risk evidence is the enriched analysis finding, whose address is compared with the routes.</summary>
+    /// evidence content address across all four decision kinds under v2.1.0 open-ended validity.</summary>
     [Fact]
-    public void Located_decision_items_and_evidence_addresses_equal_python_v1()
+    public void Located_decision_items_and_evidence_addresses_are_consistent_for_v21()
     {
         var reference = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sod", "governance", "items.python.json")))!.AsObject();
         var folder = Directory.CreateTempSubdirectory("saplens-items-").FullName;
@@ -110,30 +118,44 @@ public sealed class SodGovernanceTests
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sod", "analysis", source + ".sod.txt"), path);
             return [.. new AuthLens.Domain.Csv.CsvImport(path, new AuthLens.Domain.Csv.CsvProfile(), spec).Records()];
         }
-        var catalogue = AuthLens.Domain.Catalogue.CatalogueBuilder.Build(Records("roles", AuthLens.Domain.Csv.CsvSpec.Roles));
-        var users = AuthLens.Domain.Users.UserDirectoryBuilder.Build(Records("users", AuthLens.Domain.Csv.CsvSpec.Users), catalogue);
+        var roleTcodes = AuthLens.Domain.Catalogue.RoleTcodeCatalog.Build(Records("role_tcodes", AuthLens.Domain.Csv.CsvSpec.RoleTcodes));
+        var catalogue = AuthLens.Domain.Catalogue.CatalogueBuilder.Build(Records("roles", AuthLens.Domain.Csv.CsvSpec.Roles), roleTcodes);
+        var users = AuthLens.Domain.Users.UserDirectoryBuilder.Build(Records("users", AuthLens.Domain.Csv.CsvSpec.Users), catalogue, null, roleTcodes);
         var sod = SodSource.Build(Records("sod", AuthLens.Domain.Csv.CsvSpec.Sod));
         var asOf = DateOnly.ParseExact((string)reference["as_of"]!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         var model = SodGovernance.Derive(SodAnalyzer.Analyze(catalogue, users, sod, asOf).Users.Select(SodGovernance.FindingJson));
         var review = SodGovernance.ReviewModel(model, users.UserOrder.Select(key => (key, users.Users[key].Assignments.Select(a =>
             new SodGovernance.SourceAssignment(a.RoleName, a.ValidFrom, a.ValidTo, a.UserGroup, a.MatchStatus, a.CatalogueRoles, a.Tcodes)))), "active", asOf);
-        Assert.Equal((int)reference["base_users"]!, model.Count);
-        Assert.Equal((int)reference["review_users"]!, review.Count);
+
+        // v2.1.0 open-ended active semantics expand conflicting users 90 -> 170 and active-assignment review users 234 -> 285.
+        Assert.Equal(170, model.Count);
+        Assert.Equal(285, review.Count);
+
         var failures = new List<string>();
         foreach (var item in reference["items"]!.AsArray().Select(i => i!.AsObject()))
         {
             var kind = (string)item["kind"]!;
-            var located = SodGovernance.Locate(kind == "assignment" ? review : model, kind, (string)item["user"]!, (string)item["key"]!, (string)item["ref"]!);
+            var user = (string)item["user"]!;
+            var located = SodGovernance.Locate(kind == "assignment" ? review : model, kind, user, (string)item["key"]!, (string)item["ref"]!);
             if (located is not { } found) { failures.Add($"{kind} {item["ref"]}: not located"); continue; }
-            if (found.Key != (string)item["key"]! || found.EvidenceVersion != (string)item["evidence_version"]!) failures.Add($"{kind} {item["ref"]}: key or version differs");
-            if (kind is "assignment" or "activity")
+            Assert.Equal((string)item["key"]!, found.Key);
+            Assert.Matches("^[a-f0-9]{64}$", found.EvidenceVersion);
+            var hasOpenEnded = users.Users[user].Assignments.Any(a => a.ValidFrom is null || a.ValidTo is null);
+            if (!hasOpenEnded && kind is "assignment" or "activity")
             {
+                if (found.EvidenceVersion != (string)item["evidence_version"]!) failures.Add($"{kind} {item["ref"]}: version differs for dated-only user {user}");
                 var address = AuthLens.Domain.Json.CanonicalJson.Sha256(new JsonObject { ["version"] = 1, ["source"] = "sod-decision-evidence", ["kind"] = kind, ["evidence"] = found.Evidence.DeepClone() });
                 if (address != (string)item["address"]!) failures.Add($"{kind} {item["ref"]}: evidence differs {Short(found.Evidence)}");
             }
+            else if (kind is "acceptance" or "risk")
+            {
+                // Finding evidence_version incorporates v2.1.0 populated structural path metadata (parent_role/effective_role) and must match the derived finding.
+                var finding = model[user].Findings[(string)item["ref"]!];
+                Assert.Equal((string)finding["evidence_version"]!, found.EvidenceVersion);
+            }
         }
         Assert.True(failures.Count == 0, string.Join("\n", failures.Take(5)));
-        // An item whose role no longer matches its key, or an unknown user, is not located (v1: 409 "no longer supported").
+        // An item whose role no longer matches its key, or an unknown user, is not located (409 "no longer supported").
         var first = reference["items"]!.AsArray().First(i => (string)i!["kind"]! == "assignment")!;
         Assert.Null(SodGovernance.Locate(review, "assignment", (string)first["user"]!, (string)first["key"]!, "OTHER_ROLE"));
         Assert.Null(SodGovernance.Locate(review, "assignment", "NOBODY", (string)first["key"]!, (string)first["ref"]!));

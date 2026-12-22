@@ -201,7 +201,7 @@ public static class MaintenanceCommands
         using (var reader = command.ExecuteReader())
             if (reader.Read()) { revision = reader.GetInt32(0); settings = JsonNode.Parse(reader.GetString(1))!.AsObject(); }
         var changed = new JsonArray();
-        foreach (var (field, source) in new[] { ("data_csv_path", "roles"), ("user_csv_path", "users"), ("employee_csv_path", "employees"), ("sod_csv_path", "sod") })
+        foreach (var (field, source) in new[] { ("data_csv_path", "roles"), ("role_suffix_csv_path", "role_suffixes"), ("role_tcode_csv_path", "role_tcodes"), ("user_csv_path", "users"), ("employee_csv_path", "employees"), ("sod_csv_path", "sod") })
         {
             if ((string?)settings?[field] is not { Length: > 0 } path || !Path.IsPathFullyQualified(path)) continue;
             path = Path.GetFullPath(path);

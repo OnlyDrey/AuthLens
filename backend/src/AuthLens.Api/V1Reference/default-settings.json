@@ -58,6 +58,24 @@
   "timezone": "local"
  },
  "revision": 0,
+ "role_suffix_csv_path": "",
+ "role_suffix_import": {
+  "delimiter": "auto",
+  "encoding": "auto",
+  "id": "default",
+  "mapping": {},
+  "name": "Standard SAP role suffix CSV",
+  "version": 1
+ },
+ "role_tcode_csv_path": "",
+ "role_tcode_import": {
+  "delimiter": "auto",
+  "encoding": "auto",
+  "id": "default",
+  "mapping": {},
+  "name": "Standard SAP role TCode CSV",
+  "version": 1
+ },
  "schema_version": 3,
  "sod_csv_path": "",
  "sod_import": {
@@ -70,6 +88,8 @@
  },
  "source_modes": {
   "employees": "static",
+  "role_suffixes": "dynamic",
+  "role_tcodes": "dynamic",
   "roles": "dynamic",
   "sod": "static",
   "users": "dynamic"

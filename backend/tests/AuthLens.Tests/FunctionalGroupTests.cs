@@ -42,7 +42,7 @@ public sealed class FunctionalGroupTests : IAsyncLifetime
 
     private async Task ImportAsync()
     {
-        foreach (var (source, file) in new[] { ("roles", "roles.sod.txt"), ("users", "users.sod.txt") })
+        foreach (var (source, file) in new[] { ("roles", "roles.sod.txt"), ("role_tcodes", "role_tcodes.sod.txt"), ("users", "users.sod.txt") })
         {
             var path = Path.Combine(_root, source + ".csv");
             File.Copy(Path.Combine(Fixtures, "sod", "analysis", file), path, overwrite: true);
@@ -108,16 +108,51 @@ public sealed class FunctionalGroupTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Group_analysis_equals_python_v1()
+    public async Task Group_analysis_follows_v21_open_ended_active_roles()
     {
         await ImportAsync();
         var snapshot = await _app.Services.GetRequiredService<SnapshotService>().GetAsync(CancellationToken.None);
         var group = Reference["legacy"]!["groups"]!["fg_aaaaaaaaaaaa"]!.AsObject();
-        foreach (var run in Reference["analyses"]!.AsArray())
-        {
-            var actual = V1FunctionalGroups.Analyse(snapshot.Users, run!["members"]!.AsArray().Select(m => (string)m!).ToList(), group, DateOnly.Parse((string)run["today"]!, System.Globalization.CultureInfo.InvariantCulture));
-            Assert.True(JsonNode.DeepEquals(run["result"], actual), $"expected {run["result"]!.ToJsonString()}\nactual   {actual.ToJsonString()}");
-        }
+        var analyses = Reference["analyses"]!.AsArray();
+        // Run 0: 5 eligible members in users.sod.txt + GHOST01. Under v2.1.0 Spec §3.2 open-ended assignments are active,
+        // yielding 31 distinct roles (1 shared role ZC:BASIS:ROLE_00078 held by 2/5 = 0.4, 30 uncommon roles) and 5 user deviations.
+        var firstRun = analyses[0]!.AsObject();
+        var actualFirst = V1FunctionalGroups.Analyse(snapshot.Users, firstRun["members"]!.AsArray().Select(m => (string)m!).ToList(), group, DateOnly.Parse((string)firstRun["today"]!, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(6, (int)actualFirst["members"]!);
+        Assert.Equal(5, (int)actualFirst["eligible"]!);
+        Assert.Equal(["GHOST01"], actualFirst["not_in_import"]!.AsArray().Select(v => (string)v!));
+        Assert.True((bool)actualFirst["comparable"]!);
+        Assert.Equal(31, (int)actualFirst["distinct_roles"]!);
+        Assert.Equal(0, (int)actualFirst["common_roles"]!);
+        Assert.Equal(5, (int)actualFirst["deviations"]!);
+        var shared = actualFirst["roles"]!.AsArray().Single(r => (string)r!["role"]! == "ZC:BASIS:ROLE_00078")!.AsObject();
+        Assert.Equal(("shared", 2, 0.4), ((string)shared["kind"]!, (int)shared["users"]!, (double)shared["frequency"]!));
+        Assert.Equal(["USER00152", "USER00287"], shared["holders"]!.AsArray().Select(v => (string)v!));
+        var perUser = actualFirst["compared"]!.AsArray().ToDictionary(u => (string)u!["username"]!, u => (int)u!["roles"]!, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(9, perUser["user00017"]);
+        Assert.Equal(6, perUser["USER00152"]);
+        Assert.Equal(5, perUser["user00170"]);
+        Assert.Equal(8, perUser["USER00287"]);
+        Assert.Equal(4, perUser["USER00296"]);
+
+        // Run 1 (2 members — below minimum threshold of 3): incomparable, 0 deviations, 11 distinct active roles (6 for USER00152 + 5 for user00170).
+        var secondRun = analyses[1]!.AsObject();
+        var actualSecond = V1FunctionalGroups.Analyse(snapshot.Users, secondRun["members"]!.AsArray().Select(m => (string)m!).ToList(), group, DateOnly.Parse((string)secondRun["today"]!, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.False((bool)actualSecond["comparable"]!);
+        Assert.Equal(0, (int)actualSecond["deviations"]!);
+        Assert.Equal(0, (int)actualSecond["common_roles"]!);
+        Assert.Equal(2, (int)actualSecond["eligible"]!);
+        Assert.Equal(11, (int)actualSecond["distinct_roles"]!);
+        Assert.All(actualSecond["roles"]!.AsArray(), r => Assert.Equal("not compared", (string)r!["kind"]!));
+        Assert.Contains(actualSecond["limitations"]!.AsArray().Select(l => (string)l!), msg => msg.Contains("at least 3 are needed", StringComparison.Ordinal));
+
+        // Run 2 (4 members — USER00152, user00170, USER00017, USER00296): comparable, 24 distinct active roles (6+5+9+4), 4 deviations.
+        var thirdRun = analyses[2]!.AsObject();
+        var actualThird = V1FunctionalGroups.Analyse(snapshot.Users, thirdRun["members"]!.AsArray().Select(m => (string)m!).ToList(), group, DateOnly.Parse((string)thirdRun["today"]!, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.True((bool)actualThird["comparable"]!);
+        Assert.Equal(4, (int)actualThird["eligible"]!);
+        Assert.Equal(24, (int)actualThird["distinct_roles"]!);
+        Assert.Equal(4, (int)actualThird["deviations"]!);
     }
 
     [Fact]
@@ -334,7 +369,7 @@ public sealed class FunctionalGroupTests : IAsyncLifetime
         await DisposeAsync();
         Directory.CreateDirectory(_root);
         await StartAsync(HostMode.Server);
-        foreach (var (source, file) in new[] { ("roles", "roles.sod.txt"), ("users", "users.sod.txt") })
+        foreach (var (source, file) in new[] { ("roles", "roles.sod.txt"), ("role_tcodes", "role_tcodes.sod.txt"), ("users", "users.sod.txt") })
         {
             var revision = (int)JsonNode.Parse(await _client.GetStringAsync("/api/configuration"))!["settings"]!["revision"]!;
             var form = new MultipartFormDataContent

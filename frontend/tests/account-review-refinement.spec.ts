@@ -358,7 +358,7 @@ test('directory records persist after the source CSV is removed and the page rel
   expect(await (await request.get('/api/employees', {headers})).json()).toEqual(records)
   expect((await current(request)).employee_snapshot_id).toBe(snapshot)
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Data Sources', exact: true }).click()
+  await selectSettingsSection(page, 'Data Sources')
   await page
     .getByRole('tab', { name: 'Employee Directory', exact: true })
     .click()
@@ -366,9 +366,7 @@ test('directory records persist after the source CSV is removed and the page rel
     page.getByRole('region', { name: 'Employee Directory source management', exact: true }),
   ).toContainText('Durable snapshot available')
   expect((await (await request.get('/api/employees/status', { headers })).json()).report.records).toBe(before)
-  await page
-    .getByRole('tab', { name: 'Health & Diagnostics', exact: true })
-    .click()
+  await selectSettingsSection(page, 'Health & Diagnostics')
   const directorySource = page.getByRole('region', { name: 'Employee Directory CSV', exact: true })
   await directorySource.getByText('Technical details', { exact: true }).click()
   await directorySource.getByRole('button', { name: 'Locations and diagnostics', exact: true }).click()
@@ -411,8 +409,7 @@ for (const theme of ['light', 'dark'])
       }
       await expect(
         page.getByRole('button', {
-          name: 'Matched identities',
-          exact: true,
+          name: /^Matched identities:/,
         }),
       ).toBeVisible()
       await shot('dashboard')
@@ -452,7 +449,7 @@ for (const theme of ['light', 'dark'])
       if (width < 1024) {
         const filters = page.getByRole('dialog', { name: 'Filters', exact: true })
         await expect(filters.getByRole('dialog', { name: 'Assignment date controls', exact: true })).toBeVisible()
-        await dateControls.getByRole('button', { name: 'Clear date filters', exact: true }).focus()
+        await dateControls.getByLabel('Valid to', { exact: true }).focus()
         await page.keyboard.press('Tab')
         expect(await filters.evaluate(element => element.contains(document.activeElement))).toBe(true)
       }
@@ -498,7 +495,7 @@ test('unlicensed group policy can be edited, cleared and reloaded without suppre
 }) => {
   await page.goto('/#session=browser-test-session')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Features', exact: true }).click()
+  await selectSettingsSection(page, 'Features')
   await page
     .getByLabel('Unlicensed SAP user groups', { exact: false })
     .fill('EXEMPT, TECH REVIEW')
@@ -521,7 +518,7 @@ test('unlicensed group policy can be edited, cleared and reloaded without suppre
     page.getByRole('region', { name: 'Account review results', exact: true }),
   ).toContainText('DEMO_OPEN')
   await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'Features', exact: true }).click()
+  await selectSettingsSection(page, 'Features')
   await expect(
     page.getByLabel('Unlicensed SAP user groups', { exact: false }),
   ).toHaveValue('EXEMPT, TECH REVIEW')

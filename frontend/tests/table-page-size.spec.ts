@@ -4,11 +4,12 @@ import { goTo, parseDelimited, seedSources, type SeededSources } from './support
 
 /** TBL-03 standard results per page: geometry-free interaction checks on the User Directory and Account Review, backed by the server. */
 const NL = String.fromCharCode(10)
-const roles = ['FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE', 'MM,ZC:MM:A,Alpha,ZS:A,T01', ''].join(NL)
+const roles = ['FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE', 'MM,ZC:MM:A,Alpha,ZS:A,Single A,,ZS:A', ''].join(NL)
+const role_tcodes = ['EFFECTIVE_ROLE,TCODE,TTEXT', 'ZS:A,T01,T01 text', ''].join(NL)
 const users = ['USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO',
   ...Array.from({ length: 30 }, (_, index) => `PS${String(index + 1).padStart(2, '0')},ZC:MM:A,G1,20200101,99991231`), ''].join(NL)
 let seeded: SeededSources
-test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, users }) })
+test.beforeEach(async ({ request }) => { seeded = await seedSources(request, { roles, role_tcodes, users }) })
 test.afterEach(async () => { await seeded.cleanup() })
 
 const directory = (page: Page) => page.getByRole('region', { name: 'User directory table', exact: true })

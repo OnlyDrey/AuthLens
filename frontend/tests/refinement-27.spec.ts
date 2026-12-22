@@ -7,10 +7,11 @@ let directory:string,userPath:string
 const config=async(request:APIRequestContext)=>(await(await request.get('/api/configuration',{headers})).json()).settings
 const settings=async(page:Page,tab:string)=>{await page.getByRole('button',{name:'Open settings',exact:true}).click();await selectSettingsSection(page,tab)}
 test.beforeEach(async({request})=>{
- await request.post('/api/configuration/reset',{headers});directory=mkdtempSync(path.join(tmpdir(),'authlens-refine-'));userPath=path.join(directory,'users.csv');const rolePath=path.join(directory,'roles.csv')
- writeFileSync(rolePath,'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:SYN:A,Synthetic Alpha,ZS:SYN:ONE,MIGO\nMM,ZC:SYN:B,Synthetic Beta,ZS:SYN:ONE,MIGO\nMM,ZC:SYN:B,Synthetic Beta,ZS:SYN:TWO,ME23N\nBC,ZC:SYN:'+ 'LONG_'.repeat(25)+',Synthetic Long,ZS:SYN:THREE,VA03\n')
+ await request.post('/api/configuration/reset',{headers});directory=mkdtempSync(path.join(tmpdir(),'authlens-refine-'));userPath=path.join(directory,'users.csv');const rolePath=path.join(directory,'roles.csv'),tcodePath=path.join(directory,'role-tcodes.csv')
+ writeFileSync(rolePath,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:SYN:A,Synthetic Alpha,ZS:SYN:ONE,Single One,,ZS:SYN:ONE\nMM,ZC:SYN:B,Synthetic Beta,ZS:SYN:ONE,Single One,,ZS:SYN:ONE\nMM,ZC:SYN:B,Synthetic Beta,ZS:SYN:TWO,Single Two,,ZS:SYN:TWO\nBC,ZC:SYN:'+ 'LONG_'.repeat(25)+',Synthetic Long,ZS:SYN:THREE,Single Three,,ZS:SYN:THREE\n')
+ writeFileSync(tcodePath,'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:SYN:ONE,MIGO,Goods movement\nZS:SYN:TWO,ME23N,Display PO\nZS:SYN:THREE,VA03,Display sales\n')
  writeFileSync(userPath,'USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,USER_LOCKED,ROLE_VALID_FROM,ROLE_VALID_TO\nSYN_REVIEW,ZC:SYN:A,SYN,Demo,Synthetic,demo@example.test,20000101,99991231,0,20000101,99991231\n')
- const value=await config(request);value.data_csv_path=rolePath;value.user_csv_path=userPath;expect((await postConfiguration(request, value)).ok()).toBeTruthy()
+ const value=await config(request);value.data_csv_path=rolePath;value.role_tcode_csv_path=tcodePath;value.user_csv_path=userPath;expect((await postConfiguration(request, value)).ok()).toBeTruthy()
 })
 test.afterEach(async({request})=>{await request.post('/api/configuration/reset',{headers});rmSync(directory,{recursive:true,force:true})})
 test('catalogue search visual order matches keyboard order and cards contain long identifiers',{ tag: '@a11y' }, async({page})=>{
@@ -29,9 +30,10 @@ test('catalogue search visual order matches keyboard order and cards contain lon
  await tc.fill('MIGO');await expect(page.locator('article.role-card')).toHaveCount(2)
 })
 test('role comparison keeps one aligned non-wrapping row for 5, 3 and 2 roles and removes roles in place', async({page,request})=>{
- const rolePath=path.join(directory,'many.csv'),count=5                       // five roles is the product's comparison limit
- writeFileSync(rolePath,'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\n'+Array.from({length:count},(_,index)=>{const id=String(index+1).padStart(2,'0');return `MM,ZC:MANY:${id},Many ${id},ZS:MANY:SHARED,MIGO\nMM,ZC:MANY:${id},Many ${id},ZS:MANY:OWN${id},ME${id}N`}).join('\n')+'\n')
- const value=await config(request);value.data_csv_path=rolePath;expect((await postConfiguration(request, value)).ok()).toBeTruthy()
+ const rolePath=path.join(directory,'many.csv'),tcodePath=path.join(directory,'many-tcodes.csv'),count=5                       // five roles is the product's comparison limit
+ writeFileSync(rolePath,'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\n'+Array.from({length:count},(_,index)=>{const id=String(index+1).padStart(2,'0');return `MM,ZC:MANY:${id},Many ${id},ZS:MANY:SHARED,Shared,,ZS:MANY:SHARED\nMM,ZC:MANY:${id},Many ${id},ZS:MANY:OWN${id},Own ${id},,ZS:MANY:OWN${id}`}).join('\n')+'\n')
+ writeFileSync(tcodePath,'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:MANY:SHARED,MIGO,Goods movement\n'+Array.from({length:count},(_,index)=>{const id=String(index+1).padStart(2,'0');return `ZS:MANY:OWN${id},ME${id}N,TCode ${id}`}).join('\n')+'\n')
+ const value=await config(request);value.data_csv_path=rolePath;value.role_tcode_csv_path=tcodePath;expect((await postConfiguration(request, value)).ok()).toBeTruthy()
  await page.goto('/#session=browser-test-session');await goTo(page,'Role Lookup')
  for(let index=1;index<=count;index++)await page.getByRole('article',{name:`Many ${String(index).padStart(2,'0')}`,exact:true}).getByRole('button',{name:'Add to comparison',exact:true}).click()
  await page.getByRole('button',{name:'Compare now',exact:true}).click()
@@ -92,7 +94,7 @@ for(const theme of ['light','dark'])for(const width of [375,800,1280,1600])test(
  const value=await config(request);value.theme=theme;await postConfiguration(request, value);await page.setViewportSize({width,height:1000});await page.goto('/#session=browser-test-session')
  const capture=async(name:string)=>{expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();await page.screenshot({path:info.outputPath(name+'.png'),fullPage:true})}
  const distribution=(await page.getByRole('region',{name:'Role Distribution',exact:true}).boundingBox())!,sources=(await page.getByRole('region',{name:'Data Sources & Configuration',exact:true}).boundingBox())!;expect(sources.y).toBeGreaterThan(distribution.y)
- await capture('dashboard');await goTo(page,'Role Lookup');await capture('role-cards');await page.getByRole('button',{name:'View details for Synthetic Long',exact:true}).click();await capture('role-details');await page.getByRole('button',{name:'Close role details',exact:true}).click();await settings(page,'Appearance & Branding');await capture('appearance');await page.getByLabel('Logo file location',{exact:true}).scrollIntoViewIfNeeded();await capture('logo-controls');await selectSettingsSection(page,'SAP Modules');await page.getByRole('button',{name:/Edit MM —/}).click();await capture('module-dialog');await page.keyboard.press('Escape');await selectSettingsSection(page,'Component Library');await page.getByRole('tab',{name:'Status & Feedback',exact:true}).click();await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('.animate-spin').first()).toHaveCSS('animation-name','none');await capture('component-library');await selectSettingsSection(page,'Runtime & Scheduling');await capture('runtime-scheduling')
+ await capture('dashboard');await goTo(page,'Role Lookup');await capture('role-cards');await page.getByRole('button',{name:'View details for Synthetic Long',exact:true}).click();await capture('role-details');await page.getByRole('button',{name:'Close role details',exact:true}).click();await settings(page,'Appearance & Branding');await capture('appearance');await page.getByRole('tab',{name:'Branding',exact:true}).click();await page.getByLabel('Logo file location',{exact:true}).scrollIntoViewIfNeeded();await capture('logo-controls');await selectSettingsSection(page,'SAP Modules');await page.getByRole('button',{name:/Edit MM —/}).click();await capture('module-dialog');await page.keyboard.press('Escape');await selectSettingsSection(page,'Component Library');await page.getByRole('tab',{name:'Status & Feedback',exact:true}).click();await page.emulateMedia({reducedMotion:'reduce'});await expect(page.locator('.animate-spin').first()).toHaveCSS('animation-name','none');await capture('component-library');await selectSettingsSection(page,'Runtime & Scheduling');await capture('runtime-scheduling')
 })
 
 test('profile match placement and manual review wording preserve separate account evidence',async({page})=>{
@@ -112,5 +114,5 @@ test('release fields align and Data Health reuses canonical source state',async(
   expect(Math.max(...visible.map(box=>box!.y))-Math.min(...visible.map(box=>box!.y))).toBeLessThanOrEqual(1)
   for(const box of visible)expect(box!.height).toBe(42)
  }
- await settings(page,'Data Sources');await page.getByText('Data Health & Coverage',{exact:true}).click();await expect(page.locator('.health-source-grid .source-compact')).toHaveCount(4);await expect(page.locator('.health-source-grid').getByText('Loaded',{exact:true})).toHaveCount(2)
+ await settings(page,'Data Sources');await page.getByText('Data Health & Coverage',{exact:true}).click();await expect(page.locator('.health-source-grid .source-compact')).toHaveCount(6);await expect(page.locator('.health-source-grid').getByText('Loaded',{exact:true})).toHaveCount(3)
 })

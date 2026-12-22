@@ -141,6 +141,8 @@ public static partial class V1DataSources
                 var profile = body["profile"] is JsonObject supplied ? source switch
                 {
                     "roles" => Profile(supplied, AuthLens.Domain.Csv.CsvSpec.Roles.Fields),
+                    "role_suffixes" => Profile(supplied, AuthLens.Domain.Csv.CsvSpec.RoleSuffixes.Fields),
+                    "role_tcodes" => Profile(supplied, AuthLens.Domain.Csv.CsvSpec.RoleTcodes.Fields),
                     "users" => Profile(supplied, AuthLens.Domain.Csv.CsvSpec.Users.Fields),
                     "sod" => Profile(supplied, AuthLens.Domain.Csv.CsvSpec.Sod.Fields),
                     _ => null,
@@ -148,7 +150,7 @@ public static partial class V1DataSources
                 if (profile is null) throw new DomainValidationException("The source import profile is invalid.");
                 var directory = Path.Combine(host.DataDirectory, "uploads"); Directory.CreateDirectory(directory);
                 temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".csv");
-                File.Copy(path, temporary, false);
+                CopyStableSource(path, temporary);
                 string hash;
                 using (var input = File.OpenRead(temporary)) hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(input, ct));
                 var (records, report) = Sources.Read(source, temporary, ct, profile);

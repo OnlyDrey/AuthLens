@@ -9,11 +9,15 @@ public sealed record CsvProfile(string Id = "default", int Version = 1, string D
 
 public sealed record CsvSpec(IReadOnlyList<string> Fields, string Required, IReadOnlyList<string> IdentifierFields, IReadOnlySet<string> LenientFields)
 {
-    public static readonly CsvSpec Roles = new(["FUNCTION_KEY", "AGR_NAME", "TEXT", "CHILD_AGR", "CHILD_AGR_TEXT", "PARENT_AGR", "Effective_Role", "TCODE", "TTEXT"],
-        "AGR_NAME", ["AGR_NAME", "CHILD_AGR", "PARENT_AGR", "Effective_Role"], new HashSet<string>());
+    public static readonly CsvSpec Roles = new(["FUNCTION_KEY", "ROLE_BASE", "ROLE_TEXT", "CHILD_BASE", "CHILD_TEXT", "PARENT_ROLE", "EFFECTIVE_ROLE"],
+        "ROLE_BASE", ["ROLE_BASE", "CHILD_BASE", "PARENT_ROLE", "EFFECTIVE_ROLE"], new HashSet<string>());
+    public static readonly CsvSpec RoleSuffixes = new(["ROLE_PREFIX", "FUNCTION_KEY", "ROLE_BASE", "ROLE_SUFFIX", "ROLE_NAME", "PARENT_ROLE", "ROLE_TEXT"],
+        "ROLE_NAME", ["ROLE_BASE", "ROLE_NAME", "PARENT_ROLE"], new HashSet<string>());
+    public static readonly CsvSpec RoleTcodes = new(["EFFECTIVE_ROLE", "TCODE", "TTEXT"],
+        "EFFECTIVE_ROLE", ["EFFECTIVE_ROLE", "TCODE"], new HashSet<string>());
     public static readonly CsvSpec Users = new(["USERNAME", "ROLE_NAME", "USER_GROUP", "FIRST_NAME", "LAST_NAME", "EMAIL", "USER_VALID_FROM", "USER_VALID_TO",
-        "ROLE_VALID_FROM", "ROLE_VALID_TO", "USER_LOCKED", "USER_TYPE"], "USERNAME", ["USERNAME", "ROLE_NAME", "USER_GROUP"], new HashSet<string>());
-    public static readonly string[] SodHeaders = ["RISK", "CRITICITY", "TYPE", "TEXT", "ACTVT1", "ACTVT2", "ACTIVITY_SLOT", "ACTIVITY", "TCODE", "TTEXT"];
+        "ROLE_VALID_FROM", "ROLE_VALID_TO", "USER_LOCKED", "USER_TYPE", "USER_LOCK_RAW", "COL_FLAG"], "USERNAME", ["USERNAME", "ROLE_NAME", "USER_GROUP"], new HashSet<string>());
+    public static readonly string[] SodHeaders = ["RISK", "CRITICITY", "RISK_TYPE", "RISK_TEXT", "ACTVT1", "ACTVT2", "ACTIVITY_SLOT", "ACTIVITY", "TCODE", "TTEXT"];
     public static readonly string[] SodOptional = ["RISK_NAME", "RISK_DESCRIPTION", "RISK_IMPACT", "BUSINESS_PROCESS", "ACTIVITY_NAME", "ACTIVITY_DESCRIPTION",
         "ACTIVITY_TYPE", "ACTIVITY_BUSINESS_PROCESS", "RULESET_ID", "RULESET_VERSION", "SOURCE_SYSTEM", "LANGUAGE", "LAST_CHANGED"];
     public static readonly CsvSpec Sod = new([.. SodHeaders, .. SodOptional], "RISK", ["RISK", "ACTVT1", "ACTVT2", "ACTIVITY", "TCODE"], new HashSet<string>(SodOptional));
@@ -63,7 +67,17 @@ public sealed class CsvImport
         Report = new ImportReport { FileName = Path.GetFileName(path), ImportProfile = profile.Id, ImportVersion = profile.Version };
     }
 
-    public static string NormalizedHeader(string value) => new(value.PyLower().Where(char.IsLetterOrDigit).ToArray());
+    public static string NormalizedHeader(string value) => new(value.Trim().PyLower().Where(char.IsLetterOrDigit).ToArray());
+
+    /// <summary>Trims whitespace and trailing line breaks from header names (older exports had trailing CR/LF in headers).</summary>
+    public static string[] TrimHeaders(string[] rawHeaders) => rawHeaders.Select(h => h.Trim()).ToArray();
+
+    /// <summary>Treats empty strings and the literal NULL in TTEXT as missing.</summary>
+    public static string NormalizeTtext(string? value)
+    {
+        var trimmed = (value ?? "").Trim();
+        return trimmed.Length == 0 || string.Equals(trimmed, "NULL", StringComparison.OrdinalIgnoreCase) ? "" : trimmed;
+    }
 
     /// <summary>Port of inspect_header: reads only the first 64 KiB, never the records. Duplicate or empty headers and an undetected required field are
     /// reported as issues (not errors), so the user can fix the mapping before importing.</summary>
@@ -82,15 +96,15 @@ public sealed class CsvImport
         var delimiter = _profile.Delimiter == "auto" ? PythonSniffer.Sniff(sample, ",;\t|") ?? ',' : _profile.Delimiter[0];
         using var text = new StringReader(sample);
         using var rows = CsvReader.Read(text, delimiter).GetEnumerator();
-        var headers = rows.MoveNext() ? rows.Current : [];
+        var headers = rows.MoveNext() ? TrimHeaders(rows.Current) : [];
         var keys = headers.Select(NormalizedHeader).ToList();
         var issues = new List<string>();
-        if (keys.Distinct().Count() != keys.Count || headers.Any(h => h.Trim().Length == 0))
+        if (keys.Distinct().Count() != keys.Count || headers.Any(h => h.Length == 0))
             issues.Add("Duplicate, ambiguous or empty headers must be corrected before importing.");
         var proposed = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var field in _spec.Fields)
             if (keys.Count(k => k == NormalizedHeader(field)) == 1) proposed[field] = headers[keys.IndexOf(NormalizedHeader(field))];
-        if (!proposed.ContainsKey(_spec.Required) && !(_profile.Columns.TryGetValue(_spec.Required, out var manual) && headers.Contains(manual)))
+        if (!proposed.ContainsKey(_spec.Required) && !(_profile.Columns.TryGetValue(_spec.Required, out var manual) && headers.Contains(manual.Trim())))
             issues.Add($"Required {_spec.Required} was not detected. Choose its column manually.");
         return new HeaderInspection(headers, delimiter.ToString(), Report.Encoding, proposed, issues);
     }
@@ -135,15 +149,15 @@ public sealed class CsvImport
             Report.Delimiter = delimiter.ToString();
             using var combined = new ConcatReader(sample, reader);
             using var rows = CsvReader.Read(combined, delimiter).GetEnumerator();
-            var headers = rows.MoveNext() ? rows.Current : [];
+            var headers = rows.MoveNext() ? TrimHeaders(rows.Current) : [];
             Report.DetectedColumns = [.. headers];
             var keys = headers.Select(NormalizedHeader).ToList();
-            if (keys.Distinct().Count() != keys.Count || headers.Any(h => h.Trim().Length == 0))
+            if (keys.Distinct().Count() != keys.Count || headers.Any(h => h.Length == 0))
                 throw new Roles.DomainValidationException("CSV headers contain duplicate, ambiguous or empty column names.");
             var detected = keys.Zip(headers).ToDictionary(p => p.First, p => p.Second);
-            var mapping = _spec.Fields.ToDictionary(f => f, f => _profile.Columns.TryGetValue(f, out var manual) ? manual : detected.GetValueOrDefault(NormalizedHeader(f)));
+            var mapping = _spec.Fields.ToDictionary(f => f, f => _profile.Columns.TryGetValue(f, out var manual) ? manual.Trim() : detected.GetValueOrDefault(NormalizedHeader(f)));
             foreach (var source in _profile.Columns.Values)
-                if (!headers.Contains(source)) throw new Roles.DomainValidationException("A mapped source column is missing.");
+                if (!headers.Contains(source.Trim())) throw new Roles.DomainValidationException("A mapped source column is missing.");
             if (mapping[_spec.Required] is null) throw new Roles.DomainValidationException($"The required {_spec.Required} field is not mapped.");
             Report.ResolvedMapping = mapping;
             Report.Warnings = _spec.Fields.Where(f => mapping[f] is null).Select(f => $"Optional field {f} is not mapped.").ToList();

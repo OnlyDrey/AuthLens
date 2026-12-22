@@ -33,7 +33,7 @@ export function App() {
   const [settingsOpen] = useHistoryValue('settings')
   const [kpiNavigation] = useHistoryValue('kpiNavigation')
   const [catalogueArea] = useHistoryValue('catalogueArea')
-  const { view, change } = useViewHistory()
+  const { view, navigationKind, change } = useViewHistory()
   const activeDest = destinationKey(view)
   const configuration = useQuery({ queryKey: ['configuration'], queryFn: fetchConfiguration })
   // Unknown (still loading or unreadable) keeps the entry; only an explicit saved "off" hides it.
@@ -45,17 +45,19 @@ export function App() {
   const showReportsNav = reportPages.length > 0 || reportAvailability.isError || reportAvailability.incompatible || page === 'reports'
   const [visited, setVisited] = useState(() => new Set([page]))
   const scrollPositions = useRef<Record<string, number>>({})
-  // RC-BUG-22: every destination page/tab transition resets transient page filters (history-stored filters are cleared in useViewHistory.change
-  // unless explicitly supplied by a drilldown/link; kept-alive pages remount on destination change so local search/filter state resets cleanly).
-  // Saved Filters definitions, column visibility, page size, theme, sodContext, same-page panels/sorting/paging and Back/Forward stay intact.
+  // RC-BUG-22: every forward destination page/tab transition resets transient page filters (history-stored filters are cleared in useViewHistory.change
+  // unless explicitly supplied by a drilldown/link; kept-alive pages remount on forward destination change so local search/filter state resets cleanly).
+  // Saved Filters definitions, column visibility, page size, theme, sodContext, same-page panels/sorting/paging and browser Back/Forward stay intact.
   const [visits, setVisits] = useState<Record<string, number>>({})
   const previousDest = useRef(activeDest)
   useLayoutEffect(() => {
     if (previousDest.current !== activeDest) {
       previousDest.current = activeDest
-      setVisits(previous => ({ ...previous, [activeDest]: (previous[activeDest] || 0) + 1 }))
+      if (navigationKind !== 'pop') {
+        setVisits(previous => ({ ...previous, [activeDest]: (previous[activeDest] || 0) + 1 }))
+      }
     }
-  }, [activeDest])
+  }, [activeDest, navigationKind])
   const freshPage = (next: string, force = false): Record<string, unknown> => {
     if (!force && page === next && !settingsOpen) return {}
     setVisits(previous => ({ ...previous, [next]: (previous[next] || 0) + 1 }))

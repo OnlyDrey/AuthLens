@@ -89,7 +89,7 @@ for(const width of [360,375,390,768,800,1024,1280,1440,1600])test(`responsive ro
       await expect(page.getByRole('heading',{name:heading,exact:true}).first()).toBeVisible()
       await expect(page.getByRole('status').filter({hasText:/^Loading local records/})).toHaveCount(0)
       if(route==='dashboard'){
-        await expect(page.getByRole('region',{name:'Review Progress',exact:true})).toBeVisible()
+        await expect(page.getByRole('region',{name:'Account Review',exact:true})).toBeVisible()
         await expect(page.locator('.dashboard-status[data-state="loading"],.dashboard-status[data-state="initial-load"]')).toHaveCount(0)
       }
       if(route.startsWith('sod/'))await expect(page.getByRole('navigation',{name:'SoD views',exact:true}).locator(`a[href="#/${route}"]`)).toHaveAttribute('aria-current','page')
@@ -106,7 +106,8 @@ for(const width of [360,375,390,768,800,1024,1280,1440,1600])test(`responsive ro
     }
     await page.getByRole('button',{name:'Open settings',exact:true}).click()
     await selectSettingsSection(page,'Health & Diagnostics')
-    await expect(page.getByRole('heading',{name:'Health & Diagnostics',exact:true})).toBeVisible()
+    await expect(page.getByRole('heading',{name:'System & Maintenance',exact:true})).toBeVisible()
+    await expect(page.getByRole('tab',{name:'Health & Diagnostics',exact:true})).toHaveAttribute('aria-selected','true')
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`Settings ${theme}`).toBe(true)
     mkdirSync(screenshots,{recursive:true});await page.screenshot({path:path.join(screenshots,`settings-${width}-${theme}.png`)})
     await page.getByRole('button',{name:'Back to AuthLens',exact:true}).click()

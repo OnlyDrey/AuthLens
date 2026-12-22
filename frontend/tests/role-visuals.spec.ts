@@ -3,7 +3,7 @@ import { test, expect, type Locator } from '@playwright/test'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { headers, recordClipboard, copiedText, postConfiguration } from './support'
+import { headers, recordClipboard, copiedText, postConfiguration, selectSettingsSection } from './support'
 // Capture brief feedback in the browser at the moment it appears. A slow
 // automation round-trip must not miss a correctly expiring confirmation.
 const observeCopy = async (button: Locator) => {
@@ -59,10 +59,15 @@ for (const theme of ['dark', 'light'] as const) {
   }, testInfo) => {
     const directory = mkdtempSync(path.join(tmpdir(), 'authlens-identifiers-'))
     const file = path.join(directory, 'role-catalogue.csv')
+    const tcodeFile = path.join(directory, 'role-tcodes.csv')
     const identifier = 'DEMO_' + 'LONG_IDENTIFIER_'.repeat(24)
     writeFileSync(
       file,
-      `AGR_NAME;TEXT;CHILD_AGR;CHILD_AGR_TEXT;TCODE\n${identifier};Synthetic long role;DEMO_CHILD;Synthetic child;DEMO_TRANSACTION\n`
+      `FUNCTION_KEY;ROLE_BASE;ROLE_TEXT;CHILD_BASE;CHILD_TEXT;PARENT_ROLE;EFFECTIVE_ROLE\nMM;${identifier};Synthetic long role;DEMO_CHILD;Synthetic child;;DEMO_CHILD\n`
+    )
+    writeFileSync(
+      tcodeFile,
+      `EFFECTIVE_ROLE;TCODE;TTEXT\nDEMO_CHILD;DEMO_TRANSACTION;Demo transaction\n`
     )
     try {
       // Exercise role visuals independently from the import/settings wizard,
@@ -72,7 +77,7 @@ for (const theme of ['dark', 'light'] as const) {
       ).settings
       expect(
         (
-          await postConfiguration(request, { ...settings, data_csv_path: file, theme })
+          await postConfiguration(request, { ...settings, data_csv_path: file, role_tcode_csv_path: tcodeFile, theme })
         ).ok()
       ).toBeTruthy()
       await recordClipboard(page)
@@ -154,7 +159,7 @@ test('module status separates saved state from unsaved preview and persists only
   request
 }) => {
   await page.goto('/#session=browser-test-session')
-  await page.getByRole('tab', { name: 'SAP Modules', exact: true }).click()
+  await selectSettingsSection(page, 'SAP Modules')
   const row = page.getByRole('button', {
     name: 'Edit FI — Financial Accounting',
     exact: true
@@ -174,7 +179,7 @@ test('module status separates saved state from unsaved preview and persists only
   await page.getByRole('button', { name: 'Cancel module changes', exact: true }).click()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await page.getByRole('button', { name: 'Open settings' }).click()
-  await page.getByRole('tab', { name: 'SAP Modules', exact: true }).click()
+  await selectSettingsSection(page, 'SAP Modules')
   if (!(await editor.isVisible())) await row.click()
   await expect(
     editor.getByLabel('Show FI in module filters', { exact: true })
@@ -188,7 +193,7 @@ test('module status separates saved state from unsaved preview and persists only
     .click()
   await expect(page.getByRole('status').filter({ hasText: 'Settings saved successfully.' })).toBeVisible()
   await page.reload()
-  await page.getByRole('tab', { name: 'SAP Modules', exact: true }).click()
+  await selectSettingsSection(page, 'SAP Modules')
   await expect(row.locator('.status-pill')).toHaveText('Disabled')
 })
 for (const theme of ['light', 'dark'] as const) {
@@ -201,7 +206,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto('/#session=browser-test-session')
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
     await page.getByRole('button', { name: 'Open settings', exact: true }).click()
-    await page.getByRole('tab', { name: 'SAP Modules', exact: true }).click()
+    await selectSettingsSection(page, 'SAP Modules')
     const row = page.getByRole('button', {
       name: 'Edit FI — Financial Accounting',
       exact: true

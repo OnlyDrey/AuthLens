@@ -12,6 +12,14 @@ import {StatusBadge} from '@/components/Shared/Presentation'
 import {HostFilePicker} from './HostFilePicker'
 
 type Authorization='none'|'managed'|'approved_root'|'approved_folder'|'exact'|'required'|'invalid'|'not_applicable'
+const SOURCE_META:Record<CSVSource,{label:string;reference:string}>={
+ roles:{label:'Role Catalogue',reference:'sap_role_catalog.csv'},
+ role_suffixes:{label:'Role Suffixes',reference:'sap_role_suffix.csv'},
+ role_tcodes:{label:'Role Transactions',reference:'sap_role_tcode.csv'},
+ users:{label:'User Access',reference:'sap_user_role.csv'},
+ employees:{label:'Employee Directory',reference:'Active Directory CSV'},
+ sod:{label:'SoD Matrix',reference:'sap_sod_risk_tcode.csv'},
+}
 const AUTHORITY:Record<Authorization,string>={none:'No host file is configured.',managed:'The configured source is a managed upload copy on this host.',approved_root:'The configured file is inside an operator-approved folder.',approved_folder:'The configured file is inside an approved folder.',exact:'The configured file is authorized for this exact source.',required:'The configured file needs administrator authorization on this host (for example after restore or revocation). Its path, mode and last valid dataset are retained.',invalid:'The configured path or the protected source authority was refused. Refresh fails closed; the last valid dataset is retained. Ask the server operator to review the authority folder.',not_applicable:''}
 
 /**
@@ -78,6 +86,6 @@ export function ServerFileSource({source,revision,profile,disabled,onActivate}:{
    <InfoTip label="Service identity and validation">AuthLens reads host files as its service identity, which requires Windows NTFS read access (and share access for network files); your browser sign-in is never used. Validation reads the full file without changing data, and import activates exactly the validated content.</InfoTip>
   </div>
   {message&&<p role="status" className="text-sm">{message}</p>}{error&&<p role="alert" className="text-sm text-[var(--error)]">{error} No data was replaced.</p>}
-  {picking&&<HostFilePicker initialPath={chosen} onCancel={()=>setPicking(false)} onSelect={selected=>{setPicking(false);reset(selected)}}/>}
+  {picking&&<HostFilePicker initialPath={chosen} sourceLabel={SOURCE_META[source].label} referenceFile={SOURCE_META[source].reference} onCancel={()=>setPicking(false)} onSelect={selected=>{setPicking(false);reset(selected)}}/>}
  </section>
 }

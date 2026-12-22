@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { headers, backendFixture, recordClipboard, copiedText, postConfiguration, goTo } from './support'
+import { headers, backendFixture, recordClipboard, copiedText, postConfiguration, goTo, selectSettingsSection } from './support'
 let directory = '', userSource = ''
 /** Main navigation through the shared helper, which opens the navigation drawer below 1024 px (bb3bceb). */
 const navigate = (page: Page, name: string) => goTo(page, name)
@@ -12,7 +12,9 @@ test.beforeEach(async ({ request }) => {
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-data-aware-'))
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
   settings.data_csv_path = path.join(directory, 'catalogue.csv')
-  writeFileSync(settings.data_csv_path, 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,ME23N\n')
+  settings.role_tcode_csv_path = path.join(directory, 'role-tcodes.csv')
+  writeFileSync(settings.data_csv_path, 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nMM,ZC:MM:BUY:EN*,Purchasing,ZS:BUY,Single Buy,,ZS:BUY\n')
+  writeFileSync(settings.role_tcode_csv_path, 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:BUY,ME23N,Display PO\n')
   userSource = backendFixture('user-access.csv')
   settings.user_csv_path = userSource
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
@@ -138,7 +140,7 @@ for (const theme of ['dark','light']) for (const width of [1280,800]) test(`data
   await expect(page.getByRole('region',{name:'Account Status',exact:true})).toBeVisible()
   await shot('user-two-column')
   await page.getByRole('button',{name:'Open settings',exact:true}).click()
-  await page.getByRole('tab',{name:'Health & Diagnostics',exact:true}).click()
+  await selectSettingsSection(page,'Health & Diagnostics')
   await page.getByRole('tab',{name:'Storage & Logs',exact:true}).click()
   await page.getByText('Source locations and storage details',{exact:true}).click()
   await expect(page.getByRole('heading',{name:'Data & storage',exact:true})).toBeVisible()

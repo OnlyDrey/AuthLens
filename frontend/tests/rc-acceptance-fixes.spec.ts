@@ -205,6 +205,7 @@ test('RC-BUG-06 & RC-BUG-07: Data Sources Browse host alignment and Source Healt
     await page.getByRole('button', { name: 'Open settings', exact: true }).click()
 
     // RC-BUG-06: Browse host... aligned with CSV input on exact same row
+    await page.getByRole('tab', { name: 'Data & Integrations', exact: true }).click()
     await page.getByRole('tab', { name: 'Data Sources', exact: true }).click()
     await page.getByText('File on the AuthLens host', { exact: true }).click()
     const browseBtn = page.getByRole('button', { name: /Browse host/ }).first()
@@ -218,12 +219,13 @@ test('RC-BUG-06 & RC-BUG-07: Data Sources Browse host alignment and Source Healt
     const descBox = (await row.locator('xpath=following-sibling::small[1]').boundingBox())!
     expect(descBox.y).toBeGreaterThanOrEqual(inputBox.y + inputBox.height - 1)
 
-    // RC-BUG-07: Source Health 2x2 grid, full-width Employee Directory CSV title, Enabled + Loaded status row below
+    // RC-BUG-07 (updated for 6 v2.1.0 sources): Source Health 3x2 grid on wide desktop, full-width Employee Directory CSV title, Enabled + Loaded status row below
+    await page.getByRole('tab', { name: 'System & Maintenance', exact: true }).click()
     await page.getByRole('tab', { name: 'Health & Diagnostics', exact: true }).click()
     const sourceGrid = page.locator('.diagnostic-source-grid')
     await expect(sourceGrid).toBeVisible()
     const gridCols = await sourceGrid.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length)
-    expect(gridCols).toBe(2)
+    expect(gridCols).toBe(3)
 
     const roleCard = sourceGrid.locator('.source-health-card').filter({ hasText: 'Role Catalogue CSV' })
     await expect(roleCard).toBeVisible()
@@ -273,12 +275,14 @@ test('RC-BUG-08 & RC-BUG-09: Users & Security tabs, readable audit operations, l
     await expect(auditTable).toContainText('Inactivity timeout updated')
     await expect(auditTable).toContainText(/\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}/)
 
-    // Apply settings saves, keeps Settings open on Security Audit, disables Apply, shows single success notice
+    // Apply settings saves, keeps Settings open on Security Audit (read-only tab hides clean actions bar), shows single success notice; Session Management shows Apply disabled
     await page.getByRole('button', { name: 'Apply settings', exact: true }).click()
     await expect(page.getByText('Settings saved successfully.')).toHaveCount(1)
     await expect(page.getByRole('region', { name: 'AuthLens settings', exact: true })).toBeVisible()
     await expect(page.locator('#settings-heading')).toHaveText('Users & Security')
     await expect(subtabs.getByRole('tab', { name: 'Security Audit', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('button', { name: 'Apply settings', exact: true })).toHaveCount(0)
+    await subtabs.getByRole('tab', { name: 'Session Management', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Apply settings', exact: true })).toBeDisabled()
 
     // Explicit Back to AuthLens exits Settings
@@ -291,7 +295,8 @@ test('RC-BUG-08 & RC-BUG-09: Users & Security tabs, readable audit operations, l
 
 test('RC-BUG-10: startup opens Dashboard by default for single-source setup and preserves explicit deep links', async ({ page, request }) => {
   const seeded = await seedSources(request, {
-    roles: 'FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE\nFI,ZC:FI:TEST,Finance Test,ZS:FI:1,FB03\n',
+    roles: 'FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nFI,ZC:FI:TEST,Finance Test,ZS:FI:1,Child 1,ZC:FI:TEST,ZS:FI:1\n',
+    role_tcodes: 'EFFECTIVE_ROLE,TCODE,TTEXT\nZS:FI:1,FB03,Display Document\n',
   })
   try {
     // Only Role Catalogue is loaded; optional sources are empty/disabled -> startup must land on Dashboard, not Settings

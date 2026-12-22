@@ -2,8 +2,11 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 import { goTo, headers, seedSources, type SeededSources } from './support'
 
 /** TBL-02 shared sticky top horizontal scrollbar (TableRegion): geometry and interaction, not screenshots. */
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,TCODE
-MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,MIGO
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:BUY:ENP,Buyer plant,ZS:SH,,,ZS:SH
+`
+const role_tcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:SH,MIGO,
 `
 // 40 strategy keys: the Release Access matrix is wider than any viewport; 80 users make the User Directory taller than the viewport
 const keys = ['S', 'T', 'U', 'V'].flatMap(letter => Array.from({ length: 10 }, (_, digit) => `${letter}${digit}`))
@@ -45,7 +48,7 @@ const scrollBar = (region: Locator, left: number) => region.evaluate((element, l
 const positions = (region: Locator) => region.evaluate(element => ({ region: Math.round(element.scrollLeft), bar: Math.round(element.closest('.table-frame')!.querySelector<HTMLElement>('.table-top-scroll')!.scrollLeft) }))
 
 async function openMatrix(page: Page, width: number, theme: 'light' | 'dark', data = users) {
-  seeded = await seedSources(page.request, { roles, users: data })
+  seeded = await seedSources(page.request, { roles, role_tcodes, users: data })
   expect((await page.request.post('/api/configuration/theme', { headers, data: { theme } })).ok()).toBeTruthy()
   await page.setViewportSize({ width, height: 800 })
   await page.goto('/#session=browser-test-session'); await goTo(page, 'Release Access')
@@ -109,7 +112,7 @@ test('TBL-02 a narrow result has no top scrollbar', async ({ page }) => {
 })
 
 test('TBL-02 the table head stays beneath the application header while a long table scrolls vertically', async ({ page }) => {
-  seeded = await seedSources(page.request, { roles, users })
+  seeded = await seedSources(page.request, { roles, role_tcodes, users })
   await page.setViewportSize({ width: 800, height: 700 })
   await page.goto('/#session=browser-test-session'); await goTo(page, 'Users')
   const region = page.getByRole('region', { name: 'User directory table', exact: true })

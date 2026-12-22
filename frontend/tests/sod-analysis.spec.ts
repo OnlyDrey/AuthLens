@@ -6,8 +6,9 @@ import {enableSod} from './sod-fixture'
 import { goTo, headers, postConfiguration } from './support'
 import { layoutMatrix } from './matrix'
 let directory:string
-const matrix='RISK,CRITICITY,TYPE,TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT\nUIR01,H,S,Synthetic review activities,CREATE,APPROVE,ACTVT1,CREATE,X001,Creation\nUIR01,H,S,Synthetic review activities,CREATE,APPROVE,ACTVT2,APPROVE,X002,Approval\n'
-const catalogue='FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT\nBC,ZC:SYN:CREATE:*,Synthetic Creation,ZS:SYN:CREATE,Synthetic create component,X001,Creation\nBC,ZC:SYN:APPROVE,Synthetic Approval,ZS:SYN:APPROVE,Synthetic approve component,X002,Approval\nBC,ZC:SYN:BOTH,Synthetic Both,ZS:SYN:BOTH,Synthetic combined component,X001,Creation\nBC,ZC:SYN:BOTH,Synthetic Both,ZS:SYN:BOTH,Synthetic combined component,X002,Approval\n'
+const matrix='RISK,CRITICITY,RISK_TYPE,RISK_TEXT,ACTVT1,ACTVT2,ACTIVITY_SLOT,ACTIVITY,TCODE,TTEXT\nUIR01,H,S,Synthetic review activities,CREATE,APPROVE,ACTVT1,CREATE,X001,Creation\nUIR01,H,S,Synthetic review activities,CREATE,APPROVE,ACTVT2,APPROVE,X002,Approval\n'
+const catalogue='FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE\nBC,ZC:SYN:CREATE:*,Synthetic Creation,ZS:SYN:CREATE,Synthetic create component,ZC:SYN:CREATE:*,ZS:SYN:CREATE\nBC,ZC:SYN:APPROVE,Synthetic Approval,ZS:SYN:APPROVE,Synthetic approve component,ZC:SYN:APPROVE,ZS:SYN:APPROVE\nBC,ZC:SYN:BOTH,Synthetic Both,ZS:SYN:BOTH,Synthetic combined component,ZC:SYN:BOTH,ZS:SYN:BOTH\n'
+const roleTcodes='EFFECTIVE_ROLE,TCODE,TTEXT\nZS:SYN:CREATE,X001,Creation\nZS:SYN:APPROVE,X002,Approval\nZS:SYN:BOTH,X001,Creation\nZS:SYN:BOTH,X002,Approval\n'
 const users='USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,EMAIL,USER_VALID_FROM,USER_VALID_TO,ROLE_VALID_FROM,ROLE_VALID_TO,USER_LOCKED\n'+[
 'SYN_UI_A,ZC:SYN:CREATE:ALL,SYNTHETIC,Example,Analyst,analyst@example.test,20000101,99991231,20000101,99991231,0',
 'SYN_UI_A,ZC:SYN:APPROVE,SYNTHETIC,Example,Analyst,analyst@example.test,20000101,99991231,20000101,99991231,0',
@@ -16,7 +17,7 @@ const users='USERNAME,ROLE_NAME,USER_GROUP,FIRST_NAME,LAST_NAME,EMAIL,USER_VALID
 'SYN_UI_ONE,ZC:SYN:CREATE:ALL,SYNTHETIC,Example,One,one@example.test,20000101,99991231,20000101,99991231,0'].join('\n')+'\n'
 test.beforeEach(async({request})=>{
  await request.post('/api/configuration/reset',{headers});directory=mkdtempSync(path.join(tmpdir(),'authlens-sod-ui-'))
- for(const[source,contents]of[['roles',catalogue],['users',users],['sod',matrix]] as const){const filename=path.join(directory,`${source}.csv`);writeFileSync(filename,contents);const config=await(await request.get('/api/configuration',{headers})).json();expect((await request.post(`/api/data-sources/${source}/select`,{headers,data:{path:filename,revision:config.settings.revision,mode:'static'}})).ok()).toBeTruthy()}
+ for(const[source,contents]of[['roles',catalogue],['role_tcodes',roleTcodes],['users',users],['sod',matrix]] as const){const filename=path.join(directory,`${source}.csv`);writeFileSync(filename,contents);const config=await(await request.get('/api/configuration',{headers})).json();expect((await request.post(`/api/data-sources/${source}/select`,{headers,data:{path:filename,revision:config.settings.revision,mode:'static'}})).ok()).toBeTruthy()}
  await enableSod(request)
 })
 test.afterEach(async({request})=>{await request.post('/api/configuration/reset',{headers});rmSync(directory,{recursive:true,force:true})})

@@ -18,11 +18,13 @@ public static partial class V1DataSources
 {
     public static readonly Dictionary<string, string> Names = new()
     {
-        ["roles"] = "Role Catalogue", ["users"] = "User–Role Mapping", ["employees"] = "Employee Directory", ["sod"] = "SoD Matrix",
+        ["roles"] = "Role Catalogue", ["role_suffixes"] = "Role Suffixes", ["role_tcodes"] = "Role Transactions",
+        ["users"] = "User–Role Mapping", ["employees"] = "Employee Directory", ["sod"] = "SoD Matrix",
     };
     private static readonly Dictionary<string, string> PathField = new()
     {
-        ["roles"] = "data_csv_path", ["users"] = "user_csv_path", ["employees"] = "employee_csv_path", ["sod"] = "sod_csv_path",
+        ["roles"] = "data_csv_path", ["role_suffixes"] = "role_suffix_csv_path", ["role_tcodes"] = "role_tcode_csv_path",
+        ["users"] = "user_csv_path", ["employees"] = "employee_csv_path", ["sod"] = "sod_csv_path",
     };
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,40}$")]
@@ -68,12 +70,14 @@ public static partial class V1DataSources
                         if (current[list]?.AsArray().OfType<JsonObject>().FirstOrDefault(p => (string?)p["id"] == (string?)profile["id"]) is { } previous)
                             Versioned(profile, previous);
                 if (settings["sod_import"] is JsonObject sod && current["sod_import"] is JsonObject previousSod) Versioned(sod, previousSod);
+                if (settings["role_suffix_import"] is JsonObject rs && current["role_suffix_import"] is JsonObject previousRs) Versioned(rs, previousRs);
+                if (settings["role_tcode_import"] is JsonObject rt && current["role_tcode_import"] is JsonObject previousRt) Versioned(rt, previousRt);
             }
             // MIG-002: a changed import format of a source with a file is applied by importing that source again before the settings are saved.
             var candidate = current.DeepClone().AsObject();
             Apply(candidate);
             var forced = new HashSet<string>();
-            foreach (var source in new[] { "roles", "users", "sod" })
+            foreach (var source in new[] { "roles", "role_suffixes", "role_tcodes", "users", "sod" })
                 if ((string?)current[PathField[source]] is { Length: > 0 } && ActiveProfileJson(candidate, source) != ActiveProfileJson(current, source)) forced.Add(source);
             if (forced.Count > 0)
             {
@@ -121,22 +125,54 @@ public static partial class V1DataSources
 
         api.MapGet("/data-sources/{source}/preview", async (string source, SnapshotService snapshots, IDbContextFactory<AuthLensDb> factory, int? offset, int? limit, CancellationToken ct) =>
         {
-            if (source is not ("roles" or "users" or "sod" or "employees")) return Detail(422, "Unknown source.");
+            if (!Names.ContainsKey(source)) return Detail(422, "Unknown source.");
             var (o, l) = (offset ?? 0, limit ?? 20);
             if (o < 0 || l is < 1 or > V1Access.TablePageMax) return Detail(422, "offset must be ≥ 0 and limit between 1 and 250.");
             await using var db = await factory.CreateDbContextAsync(ct);
             var ids = await SnapshotService.ActiveAsync(db, ct);
-            var id = source switch { "roles" => ids.Roles, "users" => ids.Users, "employees" => ids.Employees, _ => ids.Sod };
-            var columns = source switch { "roles" => CsvSpec.Roles.Fields, "users" => CsvSpec.Users.Fields, "employees" => AuthLens.Domain.Directory.EmployeeDirectory.Headers, _ => (IReadOnlyList<string>)CsvSpec.SodHeaders };
+            var id = source switch { "roles" => ids.Roles, "role_suffixes" => ids.RoleSuffixes, "role_tcodes" => ids.RoleTcodes, "users" => ids.Users, "employees" => ids.Employees, _ => ids.Sod };
+            var columns = source switch
+            {
+                "roles" => CsvSpec.Roles.Fields,
+                "role_suffixes" => CsvSpec.RoleSuffixes.Fields,
+                "role_tcodes" => CsvSpec.RoleTcodes.Fields,
+                "users" => CsvSpec.Users.Fields,
+                "employees" => AuthLens.Domain.Directory.EmployeeDirectory.Headers,
+                _ => (IReadOnlyList<string>)CsvSpec.SodHeaders,
+            };
             var total = id is null ? 0 : await db.DatasetRecords.CountAsync(r => r.DatasetId == id, ct);
             var page = id is null ? [] : await db.DatasetRecords.AsNoTracking().Where(r => r.DatasetId == id).OrderBy(r => r.Ordinal).Skip(o).Take(l).Select(r => r.Payload).ToListAsync(ct);
-            var items = page.Select(p => { var row = Sources.Deserialize(p); return columns.ToDictionary(c => c, c => row.GetValueOrDefault(c, "")); }).ToList();
+            static string Value(Dictionary<string, string> row, string sourceKey, string col)
+            {
+                if (row.TryGetValue(col, out var direct)) return direct;
+                if (sourceKey == "roles")
+                    return col switch
+                    {
+                        "ROLE_BASE" => row.GetValueOrDefault("AGR_NAME", ""),
+                        "ROLE_TEXT" => row.GetValueOrDefault("TEXT", ""),
+                        "CHILD_BASE" => row.GetValueOrDefault("CHILD_AGR", ""),
+                        "CHILD_TEXT" => row.GetValueOrDefault("CHILD_AGR_TEXT", ""),
+                        "PARENT_ROLE" => row.GetValueOrDefault("PARENT_AGR", ""),
+                        "EFFECTIVE_ROLE" => row.GetValueOrDefault("Effective_Role", ""),
+                        _ => "",
+                    };
+                if (sourceKey == "sod")
+                    return col switch
+                    {
+                        "RISK_TYPE" => row.GetValueOrDefault("TYPE", ""),
+                        "RISK_TEXT" => row.GetValueOrDefault("TEXT", ""),
+                        _ => "",
+                    };
+                return "";
+            }
+            var items = page.Select(p => { var row = Sources.Deserialize(p); return columns.ToDictionary(c => c, c => Value(row, source, c)); }).ToList();
             return Results.Ok(new { source, loaded = id is not null, columns, items, total, offset = o, limit = l });
         });
 
         api.MapPost("/data/cancel", async (JobQueue queue, DataLoadGate gate, CancellationToken ct) =>
         {
             if (gate.CurrentJob is var job and > 0) await queue.RequestCancelAsync(job, ct);
+            gate.CancelActiveRefresh();
             return Results.Ok(new { status = "canceled" });
         });
 
@@ -160,6 +196,32 @@ public static partial class V1DataSources
             if (host.Mode != HostMode.Server && !File.Exists(path)) return Detail(400, "CSV file not found. Choose an existing file or reconnect the network share.");
             return await ActivateAsync(services, http, source, path, path, Path.GetFileName(path), (string)body["mode"]!, body["profile"] as JsonObject,
                 (bool?)body["confirm_anomalies"] ?? false, revision, ct, (string?)body["validated_sha256"]);
+        });
+
+        api.MapPost("/data-sources/{source}/clear", async (string source, HttpContext http, V1Settings store, CancellationToken ct) =>
+        {
+            if (!Names.ContainsKey(source)) return Detail(422, "Unknown source.");
+            if (await JsonNode.ParseAsync(http.Request.Body, cancellationToken: ct) is not JsonObject body || body["revision"] is not JsonValue rv || !rv.TryGetValue<int>(out var revision) || revision < 0)
+                return Detail(422, "revision is required.");
+            try
+            {
+                await store.UpdateAsync(revision, s =>
+                {
+                    s[PathField[source]] = "";
+                    if (source == "employees") s["employee_snapshot_id"] = null;
+                    if (s["data_lifecycle"] is JsonObject lifecycle)
+                    {
+                        if (lifecycle["sources"] is JsonObject sources) sources.Remove(source);
+                        if (Sources.IsSapSource(source)) RefreshCoordination.RecordIndividualSapChange(lifecycle, source, Stamp(http.RequestServices.GetRequiredService<TimeProvider>()), "clear");
+                    }
+                }, Actors.Name(http), async (db, token) =>
+                {
+                    foreach (var active in await db.Datasets.Where(d => d.Source == source && d.Status == DatasetStatus.Active).ToListAsync(token))
+                        active.Status = DatasetStatus.Retired;
+                }, ct);
+            }
+            catch (ImportConflictException) { return Detail(409, "Settings changed. Reload before clearing."); }
+            return Results.Ok(new { status = "cleared", source });
         });
 
         api.MapPost("/server/uploads/{source}/activate", async (string source, HttpContext http, IServiceProvider services, DatabaseOptions database, CancellationToken ct) =>
@@ -232,12 +294,23 @@ public static partial class V1DataSources
 
             // The profile that applies: the active profile of the source, or the one sent with the selection (stored with a higher version when it changed).
             var (profilesField, activeField) = source switch { "roles" => ("import_profiles", "active_import"), "users" => ("user_import_profiles", "active_user_import"), _ => ("", "") };
-            var fields = source switch { "roles" => CsvSpec.Roles.Fields, "users" => CsvSpec.Users.Fields, _ => CsvSpec.Sod.Fields };
+            var fields = source switch
+            {
+                "roles" => CsvSpec.Roles.Fields,
+                "role_suffixes" => CsvSpec.RoleSuffixes.Fields,
+                "role_tcodes" => CsvSpec.RoleTcodes.Fields,
+                "users" => CsvSpec.Users.Fields,
+                _ => CsvSpec.Sod.Fields,
+            };
             // The Employee Directory has one fixed documented schema; it takes no import profile.
             if (source == "employees" && requestedProfile is not null) return Detail(400, "This source uses its fixed documented schema.");
-            JsonObject activeProfile = source is "sod" or "employees"
-                ? settings["sod_import"]!.AsObject()
-                : settings[profilesField]!.AsArray().Select(p => p!.AsObject()).First(p => (string?)p["id"] == (string?)settings[activeField]);
+            JsonObject activeProfile = source switch
+            {
+                "sod" or "employees" => settings["sod_import"]!.AsObject(),
+                "role_suffixes" => settings["role_suffix_import"]!.AsObject(),
+                "role_tcodes" => settings["role_tcode_import"]!.AsObject(),
+                _ => settings[profilesField]!.AsArray().Select(p => p!.AsObject()).First(p => (string?)p["id"] == (string?)settings[activeField]),
+            };
             var chosen = requestedProfile ?? activeProfile;
             var csvProfile = source == "employees" ? new CsvProfile(Id: "employees") : Profile(chosen, fields);
             if (csvProfile is null) return Detail(400, "The source import profile is invalid. Review its column mapping and format.");
@@ -304,6 +377,8 @@ public static partial class V1DataSources
                     var node = JsonNode.Parse(JsonSerializer.Serialize(new { id = stored.Id, name = (string?)requestedProfile["name"] ?? stored.Id, version = stored.Version,
                         mapping = stored.Columns, delimiter = stored.Delimiter, encoding = stored.Encoding }))!.AsObject();
                     if (source == "sod") { node["id"] = "default"; node["name"] = "Standard SoD matrix"; s["sod_import"] = Versioned(node, s["sod_import"]!.AsObject()); }
+                    else if (source == "role_suffixes") { node["id"] = "default"; node["name"] = "Standard SAP role suffix CSV"; s["role_suffix_import"] = Versioned(node, s["role_suffix_import"]!.AsObject()); }
+                    else if (source == "role_tcodes") { node["id"] = "default"; node["name"] = "Standard SAP role TCode CSV"; s["role_tcode_import"] = Versioned(node, s["role_tcode_import"]!.AsObject()); }
                     else
                     {
                         var list = s[profilesField]!.AsArray();
@@ -315,6 +390,7 @@ public static partial class V1DataSources
                 }
                 var lifecycle = s["data_lifecycle"]!.AsObject();
                 lifecycle["sources"]![source] = new JsonObject { ["snapshot"] = dataset.ContentHash, ["path"] = recordedPath, ["imported_at"] = stamp, ["checked_at"] = stamp };
+                if (Sources.IsSapSource(source)) RefreshCoordination.RecordIndividualSapChange(lifecycle, source, stamp, "select");
                 RecordHistory(lifecycle, reportId, refresh);
                 if (confirmation is not null)
                 {
@@ -363,6 +439,8 @@ public static partial class V1DataSources
     private static string ActiveProfileJson(JsonObject settings, string source)
     {
         if (source == "sod") return settings["sod_import"]?.ToJsonString() ?? "";
+        if (source == "role_suffixes") return settings["role_suffix_import"]?.ToJsonString() ?? "";
+        if (source == "role_tcodes") return settings["role_tcode_import"]?.ToJsonString() ?? "";
         var (list, active) = source == "roles" ? ("import_profiles", "active_import") : ("user_import_profiles", "active_user_import");
         var profile = settings[list]?.AsArray().OfType<JsonObject>().FirstOrDefault(p => (string?)p["id"] == (string?)settings[active])?.DeepClone().AsObject();
         profile?.Remove("version");
@@ -377,6 +455,8 @@ public static partial class V1DataSources
     {
         if (source == "employees") return new CsvProfile(Id: "employees");
         if (source == "sod") return Profile(settings["sod_import"]!.AsObject(), CsvSpec.Sod.Fields);
+        if (source == "role_suffixes") return Profile(settings["role_suffix_import"]!.AsObject(), CsvSpec.RoleSuffixes.Fields);
+        if (source == "role_tcodes") return Profile(settings["role_tcode_import"]!.AsObject(), CsvSpec.RoleTcodes.Fields);
         var (list, active) = source == "roles" ? ("import_profiles", "active_import") : ("user_import_profiles", "active_user_import");
         return Profile(settings[list]!.AsArray().Select(p => p!.AsObject()).First(p => (string?)p["id"] == (string?)settings[active]),
             source == "roles" ? CsvSpec.Roles.Fields : CsvSpec.Users.Fields);
@@ -390,7 +470,32 @@ public static partial class V1DataSources
         return new((bool?)checks?["enabled"] ?? true, (int?)checks?["max_drop_percent"] ?? 30, (int?)checks?["min_previous_records"] ?? 20);
     }
 
-    internal static async Task<Job> RunImportJobAsync(IServiceProvider services, string source, string importPath, string fileName, CsvProfile profile, CancellationToken ct, JsonObject? settings = null, string? expectedHash = null)
+    /// <summary>Copies a source CSV while guarding against concurrent writes (direct-to-final-filename exports). Captures length and last-write
+    /// timestamp before and after copying; throws <see cref="SourceChangedException"/> if the source mutates while being copied.</summary>
+    internal static void CopyStableSource(string sourcePath, string destinationPath, (long Length, long LastWriteTicks)? expectedSignature = null)
+    {
+        var before = new FileInfo(sourcePath);
+        if (!before.Exists) throw new FileNotFoundException("CSV file not found.", sourcePath);
+        var signature = (before.Length, before.LastWriteTimeUtc.Ticks);
+        if (expectedSignature is { } expected && expected != signature) throw new SourceChangedException();
+        long copied = 0;
+        using (var input = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920))
+        using (var output = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920))
+        {
+            var buffer = new byte[81920];
+            int n;
+            while ((n = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                output.Write(buffer, 0, n);
+                copied += n;
+            }
+        }
+        var after = new FileInfo(sourcePath);
+        if (!after.Exists || copied != signature.Length || (after.Length, after.LastWriteTimeUtc.Ticks) != signature)
+            throw new SourceChangedException();
+    }
+
+    internal static async Task<Job> RunImportJobAsync(IServiceProvider services, string source, string importPath, string fileName, CsvProfile profile, CancellationToken ct, JsonObject? settings = null, string? expectedHash = null, (long Length, long LastWriteTicks)? expectedSignature = null)
     {
         var queue = services.GetRequiredService<JobQueue>();
         var gate = services.GetRequiredService<DataLoadGate>();
@@ -399,7 +504,7 @@ public static partial class V1DataSources
         var working = Path.Combine(uploads, $"{Guid.NewGuid():N}.csv");
         try
         {
-            File.Copy(importPath, working);
+            CopyStableSource(importPath, working, expectedSignature);
             if (expectedHash is not null)
             {
                 using var input = File.OpenRead(working);
@@ -494,10 +599,34 @@ public static partial class V1DataSources
     }
 }
 
-/// <summary>One CSV load at a time per server (v1 loader semantics) and the job the cancel button stops. Per host, never process-wide static state.</summary>
+/// <summary>One CSV load at a time per server (v1 loader semantics) and the job or coordinated refresh the cancel button stops. Per host, never process-wide static state.</summary>
 public sealed class DataLoadGate
 {
     private long _currentJob;
+    private readonly Lock _cancelLock = new();
+    private CancellationTokenSource? _activeRefresh;
     public SemaphoreSlim Loading { get; } = new(1, 1);
     public long CurrentJob { get => Interlocked.Read(ref _currentJob); set => Interlocked.Exchange(ref _currentJob, value); }
+
+    public CancellationTokenSource BeginRefresh(CancellationToken caller)
+    {
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(caller);
+        lock (_cancelLock) _activeRefresh = linked;
+        return linked;
+    }
+
+    public void EndRefresh(CancellationTokenSource linked)
+    {
+        lock (_cancelLock) { if (ReferenceEquals(_activeRefresh, linked)) _activeRefresh = null; }
+        linked.Dispose();
+    }
+
+    public void CancelActiveRefresh()
+    {
+        lock (_cancelLock)
+        {
+            try { _activeRefresh?.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+    }
 }

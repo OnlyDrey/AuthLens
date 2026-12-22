@@ -5,13 +5,20 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { headers, goTo, postConfiguration } from './support'
 let directory: string
-const roles = `FUNCTION_KEY,AGR_NAME,TEXT,CHILD_AGR,CHILD_AGR_TEXT,TCODE,TTEXT
-MM,ZC:MM:A,Alpha purchasing,ZS:A1,MM - Purchasing,MIGO,Goods movement
-MM,ZC:MM:A,Alpha purchasing,ZS:A2,MM - Purchasing,ME21N,Create purchase order
-MM,ZC:MM:D,Delta purchasing,ZS:D,MM - Purchasing,ME23N,Display purchase order
-FI,ZC:FI:B,Beta finance,ZS:B,FI - Finance,MIGO,Goods movement
-SD,ZC:SD:C,Gamma sales,ZS:C,SD - Sales,VA03,Display sales
-SD,ZC:SD:E,Empty sales,ZS:E,SD - Sales,,
+const roles = `FUNCTION_KEY,ROLE_BASE,ROLE_TEXT,CHILD_BASE,CHILD_TEXT,PARENT_ROLE,EFFECTIVE_ROLE
+MM,ZC:MM:A,Alpha purchasing,ZS:A1,MM - Purchasing,,ZS:A1
+MM,ZC:MM:A,Alpha purchasing,ZS:A2,MM - Purchasing,,ZS:A2
+MM,ZC:MM:D,Delta purchasing,ZS:D,MM - Purchasing,,ZS:D
+FI,ZC:FI:B,Beta finance,ZS:B,FI - Finance,,ZS:B
+SD,ZC:SD:C,Gamma sales,ZS:C,SD - Sales,,ZS:C
+SD,ZC:SD:E,Empty sales,ZS:E,SD - Sales,,ZS:E
+`
+const roleTcodes = `EFFECTIVE_ROLE,TCODE,TTEXT
+ZS:A1,MIGO,Goods movement
+ZS:A2,ME21N,Create purchase order
+ZS:D,ME23N,Display purchase order
+ZS:B,MIGO,Goods movement
+ZS:C,VA03,Display sales
 `
 const users = `USERNAME,ROLE_NAME,USER_GROUP,ROLE_VALID_FROM,ROLE_VALID_TO
 U1,ZC:MM:A,G1,20200101,99991231
@@ -27,10 +34,10 @@ U7,ZC:XX:MISSING,G2,20200101,99991231
 test.beforeEach(async ({ request }) => {
   await request.post('/api/configuration/reset', { headers })
   directory = mkdtempSync(path.join(tmpdir(), 'authlens-transaction-filter-'))
-  const roleFile = path.join(directory, 'roles.csv'), userFile = path.join(directory, 'users.csv')
-  writeFileSync(roleFile, roles); writeFileSync(userFile, users)
+  const roleFile = path.join(directory, 'roles.csv'), tcodeFile = path.join(directory, 'role-tcodes.csv'), userFile = path.join(directory, 'users.csv')
+  writeFileSync(roleFile, roles); writeFileSync(tcodeFile, roleTcodes); writeFileSync(userFile, users)
   const settings = (await (await request.get('/api/configuration', { headers })).json()).settings
-  settings.data_csv_path = roleFile; settings.user_csv_path = userFile
+  settings.data_csv_path = roleFile; settings.role_tcode_csv_path = tcodeFile; settings.user_csv_path = userFile
   expect((await postConfiguration(request, settings)).ok()).toBeTruthy()
 })
 test.afterEach(async ({ request }) => {
